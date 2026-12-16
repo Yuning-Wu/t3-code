@@ -207,7 +207,13 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const router = useRouter();
-  const { settleThread, pinThread, confirmAndUnpinThread, markThreadUnread } = useThreadActions();
+  const {
+    settleThread,
+    confirmAndArchiveThread,
+    pinThread,
+    confirmAndUnpinThread,
+    markThreadUnread,
+  } = useThreadActions();
   const returnToMainWindow = useReturnToMainWindow();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const canTriageThread = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
@@ -766,6 +772,20 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       } else {
         markThreadUnread(activeThreadRef);
       }
+    },
+    "thread.archive": ({ event, terminalFocusOwner }) => {
+      if (
+        event.isComposing ||
+        event.keyCode === 229 ||
+        terminalFocusOwner !== null ||
+        eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
+        !activeThreadRef ||
+        !activeThreadShell ||
+        !serverConfigLoaded
+      ) {
+        return false;
+      }
+      if (!event.repeat) void confirmAndArchiveThread(activeThreadRef);
     },
     "thread.settle": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)

@@ -237,6 +237,7 @@ vi.mock("./useSettings", () => ({
     select({
       sidebarThreadSortOrder: "createdAt",
       confirmThreadDelete: true,
+      confirmThreadArchive: true,
       confirmThreadUnpin: true,
     }),
 }));
@@ -395,6 +396,24 @@ describe("thread action permissions", () => {
       ]);
     },
   );
+
+  it("checks the target grant before asking to archive and respects cancellation", async () => {
+    const actions = useThreadActions();
+    await actions.confirmAndArchiveThread(target);
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.requests).toEqual([]);
+
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    state.confirm.mockResolvedValueOnce(false);
+    await actions.confirmAndArchiveThread(target);
+    expect(state.confirm).toHaveBeenCalledWith('Archive thread "Thread"?');
+    expect(state.requests).toEqual([]);
+
+    await actions.confirmAndArchiveThread(target);
+    expect(state.requests).toEqual([
+      expect.objectContaining({ action: "archive", environmentId: secondary }),
+    ]);
+  });
 
   it("names an archived thread in its delete confirmation and preserves it on cancel", async () => {
     state.threads = [];

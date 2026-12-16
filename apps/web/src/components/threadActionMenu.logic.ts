@@ -248,6 +248,7 @@ export function buildGroupMenuItems(
 /** Thread actions whose keyboard shortcut runs the same action on the open thread. */
 export const THREAD_ACTION_SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
   popout: "thread.popout",
+  archive: "thread.archive",
   settle: "thread.settle",
   unsettle: "thread.settle",
   pin: "thread.pin",
