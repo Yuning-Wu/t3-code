@@ -52,6 +52,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
+import { createMacMenuBar } from "./MacMenuBar.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
@@ -430,6 +431,8 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  let menuBar: ReturnType<typeof createMacMenuBar> | undefined;
+  yield* Effect.addFinalizer(() => Effect.sync(() => menuBar?.dispose()));
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -1204,6 +1207,26 @@ export const make = Effect.gen(function* () {
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
+    if (environment.platform === "darwin" && environment.isPackaged) {
+      // Only hide the Dock once there is a working way back into the app.
+      yield* Effect.tryPromise({
+        try: async () => {
+          menuBar ??= createMacMenuBar(
+            environment.path.join(environment.resourcesPath, "YoTemplate.png"),
+            () =>
+              runFork(
+                revealOrCreateMain.pipe(
+                  Effect.catch((error) =>
+                    logWindowWarning("failed to reopen main window", { error }),
+                  ),
+                ),
+              ),
+          );
+          await menuBar.mainOpened();
+        },
+        catch: (cause) => ({ _tag: "MacMenuBarSetupError" as const, cause }),
+      }).pipe(Effect.catch((error) => logWindowWarning("failed to set up menu bar", { error })));
+    }
     remoteRequestHeaderOwner = window;
     const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
       window.webContents.session,
@@ -1232,6 +1255,7 @@ export const make = Effect.gen(function* () {
         detachRemoteRequestHeaders();
       }
       void runPromise(electronWindow.clearMain(Option.some(window)));
+      menuBar?.mainClosed();
     });
 
     return Option.some(window);
