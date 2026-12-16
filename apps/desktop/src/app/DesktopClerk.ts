@@ -104,13 +104,19 @@ const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
   }),
 );
 
-function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
+function createDesktopClerkBridge(
+  tokenDirectory: string,
+  isDevelopment: boolean,
+  platform: NodeJS.Platform,
+) {
   return createClerkBridge({
     storage: storage({ path: tokenDirectory }),
     manageSingleInstanceLock: false,
     passkeys: true,
     renderer: {
-      scheme: ElectronProtocol.getDesktopScheme(isDevelopment),
+      // Clerk registers its callback as the OS default on every launch. The public
+      // deployment allows both schemes. Leave the production one with T3 Code.
+      scheme: ElectronProtocol.getDesktopScheme(platform === "darwin" || isDevelopment),
       host: ElectronProtocol.DESKTOP_HOST,
     },
   });
@@ -172,6 +178,7 @@ export const make = Effect.gen(function* () {
         createDesktopClerkBridge(
           path.resolve(environment.stateDir, "clerk"),
           environment.isDevelopment,
+          environment.platform,
         ),
       catch: (cause) =>
         new DesktopClerkBridgeInitializationError({

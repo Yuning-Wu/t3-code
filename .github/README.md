@@ -4,9 +4,9 @@ Unofficial personal fork based on the [T3 Code source](https://github.com/pingdo
 
 ## Local macOS build
 
-The Apple Silicon build installs as **Yo Workbench** with its own bundle identifier, `com.yuningwu.yoworkbench`. Its Electron profile and local server data live in `~/Library/Application Support/yo-workbench` and `~/Library/Application Support/yo-workbench-data` respectively. The server scans for a free port starting at 3873. The app leaves the existing `t3` command, URL handlers and official installation in place. It does not import history or install updates from the upstream release feed.
+The Apple Silicon build installs as **Yo Workbench** with its own bundle identifier, `com.yuningwu.yoworkbench`. Its Electron profile and local server data live in `~/Library/Application Support/yo-workbench` and `~/Library/Application Support/yo-workbench-data` respectively. The server scans for a free port starting at 3873. The app leaves the existing `t3` command, production `t3code://` links and official installation in place. Clerk sign-in uses `t3code-dev://`, which may conflict with an upstream development build. It does not import history or install updates from the upstream release feed.
 
-Use the [development guide](../docs/operations/00_development.md) to prepare the toolchain. Build locally with `node scripts/build-desktop-artifact.ts --platform mac --arch arm64 --target dir`. Rebuild after reviewing and integrating source updates.
+Use the [development guide](../docs/operations/00_development.md) to prepare the toolchain. To include T3 Connect, use the [public configuration](../docs/operations/02_connect-setup.md) from `.env.example` before building. Sign in separately for this environment. Build locally with `node scripts/build-desktop-artifact.ts --platform mac --arch arm64 --target dir`. Rebuild after reviewing and integrating source updates.
 
 ## Keyboard shortcuts
 

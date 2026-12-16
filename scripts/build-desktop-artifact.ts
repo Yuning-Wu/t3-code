@@ -3018,7 +3018,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSSpeechRecognitionUsageDescription:
           "Yo Workbench transcribes your dictation on this Mac when you choose Apple Speech.",
       },
-      // Leave t3code:// and browser links with the user's existing applications.
+      // Clerk only uses the secondary redirect accepted by the upstream deployment.
+      protocols: [{ name: "Yo Workbench sign-in", schemes: ["t3code-dev"] }],
       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
       ...(macPasskeySigning
         ? {
