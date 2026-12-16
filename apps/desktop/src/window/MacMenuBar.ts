@@ -10,6 +10,8 @@ export function createMacMenuBar(iconPath: string, open: () => void) {
   icon.setTemplateImage(true);
   const tray = new Electron.Tray(icon);
   const appName = "Yo Workbench";
+  // A normal Finder launch keeps the Dock icon even when the last window closes.
+  const hideOnClose = Electron.app.commandLine.hasSwitch("hide-dock-on-close");
   tray.setToolTip(appName);
   tray.on("click", open);
   tray.on("right-click", () => {
@@ -24,10 +26,10 @@ export function createMacMenuBar(iconPath: string, open: () => void) {
   return {
     mainOpened: async () => {
       const dock = Electron.app.dock;
-      if (dock && !dock.isVisible()) await dock.show();
+      if (hideOnClose && dock && !dock.isVisible()) await dock.show();
     },
     mainClosed: () => {
-      if (!tray.isDestroyed()) Electron.app.dock?.hide();
+      if (hideOnClose && !tray.isDestroyed()) Electron.app.dock?.hide();
     },
     dispose: () => tray.destroy(),
   };

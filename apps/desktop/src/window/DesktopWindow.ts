@@ -1208,7 +1208,7 @@ export const make = Effect.gen(function* () {
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
     if (environment.platform === "darwin" && environment.isPackaged) {
-      // Only hide the Dock once there is a working way back into the app.
+      // Create one menu bar item for the lifetime of the app, after Electron is ready.
       yield* Effect.tryPromise({
         try: async () => {
           menuBar ??= createMacMenuBar(
