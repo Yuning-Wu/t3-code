@@ -315,54 +315,52 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
   );
 
-  it.effect("omits update feeds for pull request preview builds", () =>
-    Effect.gen(function* () {
-      const preview = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.33-pr.8182.1",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-      const release = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.33",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
+  it.effect(
+    "isolates personal Mac releases and previews from upstream updates and URL handlers",
+    () =>
+      Effect.gen(function* () {
+        const preview = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.0.33-pr.8182.1",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        const release = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.0.33",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
 
-      const previewChannel = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.41-preview.20260912.1589",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
+        const previewChannel = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.0.41-preview.20260912.1589",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
 
-      assert.isNull(preview.publish);
-      assert.isNull(previewChannel.publish);
-      assert.deepStrictEqual(release.publish, [
-        {
-          provider: "github",
-          owner: "pingdotgg",
-          repo: "t3code",
-          releaseType: "release",
-        },
-      ]);
-    }).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+        assert.isNull(preview.publish);
+        assert.isNull(previewChannel.publish);
+        assert.isNull(release.publish);
+        assert.equal(release.appId, "com.yuningwu.yoworkbench");
+        assert.equal(release.productName, "Yo Workbench");
+        assert.notProperty(release.mac, "protocols");
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+          ),
         ),
       ),
-    ),
   );
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>

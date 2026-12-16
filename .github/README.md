@@ -2,6 +2,12 @@
 
 Unofficial personal fork based on the [T3 Code source](https://github.com/pingdotgg/t3code). Independent of T3 Tools, Inc. This repository distributes source only. See the [MIT license](../LICENSE) and [upstream trademark policy](../TRADEMARK.md).
 
+## Local macOS build
+
+The Apple Silicon build installs as **Yo Workbench** with its own bundle identifier, `com.yuningwu.yoworkbench`. Its Electron profile and local server data live in `~/Library/Application Support/yo-workbench` and `~/Library/Application Support/yo-workbench-data` respectively. The server scans for a free port starting at 3873. The app leaves the existing `t3` command, URL handlers and official installation in place. It does not import history or install updates from the upstream release feed.
+
+Use the [development guide](../docs/operations/00_development.md) to prepare the toolchain. Build locally with `node scripts/build-desktop-artifact.ts --platform mac --arch arm64 --target dir`. Rebuild after reviewing and integrating source updates.
+
 ## Keyboard shortcuts
 
 On the `personal` branch, open **Settings → Keybindings → Add keybinding** and search for **Archive thread**. Choose an unused shortcut. No key is assigned by default.
