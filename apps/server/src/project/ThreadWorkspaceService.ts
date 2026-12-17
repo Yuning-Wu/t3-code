@@ -24,6 +24,7 @@ import {
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { makeCodexWorkspaceRefresh, type DesktopMove } from "./codexWorkspaceRefresh.ts";
 import { codexThreadId, makeCodexWorkspaceSync } from "./codexWorkspaceSync.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -32,6 +33,7 @@ export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceErro
   "ThreadWorkspaceError",
   {
     reason: Schema.String,
+    blocker: Schema.optional(Schema.Literals(["unfinished-work", "checkpoint-capture"])),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -57,6 +59,7 @@ const workspaceFailure = (fallback: string) => (cause: unknown) =>
 export class ThreadWorkspaceService extends Context.Service<
   ThreadWorkspaceService,
   {
+    readonly codexRefresh: Effect.Success<ReturnType<typeof makeCodexWorkspaceRefresh>>;
     readonly moveWorkspace: (input: {
       readonly threadId: ThreadId;
       readonly target: ThreadWorkspaceDestination;
@@ -87,7 +90,21 @@ const make = Effect.gen(function* () {
 
   const fail = (reason: string) => (cause: unknown) => new ThreadWorkspaceError({ reason, cause });
 
-  const syncCodexWorkspace = yield* makeCodexWorkspaceSync;
+  // A failed write leaves the old desktop assignment intact. Don't import it back
+  // on focus and silently undo the move the user just made in this process.
+  const failedFrom = new Map<string, ProjectId>();
+  const writeDesktop = yield* makeCodexWorkspaceSync;
+  const syncCodexWorkspace = Effect.fn("ThreadWorkspaceService.writeDesktop")(function* (
+    id: string | null,
+    destination: Parameters<typeof writeDesktop>[1],
+    from: ProjectId,
+  ) {
+    if (!id) return;
+    yield* writeDesktop(id, destination).pipe(
+      Effect.tapError(() => Effect.sync(() => failedFrom.set(id, from))),
+    );
+    failedFrom.delete(id);
+  });
   const syncFailure = fail(
     "The thread moved in T3, but ChatGPT could not update its project. Check the project in ChatGPT.",
   );
@@ -167,7 +184,9 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
         }
         const synced = yield* Effect.forEach(nativeIds, (id) =>
-          syncCodexWorkspace(id, { cwd: folder, projectName: thread.title }).pipe(Effect.result),
+          syncCodexWorkspace(id, { cwd: folder, projectName: thread.title }, thread.projectId).pipe(
+            Effect.result,
+          ),
         );
         if (synced.some((result) => result._tag === "Failure")) {
           return yield* new ThreadWorkspaceError({
@@ -206,10 +225,10 @@ const make = Effect.gen(function* () {
   });
 
   const moves = yield* KeyedLock.make<ThreadId>();
-  const moveWorkspace: ThreadWorkspaceService["Service"]["moveWorkspace"] = Effect.fn(
-    "ThreadWorkspaceService.moveWorkspace",
-  )(
-    function* ({ threadId, target }) {
+  type MoveInput = Parameters<ThreadWorkspaceService["Service"]["moveWorkspace"]>[0];
+  const move = Effect.fn("ThreadWorkspaceService.moveWorkspace")(
+    function* (input: MoveInput | DesktopMove) {
+      const { threadId } = input;
       const thread = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(fail("Could not read the thread.")));
@@ -231,16 +250,44 @@ const make = Effect.gen(function* () {
           turnItemTypes: [],
         })
         .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
+      if (
+        !("target" in input) &&
+        (thread.projectId !== input.projectId ||
+          thread.worktreePath !== input.worktreePath ||
+          codexThreadId(records) !== input.nativeId)
+      ) {
+        return yield* new ThreadWorkspaceError({
+          reason: "Thread changed during workspace refresh.",
+        });
+      }
       const blocker = yield* threads
         .getWorkspaceMoveBlocker(records)
         .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
       if (blocker !== null) {
         return yield* new ThreadWorkspaceError({
+          blocker,
           reason:
             blocker === "unfinished-work"
               ? "Finish or stop the thread's current work before moving it."
               : "This thread is still saving a checkpoint. Try again after it finishes.",
         });
+      }
+      let target: ThreadWorkspaceDestination;
+      if ("target" in input) {
+        target = input.target;
+      } else if (input.destination === null) {
+        target = { type: "scratch" };
+      } else {
+        const { root, name } = input.destination;
+        const directory = yield* fileSystem
+          .stat(root)
+          .pipe(Effect.mapError(fail("ChatGPT project folder unavailable.")));
+        if (directory.type !== "Directory") {
+          return yield* new ThreadWorkspaceError({ reason: "ChatGPT project folder unavailable." });
+        }
+        const projectId = yield* createProject(name.trim() || path.basename(root), root);
+        if (projectId === thread.projectId) return { projectId, cwd: thread.worktreePath ?? root };
+        target = { type: "project", projectId };
       }
       const projectId =
         target.type === "scratch"
@@ -250,6 +297,9 @@ const make = Effect.gen(function* () {
           : target.type === "project"
             ? target.projectId
             : thread.projectId;
+      if (!("target" in input) && failedFrom.get(input.nativeId) === projectId) {
+        return { projectId: input.projectId, cwd: input.worktreePath ?? input.workspaceRoot };
+      }
       const project = Option.getOrUndefined(
         yield* projects
           .getById(projectId)
@@ -405,11 +455,17 @@ const make = Effect.gen(function* () {
                 ),
               ),
             );
-          if (target.type === "project" || target.type === "scratch") {
-            yield* syncCodexWorkspace(codexThreadId(records), {
-              cwd,
-              projectName: isScratch ? null : project.title,
-            }).pipe(Effect.mapError(syncFailure));
+          if ("target" in input && (target.type === "project" || target.type === "scratch")) {
+            yield* syncCodexWorkspace(
+              codexThreadId(records),
+              {
+                cwd,
+                projectName: isScratch ? null : project.title,
+              },
+              thread.projectId,
+            ).pipe(Effect.mapError(syncFailure));
+          } else if (!("target" in input)) {
+            failedFrom.delete(input.nativeId);
           }
         }),
       );
@@ -418,7 +474,21 @@ const make = Effect.gen(function* () {
     (effect, input) => moves.withLock(input.threadId, effect),
   );
 
-  return ThreadWorkspaceService.of({ promote, moveWorkspace });
+  const codexRefresh = yield* makeCodexWorkspaceRefresh(
+    threads,
+    Effect.fn("ThreadWorkspaceService.applyDesktopMove")(function* (source) {
+      if (source.destination === null && (yield* managedFolders.isScratchProject(source.projectId)))
+        return;
+      return yield* move(source).pipe(
+        Effect.as(undefined),
+        Effect.catchIf(
+          (error) => error.blocker !== undefined,
+          (error) => Effect.succeed(error.blocker),
+        ),
+      );
+    }),
+  );
+  return ThreadWorkspaceService.of({ promote, moveWorkspace: move, codexRefresh });
 });
 
 export const layer = Layer.effect(ThreadWorkspaceService, make);

@@ -7,6 +7,32 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import {
+  ThreadId,
+  ProviderThreadId,
+  RunId,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import {
+  makePersistenceLayers,
+  makeThread,
+  makeProviderThread,
+  threadCreatedEvent,
+  providerThreadUpdatedEvent,
+  TEST_PROVIDER_DRIVER,
+  makeRun,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeCodexWorkspaceRefresh,
+  readDesktopMoves,
+  type DesktopMove,
+} from "./codexWorkspaceRefresh.ts";
 import { makeCodexWorkspaceSync } from "./codexWorkspaceSync.ts";
 
 const fixture = Effect.gen(function* () {
@@ -49,7 +75,7 @@ const fixture = Effect.gen(function* () {
     Effect.provideService(HostProcess.Platform, "darwin"),
   );
   const move = (cwd: string, projectName: string | null) => sync("chat", { cwd, projectName });
-  return { db, desktop, move, read, thread, sync };
+  return { home, db, desktop, move, read, thread, sync };
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Codex workspace sync", (it) => {
@@ -102,3 +128,71 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Codex workspace 
     }),
   );
 });
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, makePersistenceLayers().layerAll))(
+  "ChatGPT project refresh",
+  (it) => {
+    it.effect(
+      "reads at startup and focus, and rechecks the latest destination when work ends",
+      () =>
+        Effect.gen(function* () {
+          const { home, move, desktop } = yield* fixture;
+          const sql = yield* SqlClient.SqlClient;
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          const id = ThreadId.make("local");
+          const providerId = ProviderThreadId.make("native");
+          const thread = makeThread(id, now, { activeProviderThreadId: providerId });
+          const provider = makeProviderThread(id, providerId, now, {
+            nativeThreadRef: { driver: TEST_PROVIDER_DRIVER, nativeId: "chat", strength: "strong" },
+          });
+          yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at)
+        VALUES(${thread.projectId}, 'T3', '/t3','[]','2026-01-01','2026-01-01')`;
+          yield* sink.write({
+            events: [
+              threadCreatedEvent("thread", thread),
+              providerThreadUpdatedEvent("provider", provider),
+            ],
+          });
+          const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+          const seen = yield* Queue.unbounded<DesktopMove>();
+          let busy = true;
+          const worker = yield* makeCodexWorkspaceRefresh(
+            { streamDomainEvents: Stream.fromQueue(events) },
+            (source) =>
+              Queue.offer(seen, source).pipe(
+                Effect.as(busy ? ("unfinished-work" as const) : undefined),
+              ),
+          ).pipe(
+            Effect.provideService(HostProcess.HomeDirectory, home),
+            Effect.provideService(HostProcess.Platform, "darwin"),
+          );
+          yield* worker.start;
+          expect((yield* Queue.take(seen)).destination).toBeNull();
+          yield* move("/existing", "Existing");
+          busy = false;
+          yield* Queue.offer(
+            events,
+            runEvent("finished", "run.updated", makeRun(id, RunId.make("run"), now)),
+          );
+          expect((yield* Queue.take(seen)).destination?.root).toBe("/existing");
+          yield* move("/new", "Same name");
+          yield* worker.request;
+          const latest = yield* Queue.take(seen);
+          expect(latest.destination).toEqual({ root: "/new", name: "Same name" });
+          expect(latest.threadId).toBe(id);
+          desktop.exec(
+            "UPDATE settings SET value='{\"chat\":\"ssh\"}' WHERE key='thread-project-membership-host-ids'",
+          );
+          expect(readDesktopMoves(home + "/.codex", [latest])).toEqual([]);
+          desktop.exec(
+            "DELETE FROM settings WHERE key IN ('thread-project-membership-host-ids','thread-project-assignments')",
+          );
+          expect(readDesktopMoves(home + "/.codex", [latest])[0]?.destination?.root).toBe("/new");
+          yield* move("/unassigned", null);
+          desktop.exec("DELETE FROM settings WHERE key='projectless-thread-ids'");
+          expect(readDesktopMoves(home + "/.codex", [latest])).toEqual([]);
+        }),
+    );
+  },
+);

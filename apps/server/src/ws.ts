@@ -2831,12 +2831,16 @@ export const layerServerConfigWsRpc = (options: {
     }),
   );
 
-export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSessionId) =>
+export const layerServerLifecycleAndTelemetryWsRpc = (
+  currentSessionId: AuthSessionId,
+  onDesktopFocus: Effect.Effect<void> = Effect.void,
+) =>
   ServerLifecycleAndTelemetryWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
+      let desktopFocused = false;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
       yield* Effect.addFinalizer(() =>
         Ref.get(rpcClientIds).pipe(
@@ -2869,6 +2873,13 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
                 input,
               ),
             ),
+            Effect.andThen(() => {
+              if (input.clientKind !== "desktop-renderer") return Effect.void;
+              const focused = input.visible && input.focused;
+              const gained = focused && !desktopFocused;
+              desktopFocused = focused;
+              return gained ? onDesktopFocus : Effect.void;
+            }),
           ),
         [WS_METHODS.subscribeServerLifecycle]: (_input) =>
           Stream.unwrap(
@@ -3341,7 +3352,18 @@ const layerWsRpc = (
       settingsClient,
       directFileAttachments,
     }),
-    layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
+    Layer.unwrap(
+      ThreadWorkspaceService.ThreadWorkspaceService.pipe(
+        Effect.map((workspace) =>
+          layerServerLifecycleAndTelemetryWsRpc(
+            currentSession.sessionId,
+            currentSession.scopes.includes(AuthOrchestrationOperateScope)
+              ? workspace.codexRefresh.request
+              : Effect.void,
+          ),
+        ),
+      ),
+    ),
     layerAuthAccessWsRpc(currentSession.sessionId),
     layerOrchestrationReadWsRpc,
     layerOrchestrationDispatchWsRpc({
