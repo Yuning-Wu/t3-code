@@ -32,27 +32,44 @@ git branch --set-upstream-to=origin/main main
 git remote -v
 ```
 
-同步上游前确保工作区干净，以下命令逐步执行，遇错停止。浅克隆找不到共同祖先时先补足双方历史，不能用 `--allow-unrelated-histories`。
+每次在独立工作区集成。先在原仓库执行以下命令，记录两端提交。浅克隆找不到共同祖先时先补足双方历史，不能用 `--allow-unrelated-histories`。
 
 ```sh
-git switch main
 git fetch origin main
-git merge --ff-only origin/main
 git fetch upstream main
-git rev-list --left-right --count main...upstream/main
-git diff --stat main...upstream/main
-git merge-tree --write-tree --name-only main upstream/main
+base=$(git rev-parse origin/main)
+incoming=$(git rev-parse upstream/main)
+git rev-list --left-right --count "$base...$incoming"
 ```
 
-左右数字依次是本地和上游各自独有的提交数。右侧为零时已同步。`merge-tree` 只预演，有冲突时先审查涉及的文件。决定同步后执行 `git merge --no-ff --no-commit upstream/main`，逐个解决冲突并暂存，保留两边的历史。重点检查桌面应用身份、数据目录、快捷键、构建脚本和本仓库的安装说明。无法确认时用 `git merge --abort` 撤销本次合并。
-
-检查暂存差异，按[开发指南](../docs/operations/00_development.md)验证受影响功能，再完成合并并核对远端。不要把 `main` 重置到上游。
+左侧是 fork 独有提交数。右侧为零就结束。否则在仓库旁创建临时工作区，下列命令逐步执行。预演退出码 1 表示有冲突，检查对应文件后继续实际合并，其他错误先排查。
 
 ```sh
-vp run check:changed origin/main
+integration=$(mktemp -d ../yo-upstream.XXXXXX)
+git worktree add --detach "$integration" "$base"
+cd "$integration"
+git diff --stat "$base...$incoming"
+git merge-tree --write-tree --name-only "$base" "$incoming"
+git merge --no-ff --no-commit "$incoming"
+```
+
+按 [AGENTS.md](../AGENTS.md) 逐处解决冲突并暂存。检查 `git diff --cached "$incoming"` 是否保留全部定制。若需撤销尚未提交的合并，在临时工作区执行 `git merge --abort`。按[开发指南](../docs/operations/00_development.md)安装依赖并测试。先在隔离目录生成合并提交，再以上游为基准检查 fork 的全部差异。以下每步都须成功才继续，远端变化时基于新提交重新集成和验证。
+
+```sh
+git diff --cached --check
 git commit --no-edit
-git merge-base --is-ancestor upstream/main main
-git push origin main
-git rev-parse main
+git merge-base --is-ancestor "$base" HEAD
+git merge-base --is-ancestor "$incoming" HEAD
+vp run check:changed "$incoming"
+git fetch origin main
+test "$(git rev-parse origin/main)" = "$base"
+git push origin HEAD:refs/heads/main
+git rev-parse HEAD
 git ls-remote origin refs/heads/main
 ```
+
+确认远端哈希一致，返回原仓库。仅在本机位于干净的 `main` 时执行 `git merge --ff-only origin/main`。成功后用 `git worktree remove "$integration"` 清理本次工作区。有未提交改动时保留它们，单独安排本机快进。
+
+### 定时同步
+
+在一台常用电脑的 T3 中创建一个每日 04:30（本地时间）的定时任务，名称为「Yo Workbench 每日上游同步」。提示词中填入仓库绝对路径，要求按根目录 AGENTS.md 的同步流程执行并汇报。新机先查同名任务，迁移时停用旧机任务及旧的 `gh repo sync` 计划，避免重复。定时配置不随 Git 复制。运行需要 T3 服务、可用的 Agent、Git 凭据和本地工具链。不要让更新任务自行修改调度。

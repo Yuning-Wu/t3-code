@@ -5,7 +5,14 @@
 - 这里是 `Yuning-Wu/yo-workbench`。默认在自己的 `main` 开发，跟踪 `origin/main`。`personal` 仅保留历史。首次克隆时按[分支与同步](.github/README.md#分支与同步)配置只读的 `upstream`，指向 `pingdotgg/t3code`。
 - 每项改动完成后，检查差异，只提交本次工作。运行针对性测试和 `vp run check:changed`，通过后及时合入 `main` 并推送到自己的 `origin/main`，核对远端提交。临时分支也要完成合入。除非用户指定其他流程，不另开 PR。
 - 推送前核对目标仓库，遇到远端新提交先整合并复测。禁止强推、覆盖他人工作或向上游推送。检查失败或无法安全合并时保留现场，报告阻塞原因。
-- 同步上游时按上述流程预检冲突，用普通 merge 保留上游历史和本地定制。改动涉及新机安装时同步维护[迁移指南](docs/operations/chrome-macos/README.md)，凭据和本机授权留在本机。
+- 改动涉及新机安装时同步维护[迁移指南](docs/operations/chrome-macos/README.md)，凭据和本机授权留在本机。
+
+### 同步上游（手动与定时）
+
+1. 按[分支与同步](.github/README.md#分支与同步)核对两个远端并获取各自的 `main`，记录双方提交。若目标上游提交已在 `origin/main` 历史中，跳过合并和构建。禁止重复调度或用镜像覆盖主分支。
+2. 从 `origin/main` 建独立工作区，预演后用 `git merge --no-ff --no-commit` 合并固定的上游提交。不要夹带本机未提交或未推送的工作。既检查冲突，也检查自动合并的定制文件。按功能逐处解决，不能整文件选一边。若影响产品取舍且意图不清，保留隔离现场，报告阻塞。
+3. 保留 Yo Workbench 的品牌、应用身份、数据和登录隔离、Dock 与菜单栏、归档快捷键、Chrome 安装与本规则。跟随上游修复和功能变更，移除已失效的权限说明。检查相对上游的完整差异，验证受影响功能，执行 `vp run check:changed`。合并提交必须包含双方历史。
+4. 通过后复核远端未变，正常推送到 `origin/main` 并核验提交。仅在安全时快进本机 `main`。定时任务遇到本机有改动时保留原工作区并报告待快进。汇报同步范围、冲突处理、测试及两端状态。只同步源码，不自动替换或重启正在运行的应用。
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
