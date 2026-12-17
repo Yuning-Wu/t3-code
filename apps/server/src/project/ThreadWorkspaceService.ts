@@ -24,6 +24,7 @@ import {
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { codexThreadId, makeCodexWorkspaceSync } from "./codexWorkspaceSync.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -86,6 +87,11 @@ const make = Effect.gen(function* () {
 
   const fail = (reason: string) => (cause: unknown) => new ThreadWorkspaceError({ reason, cause });
 
+  const syncCodexWorkspace = yield* makeCodexWorkspaceSync;
+  const syncFailure = fail(
+    "The thread moved in T3, but ChatGPT could not update its project. Check the project in ChatGPT.",
+  );
+
   const promote: ThreadWorkspaceService["Service"]["promote"] = Effect.fn(
     "ThreadWorkspaceService.promote",
   )(function* (input) {
@@ -127,10 +133,15 @@ const make = Effect.gen(function* () {
       }
     }
 
+    const nativeIds = new Set<string>();
     for (const candidate of moveSet.values()) {
       const records = yield* threads
-        .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+        .getThreadRecords(candidate.id, ["runs", "runtimeRequests", "providerThreads"], {
+          turnItemTypes: [],
+        })
         .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+      const nativeId = codexThreadId(records);
+      if (nativeId) nativeIds.add(nativeId);
       if (threadHasUnfinishedWork(records)) {
         return yield* new ThreadWorkspaceError({
           reason: `"${candidate.title}" is still working. Finish or stop it first.`,
@@ -154,6 +165,15 @@ const make = Effect.gen(function* () {
               projectId,
             })
             .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
+        }
+        const synced = yield* Effect.forEach(nativeIds, (id) =>
+          syncCodexWorkspace(id, { cwd: folder, projectName: thread.title }).pipe(Effect.result),
+        );
+        if (synced.some((result) => result._tag === "Failure")) {
+          return yield* new ThreadWorkspaceError({
+            reason:
+              "The project was created in T3, but some chats could not be updated in ChatGPT.",
+          });
         }
         return { projectId };
       }),
@@ -206,14 +226,14 @@ const make = Effect.gen(function* () {
           reason: "This thread cannot change workspace.",
         });
       }
-      const blocker = yield* threads
-        .getThreadRecords(threadId, ["runs", "runtimeRequests"], {
+      const records = yield* threads
+        .getThreadRecords(threadId, ["runs", "runtimeRequests", "providerThreads"], {
           turnItemTypes: [],
         })
-        .pipe(
-          Effect.flatMap(threads.getWorkspaceMoveBlocker),
-          Effect.mapError(fail("Could not read the thread's activity.")),
-        );
+        .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
+      const blocker = yield* threads
+        .getWorkspaceMoveBlocker(records)
+        .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
       if (blocker !== null) {
         return yield* new ThreadWorkspaceError({
           reason:
@@ -361,6 +381,7 @@ const make = Effect.gen(function* () {
             Effect.mapError(fail("Could not create a No project folder.")),
           );
       }
+      const cwd = worktreePath ?? project.workspaceRoot;
       const commandId = CommandId.make(`thread-workspace-move:${yield* randomId}`);
       yield* Effect.uninterruptible(
         Effect.gen(function* () {
@@ -384,9 +405,15 @@ const make = Effect.gen(function* () {
                 ),
               ),
             );
+          if (target.type === "project" || target.type === "scratch") {
+            yield* syncCodexWorkspace(codexThreadId(records), {
+              cwd,
+              projectName: isScratch ? null : project.title,
+            }).pipe(Effect.mapError(syncFailure));
+          }
         }),
       );
-      return { projectId, cwd: worktreePath ?? project.workspaceRoot };
+      return { projectId, cwd };
     },
     (effect, input) => moves.withLock(input.threadId, effect),
   );
