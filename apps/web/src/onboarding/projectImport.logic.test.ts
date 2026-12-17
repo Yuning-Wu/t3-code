@@ -32,6 +32,12 @@ const github = (repository: string) => ({
 });
 
 describe("partitionOnboardingProjects", () => {
+  it("preselects even one recent No project chat without selecting other non-repositories", () => {
+    const loose = candidate("/data/scratch", { git: null, noProject: true, threadCount: 1 });
+    const folder = candidate("/data/notes", { git: null });
+    expect(partitionOnboardingProjects([loose, folder], now).recent).toEqual([loose]);
+  });
+
   it("keeps projects older than 30 days out of the default selection", () => {
     const recent = candidate("/projects/recent");
     const older = candidate("/projects/older", {

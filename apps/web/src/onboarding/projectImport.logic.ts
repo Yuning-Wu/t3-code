@@ -17,8 +17,11 @@ export function partitionOnboardingProjects<T extends AgentSessionProjectCandida
   return {
     available: candidates,
     recent: candidates.filter((candidate) => {
-      if (candidate.git === null) return false;
-      if (candidate.threadCount < DEFAULT_SELECTION_MIN_THREADS) return false;
+      if (
+        !candidate.noProject &&
+        (candidate.git === null || candidate.threadCount < DEFAULT_SELECTION_MIN_THREADS)
+      )
+        return false;
       if (candidate.lastActiveAt === null) return false;
       const lastActiveAt = Date.parse(candidate.lastActiveAt);
       return lastActiveAt >= cutoff && lastActiveAt <= now;

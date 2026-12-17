@@ -476,6 +476,7 @@ it.effect(
           "turnItems",
           "providerThreads",
         ]);
+        expect(records.thread).toMatchObject({ settledOverride: null, settledAt: null });
         expect(records.messages.map((message) => message.text)).toEqual(["Fix it", "Fixed"]);
         const notices = records.turnItems.filter((item) => item.type === "system_notice");
         if (source === unowned) {

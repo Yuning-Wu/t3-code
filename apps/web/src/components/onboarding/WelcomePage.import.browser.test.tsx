@@ -32,6 +32,7 @@ const state = vi.hoisted(() => ({
   config: null as unknown,
   candidates: null as unknown,
   createProject: vi.fn(),
+  openScratch: vi.fn(),
   importThreads: vi.fn(),
   refreshProviders: vi.fn(),
   mutateProviderInstance: vi.fn(),
@@ -126,7 +127,7 @@ vi.mock(import("../../state/entities"), async (original) => {
 });
 vi.mock(import("../../state/projects"), async (original) => ({
   ...(await original()),
-  projectEnvironment: { create: "createProject" } as never,
+  projectEnvironment: { create: "createProject", openScratch: "openScratch" } as never,
 }));
 vi.mock(import("../../state/agentSessions"), async (original) => ({
   ...(await original()),
@@ -182,6 +183,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   useAtomCommand: ((
     command:
       | "createProject"
+      | "openScratch"
       | "importThreads"
       | "refreshProviders"
       | "mutateProviderInstance"
@@ -350,6 +352,7 @@ function setup() {
     candidate("/projects/first"),
     candidate("/projects/second"),
   ]).pipe(Atom.keepAlive);
+  state.openScratch.mockReset();
   state.createProject
     .mockReset()
     .mockImplementation(async (input: CreateProjectInput) => recordProject(input));
@@ -402,6 +405,36 @@ it("reads no agent history until Find my projects is pressed, which can also all
     },
   });
   await vi.waitFor(() => button("Import 2 projects and start"));
+});
+
+it("imports one recent Codex chat into No project without creating a named project", async () => {
+  using _now = setup();
+  const scratch = {
+    environmentId: primaryId,
+    id: ProjectId.make("scratch"),
+    workspaceRoot: "/data/scratch",
+  };
+  appAtomRegistry.set(projectsAtom(), [scratch]);
+  appAtomRegistry.set(candidatesAtom(), [
+    candidate(scratch.workspaceRoot, {
+      title: "No project",
+      noProject: true,
+      git: null,
+      threadCount: 1,
+      alreadyImported: true,
+      projectId: scratch.id,
+    }),
+  ]);
+  state.openScratch.mockResolvedValue(AsyncResult.success(scratch));
+  await using _screen = await mountWelcome();
+  await click("Import threads and start");
+  await vi.waitFor(() =>
+    expect(state.importThreads).toHaveBeenCalledWith({
+      environmentId: primaryId,
+      input: { projectId: scratch.id, expectedWorkspaceRoot: scratch.workspaceRoot },
+    }),
+  );
+  expect(state.createProject).not.toHaveBeenCalled();
 });
 
 it("completes accepted imports when permission is revoked after the final server write", async () => {

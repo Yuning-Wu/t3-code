@@ -35,8 +35,9 @@ Select **Set up** to scan the QR code for iOS or Android, then sign in to T3 Con
 
 T3 Code scans directories used by Claude Code, Codex, and Pi (turn on Pi under **Add more agents** to include Pi sessions).
 
-- Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects, Codex scratch directories, and `Downloads`). Use **Review all** to customize the selection.
-- Conversations active in the last 30 days are imported so you can continue them in T3 Code.
+- Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects and `Downloads`). Use **Review all** to customize the selection.
+- Recent Codex conversations without a project under `~/Documents/Codex` are pre-selected together as **No project**. Each keeps its original working folder. Chats assigned to a Codex project follow that project.
+- Conversations active in the last 30 days are imported as active threads. Importing again preserves the status of existing threads.
 
 ### Import limits
 

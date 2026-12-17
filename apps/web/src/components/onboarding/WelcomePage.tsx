@@ -1639,6 +1639,7 @@ function useProjectImport({
   const writableEnvironments = useEnvironmentsWithScope(scans, AuthOrchestrationOperateScope);
   const gt = useGT();
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
+  const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const importThreads = useAtomCommand(agentSessionImport, { reportFailure: false });
   const importWarningRef = useRef("");
   // Per project, so a retry that skips finished projects still counts their threads.
@@ -1672,8 +1673,9 @@ function useProjectImport({
   // history again unless the user picks them. The scan can be 30 s old, so the live list decides.
   const projects = useProjects();
   const isNewProject = isNewOnboardingProject(projects);
-  const isNew = (candidate: ImportCandidate) => isNewProject(candidate.environmentId, candidate);
-  const recent = recentActive.filter(isNew);
+  const isNew = (candidate: ImportCandidate) =>
+    !candidate.noProject && isNewProject(candidate.environmentId, candidate);
+  const recent = recentActive.filter((candidate) => candidate.noProject || isNew(candidate));
   const recentKeys = new Set(recent.map((candidate) => candidate.key));
   const knownKeys = new Set(importSelection?.knownKeys);
   const pickedKeys = new Set(importSelection?.keys);
@@ -1773,7 +1775,15 @@ function useProjectImport({
         }
         if (importedProjects.has(candidate.key)) continue;
         let projectId = resolveOnboardingProjectId(readProjects(), environmentId, candidate);
-        if (projectId === null) {
+        if (candidate.noProject) {
+          const scratch = await openScratch({ environmentId, input: {} });
+          if (importGeneration !== importGenerationRef.current) return false;
+          if (scratch._tag !== "Success") {
+            if (!isAtomCommandInterrupted(scratch)) refreshEnvironments.add(environmentId);
+            continue;
+          }
+          projectId = scratch.value.id;
+        } else if (projectId === null) {
           let attempt = projectAttempts.get(candidate.key);
           if (attempt === undefined) {
             const nextProjectId = newProjectId();
@@ -1969,7 +1979,7 @@ function ImportCandidateList({
               <ImportCandidateRow
                 key={candidate.key}
                 candidate={candidate}
-                path={candidate.path}
+                {...(candidate.noProject ? { label: candidate.title } : { path: candidate.path })}
                 nested
                 checked={selectedKeys.has(candidate.key)}
                 onCheckedChange={(checked) => setKeys([candidate.key], checked)}

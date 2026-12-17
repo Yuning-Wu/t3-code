@@ -1326,6 +1326,70 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("groups loose Codex chats under No project and keeps each working folder", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* makeTempDir("codex-user-");
+        const base = path.join(home, ".t3");
+        const root = path.join(base, "scratch");
+        const docs = path.join(home, "Documents", "Codex");
+        const input = {
+          configBaseDir: base,
+          claudeHomePath: path.join(home, ".claude"),
+          codexHomePath: path.join(home, ".codex"),
+          importedWorkspaceRoots: [root],
+        };
+        const now = Date.parse("2026-11-08T12:00:00Z");
+        yield* TestClock.setTime(now);
+        const chats = [path.join(docs, "2026-11-08", "alpha"), path.join(docs, "2026-11-08-beta")];
+        for (const [i, cwd] of [
+          ...chats,
+          docs,
+          path.join(home, "Downloads"),
+          path.join(root, "own"),
+        ].entries()) {
+          yield* fs.makeDirectory(cwd, { recursive: true });
+          yield* writeTranscript({
+            filePath: path.join(
+              input.codexHomePath,
+              "sessions",
+              "2026",
+              "11",
+              "08",
+              `rollout-${i}.jsonl`,
+            ),
+            contents: [
+              encodeTranscriptRecord({ type: "session_meta", payload: { id: `loose-${i}`, cwd } }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                payload: { type: "user_message", message: `Chat ${i}` },
+              }),
+            ].join("\n"),
+            mtimeMs: now - 1000 + i,
+          });
+        }
+        const atHome = Effect.provideService(HostProcess.HomeDirectory, home);
+        const scan = yield* runScan(input).pipe(atHome);
+        expect(scan.candidates).toMatchObject([
+          {
+            path: root,
+            title: "No project",
+            noProject: true,
+            threadCount: 2,
+            projectId: "project-1",
+          },
+        ]);
+        const outcomes = yield* runRecentThreadOutcomes({ ...input, workspaceRoot: root }).pipe(
+          atHome,
+        );
+        expect(
+          outcomes.map((item) => item._tag === "Importable" && item.worktree?.path).sort(),
+        ).toEqual(chats.toSorted());
+        expect(yield* runRecentThreads({ ...input, workspaceRoot: docs }).pipe(atHome)).toEqual([]);
+      }),
+    );
+
     it.effect("imports Codex chats moved from a scratch folder into a Codex project", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;

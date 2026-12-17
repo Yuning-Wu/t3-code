@@ -48,6 +48,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
 import * as ServerSettings from "../serverSettings.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { scratchFolderRoot } from "./ManagedProjectFolders.ts";
 import { parseGitfileTarget } from "./worktreeContainer.ts";
 import {
   createTranscriptJsonReader,
@@ -1075,10 +1076,10 @@ export const make = Effect.gen(function* () {
       normalizeProjectPathForComparison(path.resolve(directory)),
     ),
   );
-  const excludedProjectAncestors = [
-    path.join(homeDir, "Downloads"),
-    path.join(homeDir, "Documents", "Codex"),
-  ];
+  const codexDocuments = path.join(homeDir, "Documents", "Codex");
+  const realCodexDocuments = yield* realPathOf(codexDocuments);
+  const scratchRoot = scratchFolderRoot(serverConfig.baseDir, path);
+  const excludedProjectAncestors = [path.join(homeDir, "Downloads"), codexDocuments];
 
   const isScratchPath = (candidatePath: string) =>
     excludedProjectRoots.has(normalizeProjectPathForComparison(candidatePath)) ||
@@ -1931,6 +1932,24 @@ export const make = Effect.gen(function* () {
     return { transcripts, truncated, operationsUsed: operationBudget - operationsRemaining };
   });
 
+  // Only Codex chat folders qualify. Never expose Downloads, the shared parent, or T3's own sessions.
+  const isCodexChatFolder = Effect.fnUntraced(function* (source: AgentSessionSource, cwd: string) {
+    const inside = (folder: string, parent: string) =>
+      folder !== parent &&
+      normalizeForWorktreeMatch(folder, foldWorktreeCase).startsWith(
+        normalizeForWorktreeMatch(parent, foldWorktreeCase),
+      );
+    if (source !== "codex" || !inside(cwd, codexDocuments) || isT3OwnedPath(cwd)) return false;
+    const stats = yield* statOption(cwd);
+    if (Option.isNone(stats) || stats.value.type !== "Directory") return false;
+    const target = yield* fileSystem.realPath(cwd).pipe(Effect.option);
+    return (
+      Option.isSome(target) &&
+      inside(target.value, realCodexDocuments) &&
+      !isT3OwnedPath(target.value, realT3Dirs)
+    );
+  });
+
   const groupTranscriptsByCwd = Effect.fn("AgentSessionScanner.groupTranscriptsByCwd")(function* (
     source: AgentSessionSource,
     transcripts: ReadonlyArray<TranscriptCandidate>,
@@ -2205,10 +2224,14 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+    const scratchKey = yield* directoryIdentity(scratchRoot);
     for (const candidate of raw) {
       const expanded = expandHomePath(candidate.cwd, homeDir);
       if (!path.isAbsolute(expanded)) continue;
-      const project = directoryProjects.get(path.resolve(expanded));
+      const resolved = path.resolve(expanded);
+      const project = (yield* isCodexChatFolder(candidate.source, resolved))
+        ? { key: scratchKey, path: scratchRoot, git: null }
+        : directoryProjects.get(resolved);
       if (project === undefined || project === null) continue;
 
       const existing = merged.get(project.key);
@@ -2261,7 +2284,8 @@ export const make = Effect.gen(function* () {
       const candidatePath = importedProject?.workspaceRoot ?? entry.path;
       candidates.push({
         path: candidatePath,
-        title: path.basename(candidatePath) || candidatePath,
+        ...(key === scratchKey ? { noProject: true } : {}),
+        title: key === scratchKey ? "No project" : path.basename(candidatePath) || candidatePath,
         ...(importedProject === undefined ? {} : { projectId: importedProject.id }),
         sources: entry.sources,
         threadCount: entry.threadCount,
@@ -2294,7 +2318,11 @@ export const make = Effect.gen(function* () {
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    if (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot, realT3Dirs)) {
+    const noProject = root === scratchRoot || realRoot === (yield* realPathOf(scratchRoot));
+    if (
+      !noProject &&
+      (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot, realT3Dirs))
+    ) {
       return Stream.empty;
     }
     const rootIdentity = yield* directoryIdentity(root);
@@ -2327,8 +2355,10 @@ export const make = Effect.gen(function* () {
     });
     const directoryProjects = yield* resolveDirectoryProjects(candidateDirectories);
     const belongsToRoot = Effect.fn("AgentSessionScanner.belongsToRoot")(function* (
+      source: AgentSessionSource,
       resolved: string,
     ) {
+      if (noProject) return yield* isCodexChatFolder(source, resolved);
       if ((yield* directoryIdentity(resolved)) === rootIdentity) return true;
       if (!directoryProjects.has(resolved)) {
         const project = (yield* resolveDirectoryProjects([resolved])).get(resolved) ?? null;
@@ -2382,7 +2412,7 @@ export const make = Effect.gen(function* () {
       const expanded = expandHomePath(candidate.cwd, homeDir);
       if (!path.isAbsolute(expanded)) continue;
       const resolved = path.resolve(expanded);
-      if (!(yield* belongsToRoot(resolved))) continue;
+      if (!(yield* belongsToRoot(candidate.source, resolved))) continue;
 
       for (const transcript of candidate.transcripts) {
         if (
@@ -2550,10 +2580,16 @@ export const make = Effect.gen(function* () {
             yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
             homeDir,
           );
-          if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
+          if (
+            !path.isAbsolute(expandedCwd) ||
+            !(yield* belongsToRoot(candidate.source, path.resolve(expandedCwd)))
+          ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
-          const worktree = yield* rootWorktree(path.resolve(expandedCwd));
+          // Retain each chat's own files and cwd instead of running unrelated chats in one folder.
+          const worktree = noProject
+            ? { path: path.resolve(expandedCwd), branch: null }
+            : yield* rootWorktree(path.resolve(expandedCwd));
 
           const inheritedRecords =
             candidate.source === "codex"
