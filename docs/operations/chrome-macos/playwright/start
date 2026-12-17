@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+umask 077
+here=$(CDPATH= cd "$(dirname "$0")" && pwd)
+node_bin=$(cat "$here/node-path")
+if [ ! -x "$node_bin" ]; then
+  echo 'Node path changed. Refresh node-path using the macOS setup guide.' >&2
+  exit 1
+fi
+PLAYWRIGHT_MCP_EXTENSION_TOKEN=$(/usr/bin/security find-generic-password -s local.t3.playwright-extension -a "$(/usr/bin/id -un)" -w)
+test -n "$PLAYWRIGHT_MCP_EXTENSION_TOKEN" || exit 1
+export PLAYWRIGHT_MCP_EXTENSION_TOKEN
+exec "$node_bin" "$here/node_modules/@playwright/mcp/cli.js" \
+  --extension --browser chrome --profile-dir-name "${T3_CHROME_PROFILE:-Default}" \
+  --background --session-name "${PLAYWRIGHT_MCP_SESSION_NAME:-T3 Code}" \
+  --session-color "${PLAYWRIGHT_MCP_SESSION_COLOR:-cyan}" \
+  --idle-timeout "${PLAYWRIGHT_MCP_IDLE_TIMEOUT:-180000}" \
+  --init-page "$here/release-empty.cjs" --caps devtools --no-webmcp

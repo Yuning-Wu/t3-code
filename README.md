@@ -27,6 +27,8 @@ T3 Code runs the coding agents on your machine and gives them one fast interface
 
 It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
 
+> **Yo Workbench** · [本 fork 的安装、开发与上游同步](.github/README.md) · [新 Mac 恢复 Chrome 控制](docs/operations/chrome-macos/README.md)
+
 ## What you get
 
 - **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.

@@ -1,5 +1,12 @@
 # T3 Code
 
+## Yo Workbench fork rules
+
+- 这里是 `Yuning-Wu/yo-workbench`。默认在自己的 `main` 开发，跟踪 `origin/main`。`personal` 仅保留历史。首次克隆时按[分支与同步](.github/README.md#分支与同步)配置只读的 `upstream`，指向 `pingdotgg/t3code`。
+- 每项改动完成后，检查差异，只提交本次工作。运行针对性测试和 `vp run check:changed`，通过后及时合入 `main` 并推送到自己的 `origin/main`，核对远端提交。临时分支也要完成合入。除非用户指定其他流程，不另开 PR。
+- 推送前核对目标仓库，遇到远端新提交先整合并复测。禁止强推、覆盖他人工作或向上游推送。检查失败或无法安全合并时保留现场，报告阻塞原因。
+- 同步上游时按上述流程预检冲突，用普通 merge 保留上游历史和本地定制。改动涉及新机安装时同步维护[迁移指南](docs/operations/chrome-macos/README.md)，凭据和本机授权留在本机。
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
