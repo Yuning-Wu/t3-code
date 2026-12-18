@@ -6,6 +6,8 @@
 
 > 按 docs/operations/chrome-macos/README.md 安装并验证 Chrome 控制。默认使用原生扩展，配好 Playwright 备用通道并保持停用。保留已有配置，只用临时测试页。需要本人配对时告诉我具体步骤，不要索取或输出令牌。
 
+如需把每日源码同步迁到这台 Mac，按[定时同步](../../../.github/README.md#定时同步)单独安装。Chrome 安装不会创建同步任务。
+
 ## 1. 准备原生扩展
 
 1. 在运行 Chrome 的 Mac 上执行安装。检查 Google Chrome、ChatGPT.app 和 T3 的 Codex 提供方。通过 ChatGPT 的 Computer use 设置安装并启用官方 Chrome 扩展，完成本机连接。旧机器的登录态、扩展授权和钥匙串不随 Git 迁移。

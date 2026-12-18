@@ -72,4 +72,16 @@ git ls-remote origin refs/heads/main
 
 ### 定时同步
 
-在一台常用电脑的 T3 中创建一个每日 04:30（本地时间）的定时任务，名称为「Yo Workbench 每日上游同步」。提示词中填入仓库绝对路径，要求按根目录 AGENTS.md 的同步流程执行并汇报。新机先查同名任务，迁移时停用旧机任务及旧的 `gh repo sync` 计划，避免重复。定时配置不随 Git 复制。运行需要 T3 服务、可用的 Agent、Git 凭据和本地工具链。不要让更新任务自行修改调度。
+仅在一台 Mac 上用 launchd 每天 04:30 执行[同步脚本](../docs/operations/upstream-macos/sync.py)。不需要启动 T3。不要另设 T3 定时任务或 `gh repo sync`。迁移前先停用旧机的计划，确认没有正在运行的同步。
+
+仓库放在 `~/projects/yo-workbench`。在 launchd 可用的路径下准备仓库指定的 Node、pnpm、可非交互访问 GitHub 的 Git 和已用 ChatGPT 登录的 Codex CLI。可放入 `~/.local/share/yo-workbench-sync/bin`。在仓库根目录运行以下命令。
+
+```sh
+/usr/bin/python3 -B docs/operations/upstream-macos/verify.py
+/usr/bin/python3 -B docs/operations/upstream-macos/install.py
+launchctl print "gui/$(id -u)/com.yo.yo-workbench-sync"
+```
+
+安装程序先预演，再复制脚本并注册当前用户的 LaunchAgent。源文件变化后需重新安装。停用时先确认任务空闲，再执行 `launchctl bootout "gui/$(id -u)/com.yo.yo-workbench-sync"`，永久停用还需移除 `~/Library/LaunchAgents/com.yo.yo-workbench-sync.plist`。
+
+用 `/usr/bin/python3 -u ~/.local/share/yo-workbench-sync/sync.py --preview` 获取两个 main 并预演，不调用 AI、推送或快进。实际运行遇到 Git 冲突才调用 Codex 编辑冲突文件。脚本检查其他定制补丁，运行测试和串行检查，核对双亲与远端后推送。无冲突时远端正常前进会重新集成和验证一次。检查失败、需要取舍或再次并发时保留隔离工作区，查看 `~/Library/Logs/yo-workbench-sync/sync.log`。本地有改动时不快进。

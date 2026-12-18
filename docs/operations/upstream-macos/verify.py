@@ -1,0 +1,141 @@
+"""Offline end-to-end Git tests. The model and package commands are stand-ins."""
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import sync
+
+
+class SyncTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = root = Path(tmp.name).resolve()
+        self.local = root / "local"
+        self.up = root / "up"
+        self.origin = root / "origin.git"
+        config = patch.multiple(sync, STATE=root, REPO=self.local, ORIGIN=str(self.origin),
+                                UPSTREAM=str(self.up))
+        config.start()
+        self.addCleanup(config.stop)
+        env = patch.dict(os.environ, HOME=str(root), PATH=f"{root}:/usr/bin:/bin",
+                         GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="Test", GIT_COMMITTER_NAME="Test",
+                         GIT_AUTHOR_EMAIL="test@example.org", GIT_COMMITTER_EMAIL="test@example.org")
+        env.start()
+        self.addCleanup(env.stop)
+        for program in ("node", "pnpm", "vp", "codex"):
+            stub = root / program
+            stub.write_text("""#!/bin/sh
+echo "$@" >> "$HOME/$(basename "$0").calls"
+case "$1" in
+  login) if [ -f "$HOME/api" ]; then echo "API key mode"; exit 0; fi
+    echo 'Logged in using ChatGPT' ;;
+  exec)
+    while [ "$1" != -o ]; do shift; done
+    echo 'fork + upstream' > shared
+    echo RESOLVED > "$2" ;;
+  run) test ! -f "$HOME/fail" ;;
+esac
+""")
+            stub.chmod(0o700)
+        sync.git(root, "init", "-b", "main", str(self.up))
+        self.commit(self.up, "shared", "initial")
+        sync.git(root, "clone", "--bare", str(self.up), str(self.origin))
+        sync.git(root, "clone", str(self.origin), str(self.local))
+        sync.git(self.local, "remote", "add", "upstream", str(self.up))
+        sync.git(self.local, "remote", "set-url", "--push", "upstream", "DISABLED")
+        self.commit(self.local, "shared", "fork")
+        sync.git(self.local, "push", "origin", "main")
+        self.base = self.head(self.origin)
+
+    @staticmethod
+    def commit(repo, name, content):
+        (repo / name).write_text(content + "\n")
+        sync.git(repo, "add", name)
+        sync.git(repo, "commit", "-m", content)
+        (repo / "docs/operations/chrome-macos/playwright").mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def head(repo):
+        return sync.git(repo, "rev-parse", "HEAD")
+
+    def auto(self):
+        # Stand-in for the tracked Chrome test files in the real fork.
+        chrome = self.up / "docs/operations/chrome-macos/playwright/verify-tabs.mjs"
+        self.commit(self.up, str(chrome), "update")
+
+    def test_no_update(self):
+        sync.sync()
+        self.assertFalse(list(self.root.glob("*.calls")))
+
+    def test_auto_dirty_and_later_fast_forward(self):
+        self.auto()
+        (self.local / "shared").write_text("uncommitted")
+        sync.sync()
+        self.assertNotEqual(self.head(self.origin), self.base)
+        self.assertEqual(self.head(self.local), self.base)
+        self.assertEqual((self.local / "shared").read_text(), "uncommitted")
+        self.assertFalse((self.root / "codex.calls").exists())
+        (self.local / "shared").write_text("fork\n")
+        sync.sync()
+        self.assertEqual(self.head(self.local), self.head(self.origin))
+        self.assertFalse(list(self.root.glob("yo-upstream.*")))
+
+    def test_conflict(self):
+        self.auto()
+        self.commit(self.up, "shared", "upstream")
+        sync.sync(preview=True)
+        self.assertFalse((self.root / "codex.calls").exists())
+        sync.sync()
+        self.assertEqual((self.local / "shared").read_text(), "fork + upstream\n")
+        self.assertEqual((self.root / "codex.calls").read_text().count("exec --"), 1)
+        self.assertIn("--concurrency 1", (self.root / "vp.calls").read_text())
+
+    def test_remote_moves_once(self):
+        self.auto()
+        validate = sync.validate
+        def advance(wt, upstream):
+            validate(wt, upstream)
+            if not (self.up / "late").exists():
+                self.commit(self.up, "late", "second")
+        with patch.object(sync, "validate", advance):
+            sync.sync()
+        self.assertTrue((self.local / "late").exists())
+        self.assertEqual((self.root / "vp.calls").read_text().count("check:changed"), 2)
+        self.assertFalse((self.root / "codex.calls").exists())
+
+    def test_failure(self):
+        self.auto()
+        (self.root / "fail").touch()
+        with self.assertRaisesRegex(RuntimeError, "vp run"):
+            sync.sync()
+        self.assertEqual(self.head(self.origin), self.base)
+        self.assertTrue(list(self.root.glob("yo-upstream.*")))
+        self.assertFalse((self.root / "codex.calls").exists())
+
+    def test_key_login_blocked(self):
+        self.commit(self.up, "shared", "upstream")
+        (self.root / "api").touch()
+        with self.assertRaisesRegex(RuntimeError, "ChatGPT login required"):
+            sync.sync()
+        self.assertNotIn("exec --", (self.root / "codex.calls").read_text())
+        self.assertEqual(self.head(self.origin), self.base)
+
+    def test_lost_customization(self):
+        self.auto()
+        self.commit(self.up, "shared", "fork")
+        with self.assertRaisesRegex(RuntimeError, "fork patch changed"):
+            sync.sync()
+        self.assertEqual(self.head(self.origin), self.base)
+        self.assertFalse((self.root / "codex.calls").exists())
+
+    def test_wrong_remote(self):
+        sync.git(self.local, "remote", "set-url", "--push", "upstream", str(self.up))
+        with self.assertRaisesRegex(RuntimeError, "unexpected upstream"):
+            sync.sync()
+
+
+if __name__ == "__main__":
+    unittest.main()
