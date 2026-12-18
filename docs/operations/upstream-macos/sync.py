@@ -9,9 +9,9 @@ from datetime import datetime
 from pathlib import Path
 
 HOME = Path.home()
-REPO = HOME / "projects/yo-workbench"
+REPO = HOME / "projects/t3-code"
 STATE = HOME / ".local/share/yo-workbench-sync"
-ORIGIN = "https://github.com/Yuning-Wu/yo-workbench.git"
+ORIGIN = "https://github.com/Yuning-Wu/t3-code.git"
 UPSTREAM = "https://github.com/pingdotgg/t3code.git"
 
 

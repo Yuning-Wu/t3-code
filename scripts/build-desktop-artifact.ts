@@ -4196,7 +4196,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     description:
       "Yo Workbench is an independent fork of T3 Code, an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
-    homepage: "https://github.com/Yuning-Wu/yo-workbench",
+    homepage: "https://github.com/Yuning-Wu/t3-code",
     author: "Yo Workbench contributors",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(

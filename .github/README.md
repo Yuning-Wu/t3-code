@@ -20,9 +20,9 @@ Use **Thread: Settle** to keep a conversation searchable. Use **Archive thread**
 
 ## 分支与同步
 
-日常开发用自己的 [main](https://github.com/Yuning-Wu/yo-workbench/tree/main)。旧的 `personal` 保留作迁移前的快照。每次完成改动按 [AGENTS.md](../AGENTS.md) 测试、提交并及时推送到 `origin/main`。从临时分支开发时，先把已验证的改动合入本地 `main`。推送被拒绝时先获取并整合远端改动，重新检查，禁止强推。
+日常开发用自己的 [main](https://github.com/Yuning-Wu/t3-code/tree/main)。旧的 `personal` 保留作迁移前的快照。每次完成改动按 [AGENTS.md](../AGENTS.md) 测试、提交并及时推送到 `origin/main`。从临时分支开发时，先把已验证的改动合入本地 `main`。推送被拒绝时先获取并整合远端改动，重新检查，禁止强推。
 
-新克隆只自带 `origin`。先用 `git remote -v` 核对其读写目标都是 `Yuning-Wu/yo-workbench`。仅在缺少 `upstream` 时执行第一行。已有同名远端须确认它指向 `pingdotgg/t3code` 再继续。
+新克隆只自带 `origin`。先用 `git remote -v` 核对其读写目标都是 `Yuning-Wu/t3-code`。仅在缺少 `upstream` 时执行第一行。已有同名远端须确认它指向 `pingdotgg/t3code` 再继续。
 
 ```sh
 git remote add -t main upstream https://github.com/pingdotgg/t3code.git
@@ -74,7 +74,7 @@ git ls-remote origin refs/heads/main
 
 仅在一台 Mac 上用 launchd 每天 04:30 执行[同步脚本](../docs/operations/upstream-macos/sync.py)。不需要启动 T3。不要另设 T3 定时任务或 `gh repo sync`。迁移前先停用旧机的计划，确认没有正在运行的同步。
 
-仓库放在 `~/projects/yo-workbench`。在 launchd 可用的路径下准备仓库指定的 Node、pnpm、可非交互访问 GitHub 的 Git 和已用 ChatGPT 登录的 Codex CLI。可放入 `~/.local/share/yo-workbench-sync/bin`。在仓库根目录运行以下命令。
+仓库放在 `~/projects/t3-code`。在 launchd 可用的路径下准备仓库指定的 Node、pnpm、可非交互访问 GitHub 的 Git 和已用 ChatGPT 登录的 Codex CLI。可放入 `~/.local/share/yo-workbench-sync/bin`。在仓库根目录运行以下命令。
 
 ```sh
 /usr/bin/python3 -B docs/operations/upstream-macos/verify.py

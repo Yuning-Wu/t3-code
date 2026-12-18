@@ -2,7 +2,7 @@
 
 ## Yo Workbench fork rules
 
-- 这里是 `Yuning-Wu/yo-workbench`。默认在自己的 `main` 开发，跟踪 `origin/main`。`personal` 仅保留历史。首次克隆时按[分支与同步](.github/README.md#分支与同步)配置只读的 `upstream`，指向 `pingdotgg/t3code`。
+- 这里是 `Yuning-Wu/t3-code`。默认在自己的 `main` 开发，跟踪 `origin/main`。`personal` 仅保留历史。首次克隆时按[分支与同步](.github/README.md#分支与同步)配置只读的 `upstream`，指向 `pingdotgg/t3code`。
 - 每项改动完成后，检查差异，只提交本次工作。运行针对性测试和 `vp run check:changed`，通过后及时合入 `main` 并推送到自己的 `origin/main`，核对远端提交。临时分支也要完成合入。除非用户指定其他流程，不另开 PR。
 - 推送前核对目标仓库，遇到远端新提交先整合并复测。禁止强推、覆盖他人工作或向上游推送。检查失败或无法安全合并时保留现场，报告阻塞原因。
 - 改动涉及新机安装时同步维护[迁移指南](docs/operations/chrome-macos/README.md)，凭据和本机授权留在本机。
