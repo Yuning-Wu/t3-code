@@ -1,4 +1,5 @@
 """Offline end-to-end Git tests. The model and package commands are stand-ins."""
+import json
 import os
 import tempfile
 import unittest
@@ -180,6 +181,74 @@ esac
             sync.sync()
         self.assertEqual(self.head(self.origin), self.base)
         self.assertFalse((self.root / "codex.calls").exists())
+
+    def test_t3_settings_order_and_disabled_skipped(self):
+        self.auto()
+        self.commit(self.up, "shared", "upstream")
+        claude = self.root / "custom-claude"
+        claude.write_text("""#!/bin/sh
+echo "$@" >> "$HOME/custom-claude.calls"
+echo 'fork + upstream' > shared
+echo RESOLVED
+""")
+        claude.chmod(0o700)
+        settings = self.root / "Library/Application Support/yo-workbench-data/userdata/settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps({
+            "defaultModelSelection": {"instanceId": "codex", "model": "gpt"},
+            "fallbackModelSelection": {"instanceId": "claudeAgent", "model": "sonnet"},
+            "favorites": [{"provider": "antigravity", "model": "gemini"}],
+            "providerInstances": {
+                "codex": {"driver": "codex", "enabled": False, "config": {}},
+                "claudeAgent": {"driver": "claudeAgent", "enabled": True, "config": {"binaryPath": str(claude)}},
+                "antigravity": {"driver": "antigravity", "enabled": True, "config": {}},
+            },
+        }))
+        sync.sync()
+        self.assertFalse((self.root / "codex.calls").exists())
+        self.assertEqual((self.root / "custom-claude.calls").read_text().count("--permission-mode acceptEdits"), 1)
+        self.assertFalse((self.root / "agy.calls").exists())
+        self.assertEqual((self.local / "shared").read_text(), "fork + upstream\n")
+
+    def test_t3_settings_generic_acp_harness(self):
+        self.auto()
+        self.commit(self.up, "shared", "upstream")
+        acp_stub = self.root / "future-acp-harness"
+        acp_stub.write_text("""#!/usr/bin/env python3
+import json, pathlib, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1}}), flush=True)
+    elif m == "session/new":
+        print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": "s1"}}), flush=True)
+    elif m == "session/prompt":
+        print(json.dumps({"jsonrpc": "2.0", "id": 99, "method": "session/request_permission",
+                          "params": {"options": [{"optionId": "allow", "kind": "allow_once"}]}}), flush=True)
+        resp = json.loads(sys.stdin.readline())
+        assert resp["result"]["outcome"]["optionId"] == "allow"
+        pathlib.Path("shared").write_text("fork + upstream\\n")
+        print(json.dumps({"jsonrpc": "2.0", "method": "session/update",
+                          "params": {"update": {"content": {"text": "RESOLVED"}}}}), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}}), flush=True)
+        break
+""")
+        acp_stub.chmod(0o700)
+        settings = self.root / ".t3/userdata/settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps({
+            "defaultModelSelection": {"instanceId": "acpRegistry_future", "model": "v1"},
+            "providerInstances": {
+                "acpRegistry_future": {
+                    "driver": "acpRegistry",
+                    "enabled": True,
+                    "config": {"commandPath": str(acp_stub), "commandArgs": ["--acp"]},
+                },
+            },
+        }))
+        sync.sync()
+        self.assertEqual((self.local / "shared").read_text(), "fork + upstream\n")
 
     def test_upstream_whitespace_warning_allowed(self):
         self.auto()
