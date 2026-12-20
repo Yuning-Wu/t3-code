@@ -4826,6 +4826,9 @@
   "c3ebf54d06929c29": [["label"], " desactivado"],
   "b1b6544a2908aef6": "Incidencias",
   "883cb1fd1467ce6f": "Uso",
+  "faa7efa8bae818ee": "Crear o gestionar un objetivo",
+  "d9469ac2ac566ead": "Objetivo de T3: un turno al iniciar o reanudar, luego se pausa",
+  "3164fdbe24e1b6eb": "Objetivo, status, edit <objetivo>, pause, resume, clear (también @goal)",
   "a4656c0da1840e7b": [
     "Usar ",
     ["names"],
@@ -12879,6 +12882,7 @@
   "53fefcb6e5f1ac2f": "No ha respondido a Detener. Forzar la detención termina el turno y mata los procesos del agente, salvo que otros hilos en curso los compartan.",
   "00a81a460be9ba18": ["Abrir la aprobación de ", ["title"]],
   "dbfac68a98ec122a": ["Abrir la pregunta de ", ["title"]],
+  "fbaf54bd2e9604ee": "Pausar objetivo",
   "3f4ff0cbfbaa6f2b": "Reanudar objetivo",
   "38333eaa6421616f": "Borrar objetivo",
   "b502327429c3d723": "Comentarios de la aprobación",

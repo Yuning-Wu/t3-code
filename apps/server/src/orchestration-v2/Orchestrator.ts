@@ -77,6 +77,7 @@ import {
   orchestratorMcpQuestionBlocksSend,
   isIntermediateCheckpointBaseline,
   repositoryRewindCheckpoint,
+  goalCommandProblem,
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
   ProviderInstanceId,
@@ -1977,18 +1978,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           maxRuntimeMode: managedPolicy.limits.maxRuntimeMode,
         };
 
-  /** The driver when this provider runs `/goal` natively, else undefined. */
+  /** Goal-aware adapters own the entire command, including controls that never reach a model. */
   const goalDriverFor = Effect.fn("Orchestrator.goalDriverFor")(function* (
     command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
     providerInstanceId: ProviderInstanceId,
   ) {
     const adapter = yield* providerAdapters.get(providerInstanceId).pipe(mapDispatchError(command));
     const { driver } = adapter;
-    if (driver === "opencode" || driver === "antigravity") {
+    if (driver === "opencode") {
       const capabilities = yield* adapter.getCapabilities().pipe(mapDispatchError(command));
       return capabilities.turns.supportsNativeGoals === true ? driver : undefined;
     }
-    return driver === "codex" || driver === "claudeAgent" ? driver : undefined;
+    return driver === "codex" ||
+      driver === "claudeAgent" ||
+      driver === "antigravity" ||
+      driver === "acpRegistry"
+      ? driver
+      : undefined;
   });
 
   /** Unsupported goal controls can become new objectives in native providers. */
@@ -1998,15 +2004,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       message: { readonly text: string; readonly attachments: ReadonlyArray<ChatAttachment> },
       providerInstanceId: ProviderInstanceId,
     ) {
-      const goalCommand = parseGoalCommand(message);
-      if (goalCommand === null || goalCommand.type === "set") return;
-      const driver = yield* goalDriverFor(command, providerInstanceId);
-      if (driver === "antigravity") {
+      const problem = goalCommandProblem(message);
+      if (problem !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause:
-            "Antigravity accepts /goal followed by an objective. Interrupt the running turn, then ask Antigravity to stop the current goal.",
+          cause: problem,
+        });
+      }
+      const goalCommand = parseGoalCommand(message);
+      if (goalCommand === null) return;
+      const driver = yield* goalDriverFor(command, providerInstanceId);
+      if (driver === undefined) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This provider does not support T3 goals. Nothing was sent.",
         });
       }
       if (goalCommand.type !== "pause" && goalCommand.type !== "resume") return;
@@ -8758,13 +8771,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
-    // Native goal commands must not steer an existing turn.
-    const parsedGoalCommand = parseGoalCommand(command);
-    const goalCommand =
-      parsedGoalCommand === null ||
-      (yield* goalDriverFor(command, modelSelection.instanceId)) === undefined
-        ? null
-        : parsedGoalCommand;
+    // Validate before resolving a steer or stopping any work.
+    const goalCommand = parseGoalCommand(command);
+    if (goalCommand !== null || goalCommandProblem(command) !== null) {
+      yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
+    }
+    // Goal commands must not steer an existing turn.
+    if (goalCommand !== null) {
+      const owner = projection.providerThreads.find(
+        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+      );
+      if (
+        owner?.goal != null &&
+        owner.goal.status !== "complete" &&
+        (owner.providerInstanceId !== modelSelection.instanceId ||
+          (goalCommand.type === "resume" && owner.goal.status === "active"))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "The goal is already running or belongs to a different provider. Check /goal status first.",
+        });
+      }
+    }
     // A goal command keeps the run it was sent at; the goal handling below queues it.
     let dispatchMode =
       goalCommand === null

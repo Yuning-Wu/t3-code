@@ -573,6 +573,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     if (!context?.providerAvailable) return;
 
     const threadId = activeThread.id;
+    if (
+      text.startsWith("/goal ") &&
+      activeThread.goal != null &&
+      context.selectedModelSelection?.instanceId !== activeThread.modelSelection.instanceId
+    ) {
+      setThreadError(threadId, failureMessage);
+      return;
+    }
     const messageId = newMessageId();
     const createdAt = new Date().toISOString();
     sendInFlightRef.current = true;

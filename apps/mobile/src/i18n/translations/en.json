@@ -4736,6 +4736,9 @@
   "c3ebf54d06929c29": [["label"], " Off"],
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Usage",
+  "faa7efa8bae818ee": "Set or manage a goal",
+  "d9469ac2ac566ead": "T3 goal: one turn per start or resume, then paused",
+  "3164fdbe24e1b6eb": "Objective, status, edit <objective>, pause, resume, clear (also @goal)",
   "a4656c0da1840e7b": [
     "Using ",
     ["names"],
@@ -12667,6 +12670,7 @@
   "53fefcb6e5f1ac2f": "It has not answered Stop. Force stop ends the turn and kills the agent's processes, unless other working threads share them.",
   "00a81a460be9ba18": ["Open approval from ", ["title"]],
   "dbfac68a98ec122a": ["Open question from ", ["title"]],
+  "fbaf54bd2e9604ee": "Pause goal",
   "3f4ff0cbfbaa6f2b": "Resume goal",
   "38333eaa6421616f": "Clear goal",
   "b502327429c3d723": "Approval feedback",

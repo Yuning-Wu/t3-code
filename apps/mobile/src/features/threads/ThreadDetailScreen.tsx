@@ -1055,6 +1055,7 @@ function ThreadDetailBody(
         onPress: () => void runGoalCommand(command),
       });
       const goalActions = [
+        ...(goalControls?.canPause ? [goalAction(gt`Pause`, gt`Pause goal`, "/goal pause")] : []),
         ...(canResumeGoal ? [goalAction(gt`Resume`, gt`Resume goal`, "/goal resume")] : []),
         ...(canClearGoal ? [goalAction(gt`Clear`, gt`Clear goal`, "/goal clear")] : []),
       ];

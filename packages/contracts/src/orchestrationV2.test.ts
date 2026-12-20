@@ -15,6 +15,9 @@ import {
   TurnItemId,
 } from "./index.ts";
 import {
+  canonicalGoalText,
+  goalCommandProblem,
+  parseGoalCommand,
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
@@ -45,6 +48,27 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
+  it("normalizes goal aliases without turning controls into objectives", () => {
+    for (const [text, canonical] of [
+      [" @goal STATUS ", "/goal"],
+      ["/goal edit fix this\nthen test", "/goal fix this\nthen test"],
+      ["@goal resume", "/goal resume"],
+      ["/goal pause", "/goal pause"],
+      ["@goal clear", "/goal clear"],
+    ] as const) {
+      const command = parseGoalCommand({ text })!;
+      expect(canonicalGoalText(command)).toBe(canonical);
+      expect(parseGoalCommand({ text: canonical })).toEqual(command);
+    }
+    for (const text of ["@goal.ts", "/goals", "explain /goal", "/goal/subpath"]) {
+      expect(parseGoalCommand({ text })).toBeNull();
+    }
+    for (const text of ["/goal: test", "/goal edit", "@goal edit clear", "/goal pause now"]) {
+      expect(goalCommandProblem({ text })).not.toBeNull();
+    }
+    expect(goalCommandProblem({ text: "/goal test", attachments: [{}] })).not.toBeNull();
+  });
+
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),

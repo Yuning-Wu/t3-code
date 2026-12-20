@@ -10,6 +10,7 @@ import {
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { mSource, msg, type M } from "gt-i18n";
 
 import { deadlineStore } from "./clock.ts";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
@@ -209,8 +210,26 @@ export function resolveProviderMentionSkillsForCwd(
 export function resolveProviderSlashCommandsForCwd(
   provider: ServerProvider,
   cwd: string | null | undefined,
+  resolve: M = mSource,
 ): ServerProvider["slashCommands"] {
-  return resolveProviderWorkspaceSnapshot(provider, cwd)?.slashCommands ?? provider.slashCommands;
+  const commands =
+    resolveProviderWorkspaceSnapshot(provider, cwd)?.slashCommands ?? provider.slashCommands;
+  if (provider.goalMode === undefined) return commands;
+  return [
+    ...commands.filter((command) => command.name !== "goal"),
+    {
+      name: "goal",
+      description:
+        provider.goalMode === "native"
+          ? resolve(msg("Set or manage a goal"))
+          : resolve(msg("T3 goal: one turn per start or resume, then paused")),
+      input: {
+        hint: resolve(
+          msg("Objective, status, edit <objective>, pause, resume, clear (also @goal)"),
+        ),
+      },
+    },
+  ];
 }
 
 /** A project's own provider config can add models that only its workspace snapshot lists. */

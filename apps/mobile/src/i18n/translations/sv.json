@@ -4782,6 +4782,9 @@
   "c3ebf54d06929c29": [["label"], " av"],
   "b1b6544a2908aef6": "Ärenden",
   "883cb1fd1467ce6f": "Användning",
+  "faa7efa8bae818ee": "Ange eller hantera mål",
+  "d9469ac2ac566ead": "T3-mål: en tur vid start eller återupptagning, sedan paus",
+  "3164fdbe24e1b6eb": "Mål, status, edit <mål>, pause, resume, clear (även @goal)",
   "a4656c0da1840e7b": [
     ["names"],
     " kräver ",
@@ -12766,6 +12769,7 @@
   "53fefcb6e5f1ac2f": "Den har inte svarat på Stoppa. Tvångsstopp avslutar omgången och dödar agentens processer, om inte andra arbetande trådar delar dem.",
   "00a81a460be9ba18": ["Öppna godkännande från ", ["title"]],
   "dbfac68a98ec122a": ["Öppna fråga från ", ["title"]],
+  "fbaf54bd2e9604ee": "Pausa mål",
   "3f4ff0cbfbaa6f2b": "Återuppta mål",
   "38333eaa6421616f": "Rensa mål",
   "b502327429c3d723": "Feedback på godkännande",

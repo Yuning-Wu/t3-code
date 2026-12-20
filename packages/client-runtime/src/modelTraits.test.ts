@@ -1,7 +1,27 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildTraitsTriggerDisplay, getDescriptorStringValue } from "./modelTraits.ts";
+import {
+  buildTraitsTriggerDisplay,
+  getDescriptorStringValue,
+  matchingReasoningOptions,
+} from "./modelTraits.ts";
+
+it("maps exact provider reasoning levels without forwarding unrelated options", () => {
+  const choices = [{ id: "HIGH", label: "High" }];
+  const target = { type: "select", id: "thought_level", label: "Think", options: choices } as const;
+  const source = [
+    { id: "reasoning_effort", value: "high" },
+    { id: "serviceTier", value: "fast" },
+  ];
+  expect(matchingReasoningOptions(source, [target])).toEqual([
+    { id: "thought_level", value: "HIGH" },
+  ]);
+  expect(
+    matchingReasoningOptions(source, [{ ...target, promptInjectedValues: ["HIGH"] }]),
+  ).toBeUndefined();
+  expect(matchingReasoningOptions([{ id: "effort", value: "max" }], [target])).toBeUndefined();
+});
 
 describe("buildTraitsTriggerDisplay", () => {
   it.each([

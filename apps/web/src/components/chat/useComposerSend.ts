@@ -25,9 +25,15 @@ import {
   makeThreadErrorSetter,
 } from "../ChatView.logic";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
-import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import {
+  isSkillReloadCommand,
+  resolveProviderSlashCommandsForCwd,
+} from "@t3tools/client-runtime/providerSkills";
 import {
   AuthOrchestrationOperateScope,
+  canonicalGoalText,
+  goalCommandProblem,
+  parseGoalCommand,
   type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
@@ -896,7 +902,108 @@ export function useComposerSend(input: ComposerSendInput) {
       : promptAtSend;
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
-    const promptForSend = withReplyReference(draftPrompt, replyTo);
+    // Check the literal draft before wrapping replies, composing a plan or declining approvals.
+    const goal = parseGoalCommand({ text: draftPrompt });
+    const reservedCommand = /^\/(compact|plan|review)(?:\s|$)/iu
+      .exec(draftPrompt.trim())?.[1]
+      ?.toLowerCase();
+    let commandText = draftPrompt;
+    const problem = goalCommandProblem({ text: draftPrompt });
+    if (problem !== null) {
+      setThreadError(activeThread.id, problem);
+      return;
+    }
+    if (goal !== null || reservedCommand !== undefined) {
+      const provider = providerInstanceEntries.find(
+        (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
+      )?.snapshot;
+      const commands = provider
+        ? resolveProviderSlashCommandsForCwd(
+            provider,
+            activeThread.worktreePath ?? activeProject?.workspaceRoot,
+          )
+        : [];
+      const hasContext =
+        replyTo !== null ||
+        composerImages.length +
+          composerFiles.length +
+          composerTerminalContexts.length +
+          composerPreviewAnnotations.length +
+          composerReviewComments.length +
+          composerThreadContexts.length +
+          composerEnvironmentContexts.length >
+          0;
+      if (
+        hasContext ||
+        multipleModelSelections !== null ||
+        pendingApprovalsRef.current.length > 0
+      ) {
+        setThreadError(
+          activeThread.id,
+          m(msg("Send this command alone, to one provider, after resolving approvals.")),
+        );
+        return;
+      }
+      if (goal !== null) {
+        const advertised = commands.find((command) => command.name === "goal");
+        const sameProvider =
+          ctxSelectedModelSelection.instanceId === activeThread.modelSelection.instanceId;
+        if (
+          goal.type === "show" &&
+          sameProvider &&
+          activeThread.goal &&
+          !queuedRunEdit.isEditing &&
+          !detachedOverride
+        ) {
+          toastManager.add({
+            type: "info",
+            title: activeThread.goal.status,
+            description: activeThread.goal.objective,
+          });
+          setComposerDraftPrompt(composerDraftTarget, "");
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+          return;
+        }
+        const legacyNative =
+          ctxSelectedProvider === "codex" ||
+          (ctxSelectedProvider === "antigravity" && advertised && goal.type === "set") ||
+          (ctxSelectedProvider === "claudeAgent" &&
+            goal.type !== "resume" &&
+            goal.type !== "pause") ||
+          (ctxSelectedProvider === "opencode" && advertised);
+        if (
+          (!provider?.goalMode && !legacyNative) ||
+          (!sameProvider && activeThread.goal != null) ||
+          (goal.type === "resume" && activeThread.goal?.status === "active")
+        ) {
+          setThreadError(
+            activeThread.id,
+            m(
+              msg(
+                "This command is unavailable for the selected provider or goal state. Nothing was sent.",
+              ),
+            ),
+          );
+          return;
+        }
+        commandText = canonicalGoalText(goal);
+      } else if (
+        !commands.some((command) => command.name === reservedCommand) ||
+        (reservedCommand === "compact" && draftPrompt.trim() !== "/compact")
+      ) {
+        setThreadError(
+          activeThread.id,
+          m(
+            msg(
+              "This command is unavailable for the selected provider or goal state. Nothing was sent.",
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    const promptForSend = withReplyReference(commandText, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.

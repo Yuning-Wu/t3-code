@@ -162,6 +162,18 @@ export function goalNowItem(
     description: presentation.objective,
     actions: controls.canClear ? (
       <>
+        {controls.canPause ? (
+          <>
+            <InlineButton
+              onClick={() =>
+                void onSendCommand("/goal pause", resolve(msg("Failed to pause goal.")))
+              }
+            >
+              <T context="verb, pauses the goal">Pause</T>
+            </InlineButton>
+            <span aria-hidden>·</span>
+          </>
+        ) : null}
         {controls.canResume ? (
           <>
             <InlineButton

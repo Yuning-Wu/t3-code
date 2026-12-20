@@ -32,9 +32,9 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 ## Models, planning, and goals
 
 - Models (including Claude and GPT when included in your plan) and thinking levels come from your Antigravity account.
-- Use `/plan` for planning, `/compact` to summarize (if supported by your runtime), or `/clear` for a fresh session.
+- Use `/plan` for planning or `/compact` to summarize when listed in the command menu. Use `/clear` for a fresh session.
 - **Edit from here** starts a fresh Antigravity session with the kept conversation history.
-- **Native goals**: Send `/goal <objective>` when supported by your runtime. Use **Stop** to interrupt, then tell Antigravity to stop pursuing it before starting new work (`pause`/`resume`/`clear` are not supported).
+- **[Goals](./composer.md#goals)**: Send `/goal <objective>` or `@goal <objective>`. If Antigravity supports native goals, the goal runs for the duration of its prompt. Otherwise T3 pauses it after one turn. T3 can interrupt the turn, resume by resending the saved objective, or clear the saved goal. Clearing does not erase Antigravity's conversation history.
 - **Subagents**: Batched subagent activity is inspectable read-only via **Subagent work** (**Work** on mobile).
 - Antigravity creates empty `.gemini/skills` and `.agents/skills` directories in workspaces on start (untracked by Git).
 

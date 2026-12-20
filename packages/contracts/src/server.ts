@@ -285,6 +285,8 @@ export const McpStartupFailure = Schema.Struct({
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 
 export const ServerProvider = Schema.Struct({
+  /** T3-owned goal controls. Absent for older servers and providers with their own command UI. */
+  goalMode: Schema.optionalKey(Schema.Literals(["native", "singleTurn"])),
   mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,

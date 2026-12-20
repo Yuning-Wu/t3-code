@@ -1092,9 +1092,15 @@ export function providerGoalControls(input: {
   readonly busy: boolean;
 }) {
   const { driver, goal } = input;
-  const canClear = driver !== "antigravity";
+  const canClear =
+    driver === "codex" ||
+    driver === "antigravity" ||
+    driver === "acpRegistry" ||
+    driver === "claudeAgent" ||
+    driver === "opencode";
   return {
     canClear,
+    canPause: canClear && driver !== "claudeAgent" && goal.status === "active",
     canResume:
       canClear &&
       driver !== "claudeAgent" &&

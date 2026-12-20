@@ -25,6 +25,7 @@ import {
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
+  canonicalGoalText,
   parseGoalCommand,
   RunId,
   RunAttemptId,
@@ -1170,7 +1171,12 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      const originalMessage = unsentResumeMessage ?? message;
+      const parsedGoal = parseGoalCommand(originalMessage);
+      const providerMessage =
+        parsedGoal === null
+          ? originalMessage
+          : { ...originalMessage, text: canonicalGoalText(parsedGoal) };
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1826,6 +1832,8 @@ export const layer: Layer.Layer<
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
+        session.driver === "antigravity" ||
+        session.driver === "acpRegistry" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       const followUp = resumeSource ?? run;

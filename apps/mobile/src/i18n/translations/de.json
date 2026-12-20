@@ -4811,6 +4811,9 @@
   "c3ebf54d06929c29": [["label"], " aus"],
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Nutzung",
+  "faa7efa8bae818ee": "Ziel festlegen oder verwalten",
+  "d9469ac2ac566ead": "T3-Ziel: ein Durchlauf pro Start oder Fortsetzung, dann Pause",
+  "3164fdbe24e1b6eb": "Ziel, status, edit <Ziel>, pause, resume, clear (auch @goal)",
   "a4656c0da1840e7b": [
     ["names"],
     " erfordert ",
@@ -12923,6 +12926,7 @@
   "53fefcb6e5f1ac2f": "Er hat nicht auf Stopp reagiert. Erzwungenes Stoppen beendet die Runde und beendet die Prozesse des Agenten, sofern andere arbeitende Threads sie nicht mitnutzen.",
   "00a81a460be9ba18": ["Genehmigungsanfrage von ", ["title"], " öffnen"],
   "dbfac68a98ec122a": ["Frage von ", ["title"], " öffnen"],
+  "fbaf54bd2e9604ee": "Ziel pausieren",
   "3f4ff0cbfbaa6f2b": "Ziel fortsetzen",
   "38333eaa6421616f": "Ziel löschen",
   "b502327429c3d723": "Feedback zur Genehmigung",

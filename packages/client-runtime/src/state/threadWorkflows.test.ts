@@ -36,6 +36,13 @@ const capabilities = (input?: {
 describe("thread workflows", () => {
   it.each([
     ["queue only", { queued: true }, false, false, false],
+    [
+      "queue instead of implicit restart",
+      { queued: true, interrupt: true, restartSteer: true },
+      false,
+      false,
+      false,
+    ],
     ["session still attaching", undefined, false, false, true],
     ["native steering", { steer: true }, false, false, true],
     ["interrupt and restart", { interrupt: true, restartSteer: true }, false, false, true],

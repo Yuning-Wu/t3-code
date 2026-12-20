@@ -4852,6 +4852,9 @@
   "c3ebf54d06929c29": [["label"], " désactivé"],
   "b1b6544a2908aef6": "Tickets",
   "883cb1fd1467ce6f": "Utilisation",
+  "faa7efa8bae818ee": "Définir ou gérer un objectif",
+  "d9469ac2ac566ead": "Objectif T3 : un tour au démarrage ou à la reprise, puis pause",
+  "3164fdbe24e1b6eb": "Objectif, status, edit <objectif>, pause, resume, clear (ou @goal)",
   "a4656c0da1840e7b": [
     ["names"],
     " nécessite ",
@@ -12926,6 +12929,7 @@
   "53fefcb6e5f1ac2f": "Il n’a pas répondu à Arrêter. Forcer l’arrêt termine le tour et tue les processus de l’agent, sauf si d’autres fils en cours les partagent.",
   "00a81a460be9ba18": ["Ouvrir l’approbation de ", ["title"]],
   "dbfac68a98ec122a": ["Ouvrir la question de ", ["title"]],
+  "fbaf54bd2e9604ee": "Suspendre l’objectif",
   "3f4ff0cbfbaa6f2b": "Reprendre l’objectif",
   "38333eaa6421616f": "Effacer l’objectif",
   "b502327429c3d723": "Retour sur l’approbation",

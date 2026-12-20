@@ -1,7 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { UnifiedSettings } from "@t3tools/contracts";
 import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
-import { useMessages } from "gt-react";
+import { useMessages, msg } from "gt-react";
+import { matchingReasoningOptions } from "@t3tools/client-runtime/model-traits";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -206,6 +207,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[resolvedModel];
     const threadSelection = activeThread.modelSelection;
     // This pick replaces the stored options, so the thread's own model carries them over.
+    const targetCaps = entry?.models.find(
+      (candidate) => candidate.slug === resolvedModel,
+    )?.capabilities;
     const pickOptions =
       rememberedOptions !== undefined && rememberedOptions.length > 0
         ? rememberedOptions
@@ -217,11 +221,13 @@ export function useComposerSelection(input: ComposerSelectionInput) {
               { instanceId, model: resolvedModel },
             )
           ? threadSelection.options
-          : undefined;
+          : shownInstanceId !== instanceId
+            ? matchingReasoningOptions(shownSelection.options, targetCaps?.optionDescriptors)
+            : undefined;
     const nextModelSelection = normalizeSelectionOptions(
       createModelSelection(instanceId, resolvedModel, pickOptions),
       entry?.driver,
-      entry?.models.find((candidate) => candidate.slug === resolvedModel)?.capabilities,
+      targetCaps,
     );
     const modelChangeBlockReason = getStartedThreadModelChangeBlockReason(
       {
@@ -240,6 +246,19 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         description: modelChangeBlockReason.description,
       });
       if (options?.focusComposer !== false) scheduleComposerFocus();
+      return;
+    }
+    if (
+      instanceId !== threadSelection.instanceId &&
+      activeThread.goal != null &&
+      activeThread.goal.status !== "complete"
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: messages(
+          msg("This goal stays with its provider. Clear it before switching providers."),
+        ),
+      });
       return;
     }
     setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {

@@ -418,6 +418,43 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
 });
 
 describe("AcpRegistryAdapter", () => {
+  it.effect(
+    "runs one compatibility goal turn per explicit start and never prompts for controls",
+    () =>
+      Effect.gen(function* () {
+        const reg = yield* openRegistryHarness({
+          settings: {
+            source: "local",
+            commandPath: "/opt/bin/dsh",
+            commandArgs: ["--profile", "acp"],
+          },
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentInfo: { name: "dsh", version: "0.3.0" },
+            }),
+            onPrompt: () => Effect.succeed(END_TURN),
+          },
+        });
+        const goal = () =>
+          reg.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal;
+        yield* reg.thread.turn("@goal fix tests");
+        assert.deepEqual(goal(), { status: "paused", objective: "fix tests" });
+        const status = yield* reg.thread.turn("/goal status");
+        assert.include(reg.harness.assistantText(status.turn), "fix tests");
+        yield* reg.thread.turn("/goal pause");
+        assert.lengthOf(reg.controller().prompts(), 1);
+        yield* reg.thread.turn("/goal resume");
+        assert.lengthOf(reg.controller().prompts(), 2);
+        assert.include(JSON.stringify(reg.controller().prompts().at(-1)), "Goal: fix tests");
+        yield* reg.thread.turn("/goal clear");
+        assert.isNull(goal());
+        yield* reg.thread.turn("/goal resume");
+        assert.lengthOf(reg.controller().prompts(), 2);
+        assert.isEmpty(reg.offers);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     { commandPath: "/root/.local/bin/agy", offers: 1 },
     { commandPath: "/opt/bin/other-agent", offers: 0 },

@@ -459,7 +459,7 @@ export function useComposerCommandMenu({
             ? {
                 ...selectedProviderStatus,
                 slashCommands: getProviderSlashCommandsForSlashMenu(
-                  resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
+                  resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd, messages),
                   visibleSkills,
                   selectedProviderStatus.driver,
                 ),

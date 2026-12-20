@@ -179,12 +179,16 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 
 ## Goals
 
-With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working across turns until the goal is met.
+Send a goal by itself, without attachments, for example `/goal all tests in packages/api pass`. You can use `@goal` instead of `/goal` at the start of the message.
 
-- `/goal` shows the current goal; `/goal clear` removes it.
-- Codex and OpenCode support `/goal pause` and `/goal resume` (stopping pauses the goal).
-- On Claude, stopping ends the current turn but keeps the goal active for your next message.
-- Sending a new goal or `/goal resume` while working interrupts the current turn unless queued; `/goal clear` and `/goal pause` interrupt only when the agent is actively working on the goal.
+- `/goal` or `/goal status` shows the current goal without replacing it.
+- `/goal edit <new criteria>` replaces the objective and starts work. It does not just edit a draft.
+- `/goal pause` and `/goal resume` pause and restart work where supported. `/goal clear` removes the goal, not the conversation.
+- Replacing, pausing or clearing an active goal can interrupt its turn. A new goal or a resume waits for unrelated work. Clear an unfinished goal before changing providers; it does not transfer.
+
+Codex and OpenCode 2.2.5+ can pursue goals across turns. Claude also supports goals but not pause or resume: stopping the turn leaves the goal active. [Antigravity](./providers-antigravity.md#models-planning-and-goals) uses native goals when available.
+
+If the command menu says **one turn per start or resume** (for example, DeepSeek Harness via ACP), T3 saves the objective and pauses it after each turn. Check the result and send `/goal resume` for another turn. A paused goal does not mean the task is complete. One turn can include multiple model requests and tool calls.
 
 ## Context in your message
 

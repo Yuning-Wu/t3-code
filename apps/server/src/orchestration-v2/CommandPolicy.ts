@@ -91,17 +91,17 @@ export function isNativeMaintenanceCommand(message: {
 }
 
 /**
- * A goal command sent into active work stops that work when it starts or
- * replaces goal work, or ends a goal that is driving the run.
+ * Replacing, pausing or clearing an active goal stops only that goal's work.
+ * A new objective or a resume must not interrupt unrelated work.
  */
 export function goalCommandStopsActiveRun(
   command: OrchestrationV2GoalCommand,
   goalStatus: OrchestrationV2ProviderGoalStatus | null,
 ): boolean {
   switch (command.type) {
-    case "set":
     case "resume":
-      return true;
+      return false;
+    case "set":
     case "clear":
     case "pause":
       return goalStatus === "active";

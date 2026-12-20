@@ -146,7 +146,13 @@ export function threadCanSteer(
 ): boolean {
   const turns = projection && resolveThreadProviderSession(projection)?.capabilities.turns;
   // A steer submitted before the session attaches can wait for its provider turn.
-  if (turns && !supportsSteering(turns)) return false;
+  // A normal follow-up must not silently cancel a running tool. The queue still
+  // offers explicit promotion/restart through queuedRunMoves.
+  if (
+    turns &&
+    (!supportsSteering(turns) || (!turns.supportsActiveSteering && turns.supportsQueuedMessages))
+  )
+    return false;
   if (runStopRequested(projection, input.activeRunId)) return false;
   return !compactionBlocksSteering({
     compactCommandIsActive: input.compactCommandIsActive,

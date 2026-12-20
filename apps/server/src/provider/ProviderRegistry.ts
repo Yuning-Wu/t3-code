@@ -521,7 +521,15 @@ const correlateSnapshotWithSource = (
       ),
     );
   }
-  return Effect.succeed(snapshot);
+  // Decorate only the public snapshot. The raw ACP probe must not mistake T3's
+  // compatibility command for proof that the underlying runtime runs goals.
+  if (snapshot.driver !== "acpRegistry" && snapshot.driver !== "antigravity") {
+    return Effect.succeed(snapshot);
+  }
+  const native =
+    snapshot.driver === "antigravity" &&
+    snapshot.slashCommands.some((command) => command.name === "goal");
+  return Effect.succeed({ ...snapshot, goalMode: native ? "native" : "singleTurn" });
 };
 
 const snapshotInstanceKey = (provider: ServerProvider): ProviderInstanceId => {

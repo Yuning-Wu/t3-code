@@ -27,6 +27,27 @@ export function isReasoningSelect(
   return descriptor.type === "select" && isReasoningControl(descriptor);
 }
 
+/** Carry only an explicit, exact reasoning level across providers. Never transfer
+ * speed, billing tiers, access flags or prompt-injected pseudo-levels. */
+export function matchingReasoningOptions(
+  options: ModelSelection["options"],
+  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
+): ModelSelection["options"] {
+  const requested = options?.find(({ id }) => REASONING_EFFORT_OPTION_IDS.includes(id))?.value;
+  if (
+    typeof requested !== "string" ||
+    !/^(?:minimal|low|medium|high|xhigh|max)$/iu.test(requested)
+  ) {
+    return undefined;
+  }
+  const target = descriptors?.find(isReasoningSelect);
+  if (!target) return undefined;
+  const choice = selectableProviderOptionChoices(target).find(
+    ({ id }) => id.toLowerCase() === requested.toLowerCase(),
+  );
+  return choice ? [{ id: target.id, value: choice.id }] : undefined;
+}
+
 export function replaceDescriptorCurrentValue(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   descriptorId: string,

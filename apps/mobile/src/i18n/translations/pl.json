@@ -4972,6 +4972,9 @@
   "c3ebf54d06929c29": [["label"], " wył."],
   "b1b6544a2908aef6": "Zgłoszenia",
   "883cb1fd1467ce6f": "Użycie",
+  "faa7efa8bae818ee": "Ustaw cel lub zarządzaj nim",
+  "d9469ac2ac566ead": "Cel T3: jedna tura po uruchomieniu lub wznowieniu, potem pauza",
+  "3164fdbe24e1b6eb": "Cel, status, edit <cel>, pause, resume, clear (także @goal)",
   "a4656c0da1840e7b": [
     "Używanie ",
     ["names"],
@@ -13917,6 +13920,7 @@
   "53fefcb6e5f1ac2f": "Nie odpowiedział na Zatrzymaj. Wymuszone zatrzymanie kończy wymianę i ubija procesy agenta, chyba że współdzielą je inne działające wątki.",
   "00a81a460be9ba18": ["Otwórz zatwierdzenie od ", ["title"]],
   "dbfac68a98ec122a": ["Otwórz pytanie od ", ["title"]],
+  "fbaf54bd2e9604ee": "Wstrzymaj cel",
   "3f4ff0cbfbaa6f2b": "Wznów cel",
   "38333eaa6421616f": "Wyczyść cel",
   "b502327429c3d723": "Feedback zatwierdzenia",

@@ -796,18 +796,41 @@ export type OrchestrationV2GoalCommand =
   | { readonly type: "resume" }
   | { readonly type: "set"; readonly objective: string };
 
-/** Reads a `/goal` control message. Messages with attachments are ordinary prompts. */
+const GOAL_PREFIX = /^[/@]goal(?:\s+([\s\S]*))?$/iu;
+
+/** Reject ambiguous controls before they can stop work, replace a goal or become a paid prompt. */
+export function goalCommandProblem(message: {
+  readonly text: string;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
+}): string | null {
+  const text = message.text.trim();
+  if (/^[/@]goal[:：]/iu.test(text)) return "Use a space after /goal, not a colon.";
+  const match = GOAL_PREFIX.exec(text);
+  if (match === null) return null;
+  if (message.attachments?.length) return "Send /goal separately from attachments.";
+  const argument = (match[1] ?? "").trim();
+  if (
+    /^(?:pause|resume|clear|status)\s/iu.test(argument) ||
+    /^edit(?:$|\s+(?:edit|pause|resume|clear|status)(?:\s|$))/iu.test(argument)
+  ) {
+    return "Use /goal edit <objective>, or send status, pause, resume or clear alone.";
+  }
+  return null;
+}
+
+/** Both spellings are control messages only at the start of a text-only turn. */
 export function parseGoalCommand(message: {
   readonly text: string;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
 }): OrchestrationV2GoalCommand | null {
   if ((message.attachments?.length ?? 0) > 0) return null;
-  const match = /^\/goal(?:\s+([\s\S]*))?$/u.exec(message.text.trim());
+  const match = GOAL_PREFIX.exec(message.text.trim());
   if (match === null) return null;
   const argument = (match[1] ?? "").trim();
   switch (argument.toLowerCase()) {
     case "":
     case "edit":
+    case "status":
       return { type: "show" };
     case "clear":
       return { type: "clear" };
@@ -816,8 +839,14 @@ export function parseGoalCommand(message: {
     case "resume":
       return { type: "resume" };
     default:
-      return { type: "set", objective: argument };
+      return { type: "set", objective: argument.replace(/^edit\s+/iu, "") };
   }
+}
+
+/** Never pass aliases or T3-only subcommands to a native command parser. */
+export function canonicalGoalText(command: OrchestrationV2GoalCommand): string {
+  if (command.type === "show") return "/goal";
+  return `/goal ${command.type === "set" ? command.objective : command.type}`;
 }
 
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */

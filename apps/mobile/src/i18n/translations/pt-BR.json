@@ -4820,6 +4820,9 @@
   "c3ebf54d06929c29": [["label"], " desativado"],
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Uso",
+  "faa7efa8bae818ee": "Definir ou gerenciar uma meta",
+  "d9469ac2ac566ead": "Meta do T3: um turno ao iniciar ou retomar, depois pausa",
+  "3164fdbe24e1b6eb": "Meta, status, edit <meta>, pause, resume, clear (também @goal)",
   "a4656c0da1840e7b": [
     "Usar ",
     ["names"],
@@ -12874,6 +12877,7 @@
   "53fefcb6e5f1ac2f": "Ele não respondeu a Parar. Forçar parada encerra o turno e mata os processos do agente, a menos que outras threads em andamento os compartilhem.",
   "00a81a460be9ba18": ["Abrir aprovação de ", ["title"]],
   "dbfac68a98ec122a": ["Abrir pergunta de ", ["title"]],
+  "fbaf54bd2e9604ee": "Pausar meta",
   "3f4ff0cbfbaa6f2b": "Retomar meta",
   "38333eaa6421616f": "Limpar meta",
   "b502327429c3d723": "Feedback da aprovação",
