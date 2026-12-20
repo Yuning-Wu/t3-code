@@ -29,7 +29,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
-  codexViewedIdlePolicy,
+  hostCodexViewedIdlePolicy,
   CodexProviderCapabilities,
   type CodexAdapterDriverEnv,
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -295,12 +295,13 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
+    const viewedIdlePolicy = yield* hostCodexViewedIdlePolicy;
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
       checksVersionAtHandshake: true,
       requiresInstallationWhileRunning: true,
-      viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(login.changed)),
+      viewedIdlePolicy: () => viewedIdlePolicy(Deferred.await(login.changed)),
       getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),

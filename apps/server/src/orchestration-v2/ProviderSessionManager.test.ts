@@ -450,6 +450,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
     readonly runtimeIdleTimeoutMs?: number;
+    readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
@@ -493,7 +494,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: ProviderInstanceId.make("codex"),
     driver: CODEX_DRIVER,
-    viewedIdlePolicy: codexViewedIdlePolicy,
+    viewedIdlePolicy: options.viewedIdlePolicy ?? codexViewedIdlePolicy("linux", 8 * 1024 ** 3),
     requiresInstallationWhileRunning: true,
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
@@ -698,6 +699,7 @@ function layerTest(input: {
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
   readonly runtimeIdleTimeoutMs?: number;
+  readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
@@ -742,6 +744,7 @@ function layerTest(input: {
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
       failEventStream: input.failEventStream ?? false,
+      ...(input.viewedIdlePolicy === undefined ? {} : { viewedIdlePolicy: input.viewedIdlePolicy }),
       ...(input.normalizeThreadLoadModelSelection === undefined
         ? {}
         : { normalizeThreadLoadModelSelection: input.normalizeThreadLoadModelSelection }),
@@ -1666,8 +1669,30 @@ it.effect(
     }),
 );
 
+it("scopes Codex viewer grace to the host and validates explicit overrides", () => {
+  const gib = 1024 ** 3;
+  const timeout = (platform: NodeJS.Platform, ram: number, value?: string) =>
+    codexViewedIdlePolicy(platform, ram * gib, value)().timeoutMs / 60_000;
+  assert.equal(timeout("darwin", 8), 2);
+  assert.equal(timeout("darwin", 16), 8);
+  assert.equal(timeout("linux", 8), 8);
+  assert.equal(timeout("win32", 8), 8);
+  assert.equal(timeout("darwin", 8, "8"), 8);
+  assert.equal(timeout("linux", 16, "2"), 2);
+  assert.equal(timeout("win32", 8, "30"), 30);
+  for (const invalid of ["1", "0", "31", "-2", "2.5", "8min", ""]) {
+    assert.equal(timeout("linux", 16, invalid), 8);
+  }
+});
+
 it.effect.each([
   { resume: "native resume", supportsNativeResume: true, minutes: 2 },
+  {
+    resume: "native resume and a viewer on a small Mac",
+    supportsNativeResume: true,
+    viewed: true,
+    minutes: 2,
+  },
   { resume: "native resume and a viewer", supportsNativeResume: true, viewed: true, minutes: 8 },
   { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
   {
@@ -1726,15 +1751,39 @@ it.effect.each([
         yield* TestClock.adjust(minutes * 60_000 - 1_000);
         assert.isTrue(yield* manager.isLive(providerSessionId));
         if (viewed) {
-          assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["before-clear"]);
+          assert.deepEqual(
+            (yield* Ref.get(state)).unloadedNativeThreadIds,
+            minutes === 2 ? [] : ["before-clear"],
+          );
         }
         yield* TestClock.adjust("1 second");
         assert.isFalse(yield* manager.isLive(providerSessionId));
+        if (viewed) {
+          const reopened = yield* manager.open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* reopened.resumeThread({
+            providerThread: makeProviderThread({
+              idAllocator,
+              threadId,
+              providerSessionId,
+              now: yield* DateTime.now,
+            }),
+          });
+          assert.notStrictEqual(reopened, runtime);
+          assert.equal((yield* Ref.get(state)).resumeCount, 3);
+        }
       }).pipe(
         Effect.provide(
           layerTest({
             state,
             capabilities,
+            ...(viewed && minutes === 2
+              ? { viewedIdlePolicy: codexViewedIdlePolicy("darwin", 8 * 1024 ** 3) }
+              : {}),
             ...(canResumeAfterRestart === undefined ? {} : { canResumeAfterRestart }),
             ...(runtimeIdleTimeoutMs === undefined ? {} : { runtimeIdleTimeoutMs }),
           }),

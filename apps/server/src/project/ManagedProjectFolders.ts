@@ -72,6 +72,43 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 
+// Older Mac builds put No project threads under Documents/Codex. This is a
+// container, never a thread folder. New threads still go directly under scratch.
+export const isScratchContainer = (name: string) => name.toLowerCase() === "documents";
+
+/** Only accept the old generated layout. Never follow a link below the scratch root. */
+export const legacyScratchFolder = Effect.fn("ManagedProjectFolders.legacyScratchFolder")(
+  function* (
+    root: string,
+    folder: string,
+    mode: "restore" | "promote",
+    path: Path.Path,
+    fs: FileSystem.FileSystem,
+  ) {
+    const name = path.basename(folder);
+    if (
+      !/^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(name) ||
+      folder !== path.join(root, "Documents", "Codex", name)
+    )
+      return false;
+    let parent = yield* fs.realPath(root);
+    for (const part of ["Documents", "Codex", name]) {
+      parent = path.join(parent, part);
+      const info = yield* fs
+        .lstat(parent)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+      if (info === undefined && mode === "restore") {
+        yield* fs.makeDirectory(parent);
+      } else if (info?.type !== "Directory") {
+        return false;
+      }
+      if ((yield* fs.realPath(parent)) !== parent) return false;
+    }
+    return true;
+  },
+  Effect.orElseSucceed(() => false),
+);
+
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
 // The spawner checks cwd before spawning, so NotFound from spawn itself means a missing executable.

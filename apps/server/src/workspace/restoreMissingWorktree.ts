@@ -19,7 +19,11 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
+import {
+  isScratchContainer,
+  legacyScratchFolder,
+  scratchFolderRoot,
+} from "../project/ManagedProjectFolders.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -145,16 +149,21 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   const serverConfig = yield* ServerConfig.ServerConfig;
 
   // Storage cleanup prunes idle No project folders, which have no branch to restore from.
-  // An empty folder, only directly inside the No project's own root, lets the thread run again.
+  // Recreate an empty folder only for a recognized layout under this No project root.
   const recreateScratchFolder = Effect.fn("restoreMissingWorktree.recreateScratchFolder")(
     function* (thread: WorktreeThread, folder: string) {
       if (path.resolve(folder) !== folder || (yield* fileSystem.exists(folder))) return;
       const project = Option.getOrUndefined(yield* projects.getById(thread.projectId));
-      if (project === undefined || path.dirname(folder) !== path.resolve(project.workspaceRoot))
-        return;
+      if (project === undefined) return;
       const root = scratchFolderRoot(serverConfig.baseDir, path);
       const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-      if (path.dirname(folder) !== root && path.dirname(folder) !== realRoot) return;
+      const workspace = path.resolve(project.workspaceRoot);
+      if (workspace !== root && workspace !== realRoot) return;
+      if (path.dirname(folder) !== workspace) {
+        yield* legacyScratchFolder(workspace, folder, "restore", path, fileSystem);
+        return;
+      }
+      if (isScratchContainer(path.basename(folder))) return;
       yield* Effect.logWarning("recreating missing scratch folder", {
         threadId: thread.id,
         folder,

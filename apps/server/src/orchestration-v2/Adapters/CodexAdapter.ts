@@ -214,7 +214,7 @@ import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtim
 import {
   CODEX_DRIVER_KIND,
   CodexAppServerClientFactory,
-  codexViewedIdlePolicy,
+  hostCodexViewedIdlePolicy,
   CodexProviderCapabilities,
   type CodexAppServerClientFactoryShape,
   type CodexAppServerClientOpenInput,
@@ -2408,7 +2408,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     driver: CODEX_PROVIDER,
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
     requiresInstallationWhileRunning: true,
-    viewedIdlePolicy: adapterOptions.viewedIdlePolicy ?? codexViewedIdlePolicy,
+    viewedIdlePolicy: adapterOptions.viewedIdlePolicy ?? (yield* hostCodexViewedIdlePolicy),
     getCapabilities: Effect.fn("CodexAdapter.getCapabilities")(function () {
       return Effect.succeed(CodexProviderCapabilities);
     }),

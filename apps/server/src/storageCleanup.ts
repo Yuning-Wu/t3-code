@@ -49,7 +49,7 @@ import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
-import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
+import { isScratchContainer, scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -826,7 +826,9 @@ const make = Effect.gen(function* () {
       }
     }
     if (scratchRoot !== null)
-      for (const folder of yield* directories(scratchRoot, null)) yield* report(folder, true);
+      for (const folder of yield* directories(scratchRoot, null)) {
+        if (!isScratchContainer(path.basename(folder))) yield* report(folder, true);
+      }
 
     // Discovery runs git probes, so the measurement budget starts after it.
     const measurementDeadline = (yield* Clock.currentTimeMillis) + 30_000;
@@ -1492,6 +1494,12 @@ const make = Effect.gen(function* () {
       fresh = true,
     ) {
       const realParent = yield* fs.realPath(path.dirname(folder));
+      if (
+        scratchRoot === null ||
+        pathKey(realParent) !== pathKey(scratchRoot) ||
+        isScratchContainer(path.basename(folder))
+      )
+        return "not a removable scratch folder";
       if ((yield* fs.realPath(folder)) !== path.join(realParent, path.basename(folder)))
         return "folder is a symbolic link";
       // Every file here is untracked, and only "tracked-changes" lets cleanup delete those.
@@ -1767,7 +1775,8 @@ const make = Effect.gen(function* () {
       const worktreeKey = yield* canonical(worktreePath);
       const worktreePaths = [worktreePath, worktreeKey];
       const group = groups.get(worktreeKey) ?? [];
-      // No project threads have no branch; their folders sit directly in the scratch root.
+      // Only direct, per-thread folders are eligible. Older imports can share
+      // Documents/Codex descendants, so never extend deletion to that layout.
       const scratch =
         thread.branch === null &&
         scratchRoot !== null &&
@@ -1803,6 +1812,11 @@ const make = Effect.gen(function* () {
         return reason;
       };
       yield* Effect.gen(function* () {
+        if (
+          scratchRoot !== null &&
+          isScratchContainer(path.relative(scratchRoot, worktreeKey).split(path.sep)[0] ?? "")
+        )
+          return keep("legacy scratch storage");
         const taskFolder = yield* taskFolders.find(worktreePath);
         // Terminals, sessions and project folders anywhere in a task folder protect all of it.
         const guardedPath = taskFolder?.root ?? worktreePath;
@@ -1826,7 +1840,10 @@ const make = Effect.gen(function* () {
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
         const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
-        if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
+        if (
+          elsewhere > 0 ||
+          (members.length > 1 && (scratch || worktreeOwner(members) === undefined))
+        )
           return keep(`shared by ${members.length + elsewhere} threads`);
         if (project === undefined) return keep("project is unavailable");
         if (!group.every((member) => storageCleanupThreadIdle(member, now, serverSettings)))

@@ -345,9 +345,42 @@ it.effect("recreates missing Scratch folders only in the Scratch root", () =>
     const worktreePath = path.join(scratch, "notes");
     yield* restore.restore({ ...thread, projectId, worktreePath, branch: null });
     assert.deepEqual(yield* fs.readDirectory(worktreePath), []);
+    const documents = path.join(scratch, "Documents");
+    const parent = path.join(documents, "Codex");
+    const legacy = path.join(parent, "2026-12-17-abcdef12");
+    for (const invalid of [
+      documents,
+      parent,
+      path.join(parent, "other"),
+      path.join(legacy, "child"),
+    ]) {
+      yield* restore.restore({ ...thread, projectId, worktreePath: invalid, branch: null });
+      assert.isFalse(yield* fs.exists(invalid));
+    }
+    yield* restore.restore({ ...thread, worktreePath: legacy, branch: null });
+    assert.isFalse(yield* fs.exists(legacy));
+    yield* restore.restore({ ...thread, projectId, worktreePath: legacy, branch: null });
+    assert.deepEqual(yield* fs.readDirectory(legacy), []);
+    const notes = path.join(legacy, "notes.md");
+    yield* fs.writeFileString(notes, "keep me");
+    yield* restore.restore({ ...thread, projectId, worktreePath: legacy, branch: null });
+    assert.equal(yield* fs.readFileString(notes), "keep me");
     const outside = path.join(workspaceRoot, "notes");
     yield* restore.restore({ ...thread, worktreePath: outside, branch: null });
     assert.isFalse(yield* fs.exists(outside));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not restore through a linked legacy scratch parent", () =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, workspaceRoot, restore, thread } = yield* fixture;
+    const scratch = path.join(baseDir, "scratch");
+    yield* fs.makeDirectory(scratch);
+    const projectId = yield* registerProject(scratch);
+    yield* fs.symlink(workspaceRoot, path.join(scratch, "Documents"));
+    const worktreePath = path.join(scratch, "Documents", "Codex", "2026-12-17-abcdef12");
+    yield* restore.restore({ ...thread, projectId, worktreePath, branch: null });
+    assert.isFalse(yield* fs.exists(path.join(workspaceRoot, "Codex")));
   }).pipe(Effect.provide(layerTest)),
 );
 

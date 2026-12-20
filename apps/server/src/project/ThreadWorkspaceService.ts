@@ -134,7 +134,7 @@ const make = Effect.gen(function* () {
     if (
       folder === undefined ||
       scratchRoot === undefined ||
-      (yield* realPath(path.dirname(folder))) !== (yield* realPath(scratchRoot)) ||
+      ManagedProjectFolders.isScratchContainer(path.basename(folder)) ||
       !(isScratch || alreadyPromoted)
     ) {
       return yield* new ThreadWorkspaceError({
@@ -142,6 +142,24 @@ const make = Effect.gen(function* () {
       });
     }
 
+    // Check spelling before resolving the parent. A linked Documents/Codex
+    // pointing back at scratch must not bypass legacy validation.
+    const parent = path.dirname(folder);
+    const legacy = parent !== scratchRoot && parent !== (yield* realPath(scratchRoot));
+    if (
+      legacy &&
+      !(yield* ManagedProjectFolders.legacyScratchFolder(
+        scratchRoot,
+        folder,
+        "promote",
+        path,
+        fileSystem,
+      ))
+    ) {
+      return yield* new ThreadWorkspaceError({
+        reason: "Only a No project thread with its own folder can become a project.",
+      });
+    }
     const snapshot = yield* Effect.flatten(
       threads.readShellSnapshot({ worktreePath: folder }),
     ).pipe(Effect.mapError(fail("Could not read the threads in this folder.")));
@@ -154,6 +172,13 @@ const make = Effect.gen(function* () {
       }
     }
 
+    // Imported chats can share one old Codex directory. A single promotion
+    // must not silently move every other chat and its scheduled tasks.
+    if (legacy && [...moveSet.keys()].some((id) => id !== thread.id)) {
+      return yield* new ThreadWorkspaceError({
+        reason: "This legacy folder is shared. Move this thread to an existing project instead.",
+      });
+    }
     const nativeIds = new Set<string>();
     for (const candidate of moveSet.values()) {
       const records = yield* threads

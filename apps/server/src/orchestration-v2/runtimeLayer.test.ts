@@ -4865,19 +4865,25 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
   );
 });
 
-const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";
+const promotionScratchRoot = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  return ManagedProjectFolders.scratchFolderRoot(config.baseDir, yield* Path.Path);
+});
 const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
 const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
-    Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-      scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
-      settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
-      ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
-      isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
-      folderForThread: () => Effect.succeedNone,
-      namedProjectsRoot: "/projects",
-      createNamedProject: () => Effect.die("unused createNamedProject"),
-    }),
+    Layer.effect(
+      ManagedProjectFolders.ManagedProjectFolders,
+      Effect.map(promotionScratchRoot, (root) => ({
+        scratchRoot: Effect.succeedSome(root),
+        settledScratchRoot: Effect.succeedSome(root),
+        ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
+        isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
+        folderForThread: () => Effect.succeedNone,
+        namedProjectsRoot: "/projects",
+        createNamedProject: () => Effect.die("unused createNamedProject"),
+      })),
+    ),
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(layerProjectDeletionTest),
@@ -4887,13 +4893,14 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
   const setup = Effect.fn(function* (name: string) {
     const projects = yield* ProjectService.ProjectService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const folder = `${SCRATCH_ROOT}/2026-01-01-${name}`;
+    const root = yield* promotionScratchRoot;
+    const folder = (yield* Path.Path).join(root, `2026-01-01-${name}`);
     if (Option.isNone(yield* projects.getById(SCRATCH_PROJECT_ID))) {
       yield* projects.create({
         commandId: CommandId.make("promotion-scratch-create"),
         projectId: SCRATCH_PROJECT_ID,
         title: "No project",
-        workspaceRoot: SCRATCH_ROOT,
+        workspaceRoot: root,
       });
     }
     const createThread = (suffix: string, worktreePath: string) =>
@@ -4913,12 +4920,36 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           worktreePath,
         })
         .pipe(Effect.as(ThreadId.make(`promotion-${name}-${suffix}`)));
-    return { folder, createThread };
+    return { root, folder, createThread };
   });
   const shellOf = (threadId: ThreadId) =>
     Orchestrator.OrchestratorV2.pipe(
       Effect.flatMap((orchestrator) => orchestrator.getThreadShell(threadId)),
     );
+
+  it.effect("promotes an individual legacy folder but not a shared import directory", () =>
+    Effect.gen(function* () {
+      const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, createThread } = yield* setup("legacy");
+      const single = path.join(root, "Documents", "Codex", "2026-12-17-abcdef12");
+      const shared = path.join(root, "Documents", "Codex", "2026-12-17-shared-abcdef12");
+      yield* fs.makeDirectory(single, { recursive: true });
+      yield* fs.makeDirectory(shared);
+      const main = yield* createThread("main", single);
+      const first = yield* createThread("first", shared);
+      const second = yield* createThread("second", shared);
+      const error = yield* Effect.flip(promotion.promote({ threadId: first }));
+      assert.include(error.reason, "shared");
+      for (const id of [first, second]) {
+        assert.equal((yield* shellOf(id))?.projectId, SCRATCH_PROJECT_ID);
+      }
+      const { projectId } = yield* promotion.promote({ threadId: main });
+      assert.equal((yield* shellOf(main))?.projectId, projectId);
+      assert.deepEqual(yield* promotion.promote({ threadId: main }), { projectId });
+    }),
+  );
 
   it.effect("moves every thread in the folder and its bound tasks into one project", () =>
     Effect.gen(function* () {
@@ -4926,10 +4957,13 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const tasks = yield* ScheduledTaskService.ScheduledTaskService;
-      const { folder, createThread } = yield* setup("moves");
+      const { root, folder, createThread } = yield* setup("moves");
       const threadId = yield* createThread("main", folder);
       const siblingId = yield* createThread("sibling", folder);
-      const otherId = yield* createThread("other", `${SCRATCH_ROOT}/2026-01-01-elsewhere`);
+      const otherId = yield* createThread(
+        "other",
+        (yield* Path.Path).join(root, "2026-01-01-elsewhere"),
+      );
       const { task } = yield* tasks.upsert({
         id: ScheduledTaskId.make("promotion-moves-bound"),
         title: "Bound",

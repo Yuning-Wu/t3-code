@@ -12,6 +12,8 @@ import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProv
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeOS from "node:os";
 import type * as CodexClient from "effect-codex-app-server/client";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
@@ -29,9 +31,28 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 export const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 export const CODEX_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CODEX_DRIVER_KIND);
 
-export const codexViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
-  timeoutMs: 8 * 60 * 1000,
-  invalidated,
+/** Only the viewer grace on resumable idle sessions. Active/pinned work and
+ * non-resumable runtimes keep the session manager's normal protections. */
+export function codexViewedIdlePolicy(
+  platform: NodeJS.Platform,
+  memoryBytes: number,
+  override?: string,
+) {
+  const value = override?.trim() ?? "";
+  const fallback = platform === "darwin" && memoryBytes > 0 && memoryBytes <= 8 * 1024 ** 3 ? 2 : 8;
+  const minutes = /^(?:[2-9]|[12]\d|30)$/u.test(value) ? Number(value) : fallback;
+  return (invalidated: Effect.Effect<void> = Effect.never) => ({
+    timeoutMs: minutes * 60_000,
+    invalidated,
+  });
+}
+
+export const hostCodexViewedIdlePolicy = Effect.gen(function* () {
+  return codexViewedIdlePolicy(
+    yield* HostProcess.Platform,
+    NodeOS.totalmem(),
+    (yield* HostProcess.Environment).T3CODE_CODEX_VIEWED_IDLE_MINUTES,
+  );
 });
 
 export const CodexProviderCapabilities = {

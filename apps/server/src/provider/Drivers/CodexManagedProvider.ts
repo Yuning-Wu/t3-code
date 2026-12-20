@@ -28,7 +28,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
-  codexViewedIdlePolicy,
+  hostCodexViewedIdlePolicy,
   CodexProviderCapabilities,
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
@@ -351,7 +351,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     driver: DRIVER,
     checksVersionAtHandshake: false,
     requiresInstallationWhileRunning: true,
-    viewedIdlePolicy: codexViewedIdlePolicy,
+    viewedIdlePolicy: yield* hostCodexViewedIdlePolicy,
     getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
     loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
