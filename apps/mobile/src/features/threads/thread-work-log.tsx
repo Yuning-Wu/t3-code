@@ -1316,12 +1316,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ? commandNotificationLabel(notice)
       : undefined;
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
-  const isUsageLimit =
-    row.projectedItem.item.type === "error" &&
-    row.projectedItem.item.failure.class === "usage_limit" &&
-    row.projectedItem.item.status !== "completed";
+  const isWarningError =
+    row.projectedItem.item.type === "error" && row.projectedItem.item.status !== "completed";
   const iconIsDestructive =
-    !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
+    !isSystemNotice && !isWarningError && (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
   const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
@@ -1440,7 +1438,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   icon={icon}
                   color={props.iconSubtleColor}
                   colorClassName={
-                    isUsageLimit
+                    isWarningError
                       ? "accent-warning-foreground"
                       : iconIsDestructive
                         ? "accent-adaptive-rose-600-400"
@@ -1477,7 +1475,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </View>
             ) : (
               <WorkLogLabel
-                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
+                tone={isWarningError ? "warning" : iconIsDestructive ? "danger" : "default"}
               >
                 {displayText}
               </WorkLogLabel>

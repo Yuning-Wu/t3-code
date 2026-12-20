@@ -3910,3 +3910,80 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
   },
 );
+
+it("formats retrying, recovered, stopped, and failed provider errors with matching icons and labels", () => {
+  const at = "2026-06-20T00:00:05.000Z";
+  const makeRetryError = (
+    id: string,
+    ordinal: number,
+    status: "running" | "completed" | "cancelled" | "failed",
+  ): OrchestrationV2TurnItem => ({
+    ...base(id, at, ordinal),
+    type: "error",
+    status,
+    completedAt: status === "running" ? null : DateTime.makeUnsafe(at),
+    title: status === "completed" ? "Provider recovered" : "Provider error",
+    failure: {
+      class: "provider_error",
+      message: "stream disconnected before completion: error sending request",
+      code: null,
+      retryable: true,
+    },
+    retry: {
+      attempt: 2,
+      maxAttempts: 5,
+      retryDelayMs: status === "running" ? 4_000 : null,
+    },
+  });
+
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(makeRetryError("retrying", 1, "running"), 1),
+    projected(makeRetryError("recovered", 2, "completed"), 2),
+    projected(makeRetryError("stopped", 3, "cancelled"), 3),
+    projected(makeRetryError("failed", 4, "failed"), 4),
+  ]);
+
+  const activities = feed.flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities : [],
+  );
+  const byId = new Map(activities.map((activity) => [activity.projectedItem.item.id, activity]));
+
+  const retrying = byId.get(TurnItemId.make("retrying"))!;
+  expect(retrying).toMatchObject({
+    icon: "warning",
+    status: "neutral",
+    summary: "Retrying provider (2/5)",
+    detail: "stream disconnected before completion: error sending request Retrying in 4s.",
+    prominent: false,
+  });
+  expect(workEntryRowLabel(retrying.workEntry)).toBe("Retrying provider (2/5)");
+
+  const recovered = byId.get(TurnItemId.make("recovered"))!;
+  expect(recovered).toMatchObject({
+    icon: "check",
+    status: "success",
+    summary: "Provider recovered (2/5 retries)",
+    detail: "stream disconnected before completion: error sending request",
+    prominent: false,
+  });
+  expect(workEntryRowLabel(recovered.workEntry)).toBe("Provider recovered (2/5 retries)");
+
+  const stopped = byId.get(TurnItemId.make("stopped"))!;
+  expect(stopped).toMatchObject({
+    icon: "warning",
+    status: "neutral",
+    summary: "Provider retry stopped (2/5)",
+    prominent: false,
+  });
+  expect(workEntryRowLabel(stopped.workEntry)).toBe("Provider retry stopped (2/5)");
+
+  const failed = byId.get(TurnItemId.make("failed"))!;
+  expect(failed).toMatchObject({
+    icon: "alert",
+    status: "failure",
+    summary: "Provider error after 2/5 retries",
+    prominent: true,
+  });
+  expect(workEntryRowLabel(failed.workEntry)).toBe("Provider error after 2/5 retries");
+});

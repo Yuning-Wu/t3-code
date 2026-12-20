@@ -1531,16 +1531,15 @@ const WorkRow = memo(function WorkRow(props: {
     !expanded && item.type === "notification" && item.summary === label
       ? commandNotificationLabel(item)
       : undefined;
-  const usageLimit =
-    item.type === "error" && item.failure.class === "usage_limit" && item.status !== "completed";
+  const warningError = item.type === "error" && item.status !== "completed";
   const destructive =
     item.type !== "system_notice" &&
-    !usageLimit &&
+    !warningError &&
     (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
   const toolIcon = tool?.icon;
   const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
-  const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
+  const tone = warningError ? theme.warningForeground : destructive ? theme.closed : undefined;
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
