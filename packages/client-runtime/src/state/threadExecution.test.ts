@@ -29,6 +29,7 @@ import {
   deriveThreadRuntime,
   formatSelectedEffort,
   isBackgroundWorkStopPending,
+  presentPendingBackgroundWork,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
   deriveThreadPendingBackgroundTasks,
@@ -692,5 +693,26 @@ describe("usageLimitNoticeResetAt", () => {
         nowMs: Date.parse(now),
       }),
     ).toBe(expected);
+  });
+});
+
+describe("presentPendingBackgroundWork", () => {
+  it("falls back to generic command copy instead of rendering placeholder titles like Ran command", () => {
+    const placeholder = presentPendingBackgroundWork([
+      { taskId: "cmd-1", kind: "command", description: "Ran command" },
+    ]);
+    expect(placeholder?.title).toBe("Running a command");
+    expect(placeholder?.items[0]?.label).toBe("command");
+
+    const waitingPlaceholder = presentPendingBackgroundWork([
+      { taskId: "cmd-2", kind: "command", description: "Run command", awaited: true },
+    ]);
+    expect(waitingPlaceholder?.title).toBe("Waiting on a command");
+
+    const named = presentPendingBackgroundWork([
+      { taskId: "cmd-3", kind: "command", description: "pnpm test" },
+    ]);
+    expect(named?.title).toBe("Running · pnpm test");
+    expect(named?.items[0]?.label).toBe("pnpm test");
   });
 });

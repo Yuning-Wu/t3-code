@@ -32,6 +32,7 @@ import {
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
+  isGenericBackgroundCommandLabel,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
@@ -977,14 +978,22 @@ export function presentPendingBackgroundWork(
   const items = tasks
     .map((task): PendingBackgroundWorkItem => {
       const description = task.description?.trim();
+      const commandLabel =
+        description !== undefined && (task.kind === "command" || task.kind === "monitor")
+          ? commandDisplayText(description)
+          : undefined;
       const label =
         description === undefined
           ? undefined
           : task.kind === "subagent"
             ? formatSubagentDisplayTitle(description).trim()
-            : task.kind === "command" || task.kind === "monitor"
-              ? commandDisplayText(description)
-              : description;
+            : task.kind === "command"
+              ? commandLabel && !isGenericBackgroundCommandLabel(commandLabel)
+                ? commandLabel
+                : undefined
+              : task.kind === "monitor"
+                ? commandLabel
+                : description;
       return {
         taskId: task.taskId,
         kind: task.kind,

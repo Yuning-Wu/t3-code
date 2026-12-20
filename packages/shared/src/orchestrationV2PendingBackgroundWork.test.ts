@@ -234,6 +234,41 @@ describe("derivePendingBackgroundWork", () => {
 
     expect(tasks).toEqual([]);
   });
+
+  it("ignores generic command placeholder titles and falls back to command input", () => {
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [],
+      turnItems: [
+        {
+          id: "item-cmd-with-input" as never,
+          type: "command_execution",
+          status: "running",
+          title: "Ran command",
+          input: "ssh ts-1mac-mini agy acp --login",
+        },
+        {
+          id: "item-cmd-without-input" as never,
+          type: "command_execution",
+          status: "running",
+          title: "Ran command",
+          input: null,
+        },
+      ],
+    });
+
+    expect(tasks).toEqual([
+      {
+        taskId: "item-cmd-with-input",
+        kind: "command",
+        description: "ssh ts-1mac-mini agy acp --login",
+      },
+      {
+        taskId: "item-cmd-without-input",
+        kind: "command",
+      },
+    ]);
+  });
 });
 
 describe("derivePendingBackgroundWork kinds", () => {

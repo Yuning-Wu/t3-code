@@ -204,13 +204,36 @@ function isPersistentDynamicToolInput(input: unknown): boolean {
   return Reflect.get(input, "persistent") === true;
 }
 
+const GENERIC_BACKGROUND_COMMAND_LABELS = new Set([
+  "ran command",
+  "run command",
+  "running command",
+  "command",
+]);
+
+/** Provider placeholder titles that carry no command name (for example ACP's "Ran command"). */
+export function isGenericBackgroundCommandLabel(value: string): boolean {
+  return GENERIC_BACKGROUND_COMMAND_LABELS.has(
+    value
+      .trim()
+      .replace(/[.!?]+$/u, "")
+      .toLowerCase(),
+  );
+}
+
 function descriptionFromTurnItem(item: PendingBackgroundWorkTurnItem): string | undefined {
-  if (typeof item.title === "string" && item.title.trim().length > 0) {
-    return item.title.trim();
+  if (typeof item.title === "string") {
+    const title = item.title.trim();
+    if (
+      title.length > 0 &&
+      !(item.type === "command_execution" && isGenericBackgroundCommandLabel(title))
+    ) {
+      return title;
+    }
   }
   if (item.type === "command_execution" && typeof item.input === "string") {
     const command = item.input.trim();
-    return command.length > 0 ? command : undefined;
+    return command.length > 0 && !isGenericBackgroundCommandLabel(command) ? command : undefined;
   }
   if (item.type === "dynamic_tool") {
     const toolName = Reflect.get(item, "toolName");
