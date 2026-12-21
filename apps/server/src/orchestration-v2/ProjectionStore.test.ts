@@ -13421,6 +13421,78 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (yield* store.getTurnStartHistory(threadId, manyRunIds)).map((item) => item.id),
           [msgId],
         );
+
+        // Completed skill Read dynamic_tool items stay unskipped with only their compacted path.
+        const skillToolId = TurnItemId.make("turn-item:provider-switch-history:skill-read");
+        const otherToolId = TurnItemId.make("turn-item:provider-switch-history:other-tool");
+        yield* store.apply({
+          id: EventId.make("event:provider-switch-history:4"),
+          type: "turn-item.updated",
+          threadId,
+          runId: run1,
+          occurredAt: at,
+          payload: {
+            id: skillToolId,
+            threadId,
+            runId: run1,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 4,
+            type: "dynamic_tool",
+            toolName: "Read",
+            title: "Read /home/user/.gemini/config/skills/note/SKILL.md",
+            input: { Path: "/home/user/.gemini/config/skills/note/SKILL.md" },
+            output: "large skill body",
+            status: "completed",
+            startedAt: at,
+            completedAt: at,
+            updatedAt: at,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:provider-switch-history:5"),
+          type: "turn-item.updated",
+          threadId,
+          runId: run1,
+          occurredAt: at,
+          payload: {
+            id: otherToolId,
+            threadId,
+            runId: run1,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 5,
+            type: "dynamic_tool",
+            toolName: "Read",
+            title: "Read /repo/src/index.ts",
+            input: { Path: "/repo/src/index.ts" },
+            output: "source code",
+            status: "completed",
+            startedAt: at,
+            completedAt: at,
+            updatedAt: at,
+          },
+        });
+        const withTools = yield* store.getProviderSwitchHistory(threadId, [run1]);
+        const skillItem = withTools.find((item) => item.id === skillToolId);
+        assert.isDefined(skillItem);
+        assert.isFalse("skipped" in skillItem!);
+        if (skillItem && !("skipped" in skillItem) && skillItem.type === "dynamic_tool") {
+          assert.deepEqual(skillItem.input, {
+            path: "/home/user/.gemini/config/skills/note/SKILL.md",
+          });
+          assert.isUndefined(skillItem.output);
+        }
+        assert.deepEqual(
+          withTools.find((item) => item.id === otherToolId),
+          { id: otherToolId, skipped: true },
+        );
       }),
   );
 

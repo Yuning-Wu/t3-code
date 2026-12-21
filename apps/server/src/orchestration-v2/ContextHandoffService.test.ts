@@ -296,6 +296,84 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         assert.include(handoff.summaryText, expected[0]!);
       }),
   );
+
+  it.effect("collects deduplicated loaded skill doc paths from Read tools and shell commands", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+      const base = {
+        threadId: ThreadId.make("thread:legacy-context"),
+        runId: RunId.make("run:1"),
+        nodeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread:source"),
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
+      const items: ReadonlyArray<OrchestrationV2TurnItem> = [
+        importedItem({ role: "user", id: "skill-req", text: "Start task", ordinal: 1 }),
+        {
+          ...base,
+          id: TurnItemId.make("turn-item:read-skill"),
+          ordinal: 2,
+          type: "dynamic_tool",
+          toolName: "Read",
+          title: "Read /home/user/.gemini/config/skills/project-dev/SKILL.md",
+          input: { Path: "/home/user/.gemini/config/skills/project-dev/SKILL.md" },
+        },
+        {
+          ...base,
+          id: TurnItemId.make("turn-item:read-secret"),
+          ordinal: 3,
+          type: "dynamic_tool",
+          toolName: "Read",
+          title: "Read /home/user/.gemini/config/skills/lark/config.json",
+          input: { Path: "/home/user/.gemini/config/skills/lark/config.json" },
+        },
+        {
+          ...base,
+          id: TurnItemId.make("turn-item:read-traversal"),
+          ordinal: 4,
+          type: "dynamic_tool",
+          toolName: "Read",
+          title: "Read /home/user/.gemini/config/skills/note/../../etc/passwd",
+          input: { Path: "/home/user/.gemini/config/skills/note/../../etc/passwd" },
+        },
+        {
+          ...base,
+          id: TurnItemId.make("turn-item:cmd-skill"),
+          ordinal: 5,
+          type: "command_execution",
+          title: null,
+          input:
+            "cat /home/user/.codex/skills/project-dev/SKILL.md /home/user/.codex/skills/note/references/delivery.md",
+          output: "...",
+          exitCode: 0,
+        },
+      ];
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:handoff-skills"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("antigravity"),
+        toProviderInstanceId: ProviderInstanceId.make("antigravity"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        strategy: "full_thread_summary",
+        items,
+      });
+      assert.deepEqual(handoff.history?.loadedSkillPaths, [
+        "/home/user/.codex/skills/project-dev/SKILL.md",
+        "/home/user/.codex/skills/note/references/delivery.md",
+      ]);
+    }),
+  );
 });
 
 it.effect("caps the side chat context block without summarizing discarded parent history", () =>

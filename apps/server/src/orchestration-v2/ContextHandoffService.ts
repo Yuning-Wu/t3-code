@@ -31,6 +31,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import { collectLoadedSkillPaths } from "./handoffSkills.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -670,6 +671,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         coverage,
         budget: historyBudget,
       });
+      const loadedSkillPaths = collectLoadedSkillPaths(input.items);
       observe?.("handoff", input.items, selected.messages);
       return {
         id: handoffId,
@@ -688,6 +690,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           omittedItems: selected.omittedItems,
           omittedItemIds: selected.omittedItemIds,
+          ...(loadedSkillPaths.length > 0 ? { loadedSkillPaths } : {}),
         },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,

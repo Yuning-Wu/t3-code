@@ -1,3 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- test creates temporary skill markdown fixtures on disk.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -31,6 +35,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
+import { renderLoadedSkillsContext } from "./handoffSkills.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHandoff = Schema.decodeUnknownSync(OrchestrationV2ContextHandoff);
@@ -845,5 +850,77 @@ describe("handoff delivery", () => {
       assert.include(result.context, "Agent teams");
       assert.notMatch(result.context, /(?:^|\s)\/(?:goal|swarm|teamwork)\b/u);
     }),
+  );
+
+  it.effect(
+    "re-injects loaded skill docs across handoff delivery, quotes slash commands, and respects budget caps",
+    () =>
+      Effect.gen(function* () {
+        const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-handoff-skills-"));
+        try {
+          const skillDir = NodePath.join(tmpRoot, "skills", "project-dev");
+          const refDir = NodePath.join(skillDir, "references");
+          NodeFS.mkdirSync(refDir, { recursive: true });
+          const skillPath = NodePath.join(skillDir, "SKILL.md");
+          const refPath = NodePath.join(refDir, "delivery.md");
+          NodeFS.writeFileSync(
+            skillPath,
+            "# project-dev\nAlways run checks before push. Never run /goal automatically.\n",
+            "utf8",
+          );
+          NodeFS.writeFileSync(refPath, `# delivery\n${"line\n".repeat(120)}`, "utf8");
+
+          const skillHandoff: OrchestrationV2ContextHandoff = {
+            ...handoff,
+            history: {
+              ...handoff.history!,
+              loadedSkillPaths: [refPath, skillPath],
+            },
+          };
+          const inlineResult = yield* deliverContextHandoffs({
+            handoffs: [skillHandoff],
+            providerThread,
+            budget: 16_000,
+            alreadyDeliveredItemIds: new Set(),
+            persist: () => Effect.void,
+          });
+          assert.include(inlineResult.context, "Always run checks before push.");
+          assert.include(inlineResult.context, "# delivery");
+          assert.isBelow(
+            inlineResult.context.indexOf("# project-dev"),
+            inlineResult.context.indexOf("# delivery"),
+          );
+          assert.notMatch(inlineResult.context, /(?:^|\s)\/goal\b/u);
+
+          let injectedContext = "";
+          yield* deliverContextHandoffs({
+            handoffs: [skillHandoff],
+            providerThread,
+            budget: 16_000,
+            alreadyDeliveredItemIds: new Set(),
+            inject: (value) =>
+              Effect.sync(() => {
+                injectedContext = value.context;
+                return true;
+              }),
+            persist: () => Effect.void,
+          });
+          assert.include(injectedContext, "Always run checks before push.");
+
+          // Cross-machine path falls back to matching local skill root.
+          const crossMachine = renderLoadedSkillsContext(
+            ["/Users/other-machine/.gemini/config/skills/project-dev/SKILL.md"],
+            { budget: 16_000, skillRoots: [NodePath.join(tmpRoot, "skills")] },
+          );
+          assert.include(crossMachine, "Always run checks before push.");
+
+          // Tight budget degrades to paths-only without inlining markdown body.
+          const tight = renderLoadedSkillsContext([skillPath], { budget: 4_000 });
+          assert.include(tight, skillPath);
+          assert.notInclude(tight, "Always run checks before push.");
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+      }),
   );
 });
