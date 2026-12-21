@@ -7,12 +7,14 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Notification,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type ProjectId,
   type ProviderApprovalDecision,
   type ProviderInteractionMode,
   type ProviderUserInputAnswers,
+  type PullRequestWatchUntil,
   type RunId,
   type ScheduledTaskId,
   type RuntimeMode,
@@ -34,7 +36,7 @@ export interface CommandContext {
   readonly nextMessageId: (prefix: string) => MessageId;
 }
 
-type Built = Effect.Effect<OrchestrationV2Command, StepFailed>;
+type Built = Effect.Effect<OrchestrationV2ServerCommand, StepFailed>;
 
 interface CommandBuilderBase {
   readonly _tag: "CommandBuilder";
@@ -147,7 +149,7 @@ const dispatchMessage = (
 
 const quote = (text: string) => JSON.stringify(clip(text, 28));
 
-/** Builders for `OrchestrationV2Command`s that fill ids and defaults from the story. */
+/** Builders for server commands that fill ids and defaults from the story. */
 export const Thread = {
   ref: (id: string): ThreadId => ThreadId.make(id.startsWith("thread:") ? id : `thread:${id}`),
 
@@ -620,7 +622,7 @@ export const Thread = {
       }),
   }),
 
-  watchPr: (threadId: ThreadId, number: number): CommandBuilder => ({
+  watchPr: (threadId: ThreadId, number: number, until?: PullRequestWatchUntil): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `watchPr (#${number})`,
     threadId,
@@ -633,8 +635,32 @@ export const Thread = {
         repository: "pingdotgg/t3code",
         number,
         watching: true,
+        ...(until === undefined ? {} : { until }),
         link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
       }),
+  }),
+
+  finishPrChecks: (threadId: ThreadId, number: number): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `finishPrChecks (#${number})`,
+    threadId,
+    build: Effect.fn("Story.Thread.finishPrChecks")(function* (ctx, tid) {
+      const { thread } = yield* projectionOf(ctx.orchestrator, tid);
+      const watch = yield* orFail(
+        thread.pullRequests?.find((link) => link.number === number)?.watch,
+        `No watch on #${number}`,
+      );
+      return {
+        type: "thread.pull-request-watch.sync" as const,
+        commandId: ctx.nextCommandId("finish-pr-checks"),
+        threadId: tid,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number,
+        startedAt: watch.startedAt,
+        watch: { ...watch, checksPending: false, passed: true },
+      };
+    }),
   }),
 
   unwatchPr: (threadId: ThreadId, number: number): CommandBuilder => ({

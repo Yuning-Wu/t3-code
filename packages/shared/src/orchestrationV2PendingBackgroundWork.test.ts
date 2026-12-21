@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
+  backgroundWorkHoldsQueue,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
   monitorHoldsWakeCompletion,
@@ -496,18 +497,30 @@ describe("derivePendingBackgroundWork kinds", () => {
       });
       expect(backgroundWorkHoldsCompletion(merged)).toBe(true);
 
+      const waitingForMerge = {
+        ...link(1, { state: "open" }),
+        watch: { ...watch, passed: true, checksPending: false, until: "merged" as const },
+      };
       const untilMerged = derivePendingBackgroundWork({
         latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
         providerThreads: [],
         turnItems: [],
-        pullRequests: [
-          {
-            ...link(1, { state: "open" }),
-            watch: { ...watch, passed: true, checksPending: false, until: "merged" as const },
-          },
-        ],
+        pullRequests: [waitingForMerge],
       });
       expect(backgroundWorkHoldsCompletion(untilMerged)).toBe(true);
+      expect(backgroundWorkHoldsQueue(untilMerged, [waitingForMerge])).toBe(false);
+      expect(backgroundWorkHoldsQueue(untilMerged, undefined)).toBe(true);
+      expect(
+        backgroundWorkHoldsQueue(running, [
+          { ...link(1, {}), watch: { ...watch, checksPending: true } },
+        ]),
+      ).toBe(true);
+      expect(
+        backgroundWorkHoldsQueue(
+          [...untilMerged, { taskId: "review", kind: "subagent" }],
+          [waitingForMerge],
+        ),
+      ).toBe(true);
     });
   });
 });

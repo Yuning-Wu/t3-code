@@ -1414,7 +1414,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const { threadId, key, watch } = yield* createWatchedThread("push-hold");
-      const send = (name: string) =>
+      const send = (name: string, mode: "start_immediately" | "queue_after_active") =>
         orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
@@ -1425,7 +1425,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           text: name,
           attachments: [],
           modelSelection,
-          dispatchMode: { type: "queue_after_active" },
+          dispatchMode: { type: mode },
         });
       const runOf = (name: string) =>
         Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
@@ -1476,9 +1476,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
               }),
         });
 
-      yield* send("work");
+      yield* send("work", "start_immediately");
+      assert.equal((yield* runOf("work"))?.status, "starting");
       yield* read("aaaaaaaaaa", "wake");
-      yield* send("later");
+      yield* send("later", "queue_after_active");
       assert.equal((yield* runOf("wake"))?.status, "queued");
       // The agent pushes and ends its turn before the watch reads the new head.
       yield* orchestrator.dispatch({

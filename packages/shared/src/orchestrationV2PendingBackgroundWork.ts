@@ -102,9 +102,24 @@ export function hasPendingBackgroundSubagent(
 export function backgroundWorkHoldsCompletion(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
 ): boolean {
-  return tasks.some(
-    (task) => task.awaited === true || backgroundWorkKindHoldsCompletion(task.kind),
-  );
+  return tasks.some(taskHoldsCompletion);
+}
+
+function taskHoldsCompletion(task: Pick<PendingBackgroundWorkTask, "kind" | "awaited">) {
+  return task.awaited === true || backgroundWorkKindHoldsCompletion(task.kind);
+}
+
+/** A merge watch keeps reporting after CI settles. Only pending or unread checks delay user input. */
+export function backgroundWorkHoldsQueue(
+  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "taskId" | "kind" | "awaited">>,
+  pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
+): boolean {
+  return tasks.some((task) => {
+    if (!taskHoldsCompletion(task)) return false;
+    if (task.kind !== "monitor" || !isPullRequestWatchTask(task)) return true;
+    const link = pullRequests?.find((pr) => pullRequestWatchTaskId(pr) === task.taskId);
+    return link?.watch?.checksPending !== false;
+  });
 }
 
 /** The agent waits on work only a person can finish, such as a sign-in link, so the thread asks for input. */

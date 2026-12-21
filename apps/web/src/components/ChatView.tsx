@@ -1,4 +1,4 @@
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { backgroundWorkHoldsQueue } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -1893,7 +1893,11 @@ export default function ChatView(props: ChatViewProps) {
     serverThreadShell,
   );
   const backgroundWaiting =
-    phase === "ready" && backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []);
+    phase === "ready" &&
+    backgroundWorkHoldsQueue(
+      pendingBackgroundTasks ?? [],
+      serverThreadShell?.pullRequests ?? serverProjection?.thread.pullRequests,
+    );
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;

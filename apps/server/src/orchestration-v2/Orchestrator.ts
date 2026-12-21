@@ -127,6 +127,7 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   backgroundWorkHoldsCompletion,
+  backgroundWorkHoldsQueue,
   backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
@@ -2898,7 +2899,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const backgroundQueues = new Set<ThreadId>();
   const backgroundWorkPending = (threadId: ThreadId) =>
     projectionStore.getThreadShell(threadId).pipe(
-      Effect.map((shell) => backgroundWorkHoldsCompletion(shell?.pendingBackgroundTasks ?? [])),
+      Effect.map((shell) =>
+        backgroundWorkHoldsQueue(shell?.pendingBackgroundTasks ?? [], shell?.pullRequests),
+      ),
       Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
     );
 

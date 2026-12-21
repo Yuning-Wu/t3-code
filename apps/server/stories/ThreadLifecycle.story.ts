@@ -290,12 +290,28 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
         Provider.backgroundTasks(t1, [{ taskId: "build", kind: "command", awaited: true }]),
       ),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.when(Thread.watchPr(t1, 8)),
+      Story.when(Thread.watchPr(t1, 8, "merged")),
+      Story.when(Thread.watchPr(t1, 9, "merged")),
       Story.when(Thread.queue(t1, "after CI")),
       Story.emit(Provider.backgroundTasks(t1, [{ taskId: "server", kind: "command" }])),
       Story.runs(t1, ["completed", "completed", "completed", "queued"]),
-      Story.when(Thread.unwatchPr(t1, 8)),
+      Story.when(Thread.finishPrChecks(t1, 8)),
+      Story.runs(t1, ["completed", "completed", "completed", "queued"]),
+      Story.when(Thread.finishPrChecks(t1, 9)),
       Story.turnStarts(t1, "after CI"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.shell(t1, (shell) => {
+        assert.sameMembers(
+          (shell.pullRequests ?? [])
+            .filter((link) => link.watch?.until === "merged")
+            .map((link) => link.number),
+          [8, 9],
+        );
+        assert.lengthOf(
+          shell.pendingBackgroundTasks?.filter((task) => task.kind === "monitor") ?? [],
+          2,
+        );
+      }),
     );
   });
 
