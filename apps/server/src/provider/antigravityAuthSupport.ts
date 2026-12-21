@@ -168,7 +168,24 @@ function authSupportError(detail: string) {
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
 const NATIVE_CLI_NO_BROWSER_PREFIX = "No browser is available here";
 
+// Retry only the eager login RPC. Once session creation starts, replay is unsafe.
+export function isTransientAntigravityLoginError(error: unknown): boolean {
+  if (
+    !isAcpRequestError(error) ||
+    (error.method !== "auth/login" && error.method !== "authenticate")
+  )
+    return false;
+  const message = error.errorMessage;
+  return (
+    !/invalid_grant|revoked|invalid_rapt/i.test(message) &&
+    /TLS handshake timeout|context deadline exceeded|connection reset by peer|i\/o timeout|unexpected EOF|\bEOF$|ETIMEDOUT|ECONNRESET|EAI_AGAIN/i.test(
+      message,
+    )
+  );
+}
+
 export function isAntigravitySignInRequiredError(error: unknown): boolean {
+  if (isTransientAntigravityLoginError(error)) return false;
   return (
     (isAcpRequestError(error) &&
       (error.code === -32000 ||

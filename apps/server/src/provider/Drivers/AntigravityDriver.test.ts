@@ -30,6 +30,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -766,6 +767,58 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(snapshot.supportsTextGeneration).toBe(false);
         expect(h.acquisitions).toHaveLength(2);
         expect(h.releases).toEqual([h.first.version, h.signedOut.version]);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "recovers on a replaced Google credential without probing rejected credentials or sending prompts",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        h.controls.selected = h.signedOut;
+        yield* h.refresh().pipe(Effect.flip);
+        h.controls.selected = h.first;
+        expect((yield* h.instance.snapshot.refresh).auth.status).toBe("unauthenticated");
+        expect(h.acquisitions).toHaveLength(1);
+        const dir = h.path.join(h.profileDirectory, "antigravity-acp");
+        yield* h.fs.makeDirectory(dir, { recursive: true });
+        const token = h.path.join(dir, "antigravity-oauth-token-unified");
+        yield* h.fs.writeFileString(token + "-session", "");
+        yield* h.fs.writeFileString(token, "{}");
+        h.controls.selected = h.signedOut;
+        expect((yield* h.instance.snapshot.refresh).auth.status).toBe("unauthenticated");
+        h.controls.selected = h.first;
+        expect((yield* h.instance.snapshot.refresh).auth.status).toBe("unauthenticated");
+        expect(h.acquisitions).toHaveLength(2);
+        yield* h.fs.writeFileString(token, '{"token":{}}');
+        const snapshots = yield* Effect.all(
+          [h.instance.snapshot.refresh, h.instance.snapshot.refresh],
+          { concurrency: "unbounded" },
+        );
+        for (const snapshot of snapshots) {
+          expect(snapshot.auth.status).toBe("authenticated");
+          expect(snapshot.models.length).toBeGreaterThan(0);
+        }
+        expect(h.acquisitions).toHaveLength(3);
+        expect((yield* h.readRequests).map((request) => request.method)).not.toContain(
+          "session/prompt",
+        );
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "retries a network failure only during OAuth authentication, before session creation",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_TRANSIENT_AUTH", value: "1" }],
+        });
+        yield* TestClock.withLive(h.refresh());
+        const methods = (yield* h.readRequests).map((request) => request.method);
+        expect(methods.filter((method) => method === "auth/login")).toHaveLength(2);
+        expect(methods.filter((method) => method === "session/new")).toHaveLength(1);
         yield* h.assertClosed;
       }),
   );

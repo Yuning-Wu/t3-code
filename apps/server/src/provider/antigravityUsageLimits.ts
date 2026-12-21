@@ -294,6 +294,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   });
 
   return {
+    // Compare only within this instance. Never expose credential contents or persist the digest.
+    credentialVersion: Effect.gen(function* () {
+      if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business")
+        return undefined;
+      const token = yield* activeToken;
+      if (!token) return undefined;
+      const identity = yield* tokenIdentity(path.join(profile, token));
+      return token + ":" + identity.fingerprint;
+    }).pipe(Effect.orElseSucceed(() => undefined)),
     probe: read.pipe(
       Effect.scoped,
       Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),

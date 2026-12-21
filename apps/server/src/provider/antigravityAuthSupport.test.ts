@@ -19,6 +19,7 @@ import {
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  isTransientAntigravityLoginError,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
@@ -235,6 +236,20 @@ describe("Antigravity code sign-in", () => {
 });
 
 describe("Antigravity sign-in errors", () => {
+  it("only retries transient login errors and preserves explicit revocation", () => {
+    const failure = (method: string, errorMessage: string) =>
+      new AcpErrors.AcpRequestError({ method, code: -32000, errorMessage });
+    const timeout = failure("auth/login", "token refresh failed: context deadline exceeded");
+    expect(isTransientAntigravityLoginError(timeout)).toBe(true);
+    expect(isAntigravitySignInRequiredError(timeout)).toBe(false);
+    expect(isTransientAntigravityLoginError(failure("session/new", "TLS handshake timeout"))).toBe(
+      false,
+    );
+    const revoked = failure("authenticate", "invalid_grant after TLS handshake timeout");
+    expect(isTransientAntigravityLoginError(revoked)).toBe(false);
+    expect(isAntigravitySignInRequiredError(revoked)).toBe(true);
+  });
+
   it("recognizes native auth-required errors and the blocked-login transport error", () => {
     expect(isAntigravitySignInRequiredError(AcpErrors.AcpRequestError.authRequired())).toBe(true);
     // The 1.5 CLI's `authenticate` answer when it has no sign-in and no display to open a browser on.

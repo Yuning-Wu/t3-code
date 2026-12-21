@@ -151,6 +151,7 @@ let currentContext = "272k";
 let currentFast = false;
 let currentAgent = "";
 let authenticated = !requiresAuthentication;
+let transientAuth = process.env.T3_ACP_TRANSIENT_AUTH === "1";
 let promptCount = 0;
 const cancelledSessions = new Set<string>();
 const sessionsLoading = new Set<string>();
@@ -568,6 +569,12 @@ const program = Effect.gen(function* () {
   yield* agent.handleAuthenticate((request) =>
     Effect.gen(function* () {
       if (antigravityProfile) {
+        if (transientAuth) {
+          transientAuth = false;
+          return yield* AcpError.AcpRequestError.authRequired(
+            "token refresh failed: TLS handshake timeout",
+          );
+        }
         if (
           request.methodId !== "oauth-personal" &&
           !(request.methodId === "gemini-api-key" && geminiApiKey)

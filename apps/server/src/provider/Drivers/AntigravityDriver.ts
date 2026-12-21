@@ -28,6 +28,7 @@ import {
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -38,7 +39,9 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -72,6 +75,7 @@ import {
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  isTransientAntigravityLoginError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
@@ -755,6 +759,9 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
+    // A failed login can outlive its credential when the user signs in outside T3.
+    // Explicit logout disarms recovery even if the CLI leaves a token behind.
+    let rejected: { readonly version: string | undefined } | undefined;
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
     ): Effect.fn.Return<
@@ -807,15 +814,23 @@ export const AntigravityDriver: ProviderDriver<
               runtime.setMode(antigravitySessionMode(modeId, modeState)),
             ),
           ),
-        start: () =>
-          startCompatible().pipe(
-            Effect.tapError((cause): Effect.Effect<void> =>
-              runtimeInput.onAuthorizationUrl === undefined &&
-              isAntigravitySignInRequiredError(cause)
-                ? provider.onAuthRequired
-                : Effect.void,
-            ),
-          ),
+        start: Effect.fn("AntigravityDriver.start")(function* () {
+          if (runtimeInput.onAuthorizationUrl !== undefined) return yield* startCompatible();
+          const oauth = antigravityAuthUsesBrowser(auth.authMethod);
+          const version = oauth ? yield* usage.credentialVersion : undefined;
+          return yield* startCompatible().pipe(
+            Effect.retry({
+              times: 1,
+              schedule: Schedule.spaced("1 second"),
+              while: (error) => oauth && isTransientAntigravityLoginError(error),
+            }),
+            Effect.tapError((cause) => {
+              if (!isAntigravitySignInRequiredError(cause)) return Effect.void;
+              if (oauth) rejected = { version };
+              return provider.onAuthRequired;
+            }),
+          );
+        }),
       };
     });
 
@@ -985,7 +1000,10 @@ export const AntigravityDriver: ProviderDriver<
         Effect.suspend(() => provider.onSignedIn).pipe(
           Effect.andThen(publishCatalog(started, runtime)),
         ),
-      onSignedOut: Effect.suspend(() => provider.onSignedOut),
+      onSignedOut: Effect.suspend(() => {
+        rejected = undefined;
+        return provider.onSignedOut;
+      }),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
     });
@@ -1329,6 +1347,30 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
 
+    // Ordinary checks stay local. Only a replacement of a rejected credential
+    // warrants an ACP handshake. Never infer authentication from the file itself.
+    const recoveryLock = yield* Semaphore.make(1);
+    let lastRecovery: { readonly version: string; readonly at: number } | undefined;
+    const refresh = Effect.gen(function* () {
+      const checked = yield* provider.snapshot.refresh;
+      if (!enabled || !rejected || checked.auth.status !== "unauthenticated") return checked;
+      return yield* recoveryLock.withPermits(1)(
+        Effect.gen(function* () {
+          const failed = rejected;
+          const current = yield* provider.snapshot.getSnapshot;
+          if (!failed || current.auth.status !== "unauthenticated") return current;
+          const version = yield* usage.credentialVersion;
+          if (!version || version === failed.version || rejected !== failed) return current;
+          // Coalesce concurrent refreshes and back off after an inconclusive network failure.
+          const now = yield* Clock.currentTimeMillis;
+          if (lastRecovery?.version === version && now - lastRecovery.at < 60_000) return current;
+          lastRecovery = { version, at: now };
+          yield* refreshModels().pipe(Effect.ignore);
+          return yield* provider.snapshot.getSnapshot;
+        }),
+      );
+    });
+
     return {
       instanceId,
       driverKind: DRIVER,
@@ -1336,7 +1378,7 @@ export const AntigravityDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
-      snapshot: provider.snapshot,
+      snapshot: { ...provider.snapshot, refresh },
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
