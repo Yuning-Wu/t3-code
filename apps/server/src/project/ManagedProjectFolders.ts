@@ -7,6 +7,7 @@ import {
   type ThreadId,
   VcsProcessSpawnError,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -72,11 +73,36 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 
-// Older Mac builds put No project threads under Documents/Codex. This is a
-// container, never a thread folder. New threads still go directly under scratch.
+// ChatGPT on Mac recognizes Documents/Codex/date-name as a projectless chat.
+// Keep the registered project at scratch; Documents is never a thread folder.
 export const isScratchContainer = (name: string) => name.toLowerCase() === "documents";
 
-/** Only accept the old generated layout. Never follow a link below the scratch root. */
+const codexParents = ["Documents", "Codex"] as const;
+
+// Check one component at a time. Recursive mkdir would follow a linked parent.
+// Concurrent first chats can both observe a missing parent; check the winner too.
+const checkScratchDirectories = Effect.fnUntraced(function* (
+  root: string,
+  parts: readonly string[],
+  create: boolean,
+  path: Path.Path,
+  fs: FileSystem.FileSystem,
+) {
+  let parent = yield* fs.realPath(root);
+  for (const part of parts) {
+    parent = path.join(parent, part);
+    if (create) {
+      yield* fs
+        .makeDirectory(parent)
+        .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
+    }
+    if ((yield* fs.lstat(parent)).type !== "Directory" || (yield* fs.realPath(parent)) !== parent)
+      return false;
+  }
+  return true;
+});
+
+/** Only accept the generated layout. Never follow a link below the scratch root. */
 export const legacyScratchFolder = Effect.fn("ManagedProjectFolders.legacyScratchFolder")(
   function* (
     root: string,
@@ -88,23 +114,16 @@ export const legacyScratchFolder = Effect.fn("ManagedProjectFolders.legacyScratc
     const name = path.basename(folder);
     if (
       !/^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(name) ||
-      folder !== path.join(root, "Documents", "Codex", name)
+      folder !== path.join(root, ...codexParents, name)
     )
       return false;
-    let parent = yield* fs.realPath(root);
-    for (const part of ["Documents", "Codex", name]) {
-      parent = path.join(parent, part);
-      const info = yield* fs
-        .lstat(parent)
-        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
-      if (info === undefined && mode === "restore") {
-        yield* fs.makeDirectory(parent);
-      } else if (info?.type !== "Directory") {
-        return false;
-      }
-      if ((yield* fs.realPath(parent)) !== parent) return false;
-    }
-    return true;
+    return yield* checkScratchDirectories(
+      root,
+      [...codexParents, name],
+      mode === "restore",
+      path,
+      fs,
+    );
   },
   Effect.orElseSucceed(() => false),
 );
@@ -429,9 +448,25 @@ const make = Effect.gen(function* () {
     const date = DateTime.formatIso(yield* DateTime.now).slice(0, 10);
     const words = folderWords(input.text);
     const id = input.threadId.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const folderFor = (idPart: string) =>
-      path.join(root.value, [date, words, idPart].filter(Boolean).join("-"));
     yield* makeScratchFolder(root.value);
+    let parent = root.value;
+    if ((yield* HostProcess.Platform) === "darwin") {
+      parent = path.join(root.value, ...codexParents);
+      const safe = yield* checkScratchDirectories(
+        root.value,
+        codexParents,
+        true,
+        path,
+        fileSystem,
+      ).pipe(Effect.mapError((cause) => new ScratchFolderError({ folder: parent, cause })));
+      if (!safe)
+        return yield* new ScratchFolderError({
+          folder: parent,
+          cause: "Unsafe Codex scratch parent",
+        });
+    }
+    const folderFor = (idPart: string) =>
+      path.join(parent, [date, words, idPart].filter(Boolean).join("-"));
     const fullFolder = folderFor(id);
     return yield* claimFreeFolder(
       (attempt) =>

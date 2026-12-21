@@ -2907,6 +2907,25 @@ export function resolveDesktopProductName(version: string): string {
     : (desktopPackageJson.productName ?? "T3 Code");
 }
 
+// The personal installer writes this entry point only after verifying a signed
+// app. The helper under tools/signing is staged, not an opt-in to using a key.
+const activatedMacSigner = Effect.gen(function* () {
+  if ((yield* HostProcess.Platform) !== "darwin" || (yield* HostProcess.Environment).CI)
+    return undefined;
+  if (yield* Config.Boolean("T3CODE_DESKTOP_UNTRUSTED_BUNDLE").pipe(Config.withDefault(false)))
+    return undefined;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const signer = path.join(
+    yield* HostProcess.HomeDirectory,
+    "Library/Application Support/yo-workbench-data/tools/sign-mac.cjs",
+  );
+  const info = yield* fs
+    .lstat(signer)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+  return info?.type === "File" && (yield* fs.realPath(signer)) === signer ? signer : undefined;
+});
+
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   platform: typeof BuildPlatform.Type,
   target: string,
@@ -2998,6 +3017,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
     buildConfig.afterPack = path.join(repoRoot, "scripts/macos-after-pack.ts");
+    const localSigner =
+      !signed && target === "dir" && !mockUpdates && !isDesktopPreviewVersion(version)
+        ? yield* activatedMacSigner
+        : undefined;
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
@@ -3026,7 +3049,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       // Clerk only uses the secondary redirect accepted by the upstream deployment.
       protocols: [{ name: "Yo Workbench sign-in", schemes: ["t3code-dev"] }],
-      ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
+      ...(signed
+        ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
+        : localSigner
+          ? { identity: "-", sign: localSigner }
+          : {}),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,

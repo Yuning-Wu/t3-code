@@ -365,6 +365,57 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ),
   );
 
+  it.effect("uses only the activated signer for trusted local Mac directory builds", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const tools = path.join(home, "Library/Application Support/yo-workbench-data/tools");
+      const signer = path.join(tools, "sign-mac.cjs");
+      yield* fs.makeDirectory(path.join(tools, "signing"), { recursive: true });
+      yield* fs.writeFileString(path.join(tools, "signing", "sign-mac.cjs"), "throw Error()");
+      const config = (
+        options: {
+          readonly version?: string;
+          readonly untrusted?: boolean;
+          readonly signed?: boolean;
+          readonly ci?: boolean;
+          readonly platform?: NodeJS.Platform;
+        } = {},
+      ) =>
+        createBuildConfig(
+          "mac",
+          "dir",
+          options.version ?? "0.1.17",
+          options.signed ?? false,
+          false,
+          undefined,
+          undefined,
+        ).pipe(
+          Effect.map((build) => build.mac),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Platform, options.platform ?? "darwin"),
+          Effect.provideService(HostProcess.Environment, options.ci ? { CI: "true" } : {}),
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { T3CODE_DESKTOP_UNTRUSTED_BUNDLE: String(options.untrusted ?? false) },
+              }),
+            ),
+          ),
+        );
+      assert.notProperty(yield* config(), "sign");
+      yield* fs.writeFileString(signer, "throw Error()");
+      assert.propertyVal(yield* config(), "sign", signer);
+      assert.propertyVal(yield* config(), "identity", "-");
+      assert.notProperty(yield* config({ untrusted: true }), "sign");
+      assert.notProperty(yield* config({ ci: true }), "sign");
+      assert.notProperty(yield* config({ version: "0.1.17-pr.42.1" }), "sign");
+      assert.notProperty(yield* config({ platform: "linux" }), "sign");
+      assert.notPropertyVal(yield* config({ signed: true }), "sign", signer);
+    }),
+  );
+
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>

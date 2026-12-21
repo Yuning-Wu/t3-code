@@ -228,7 +228,11 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { projectId } = yield* scratch.ensureScratchProject;
-      const root = yield* requireRoot;
+      const scratchRoot = yield* requireRoot;
+      const root =
+        (yield* HostProcess.Platform) === "darwin"
+          ? path.join(scratchRoot, "Documents", "Codex")
+          : scratchRoot;
       const text = "Convert these PNGs to WebP, please!";
       const first = Option.getOrThrow(
         yield* scratch.folderForThread({
@@ -278,6 +282,39 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
         }),
       );
       assert.match(path.basename(accented), /^\d{4}-\d{2}-\d{2}-tim-kiem-skill-/);
+    }),
+  ),
+);
+
+it.effect("keeps concurrent Mac chats in Codex Recent without changing the Scratch project", () =>
+  withScratch(() =>
+    Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const path = yield* Path.Path;
+      const { projectId } = yield* scratch.ensureScratchProject;
+      const root = yield* requireRoot;
+      const create = (platform: NodeJS.Platform) =>
+        scratch
+          .folderForThread({
+            projectId,
+            threadId: ThreadId.make("thread:abcdef12"),
+            text: "会议纪要",
+          })
+          .pipe(
+            Effect.provideService(HostProcess.Platform, platform),
+            Effect.map(Option.getOrThrow),
+          );
+      const mac = yield* Effect.all([create("darwin"), create("darwin")], {
+        concurrency: "unbounded",
+      });
+      assert.notEqual(mac[0], mac[1]);
+      for (const folder of mac) {
+        assert.equal(path.dirname(folder), path.join(root, "Documents", "Codex"));
+        assert.match(path.basename(folder), /^\d{4}-\d{2}-\d{2}-(?:thread)?abcdef12$/);
+      }
+      for (const platform of ["linux", "win32"] as const)
+        assert.equal(path.dirname(yield* create(platform)), root);
+      assert.equal(yield* requireRoot, root);
     }),
   ),
 );

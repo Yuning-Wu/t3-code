@@ -94,6 +94,10 @@ vp run dist:desktop:win
 
 Run `vp run dist:desktop:artifact --help` for `--arch`, `--signed`, and `--keep-stage`.
 
+### Local Mac signing
+
+Trusted local Mac `--target dir` builds can reuse the personal installer's activated `~/Library/Application Support/yo-workbench-data/tools/sign-mac.cjs` entry point. Staging a helper under `tools/signing` does not activate it. Without activation, signing is unchanged. CI, previews, untrusted bundles and official signing never use this local hook. Keep keys and authorization on the Mac.
+
 ### Linux AppImage prerequisites
 
 Build on Linux (the browser-secret helper links against `libsecret`). Install Rust stable (`rustup`), C/C++ build tools, `libsecret` dev headers, `pkg-config`, ImageMagick, and Electron runtime libs (`gtk3`, `nss`, `alsa`, `gbm`):

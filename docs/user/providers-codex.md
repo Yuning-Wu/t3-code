@@ -56,6 +56,10 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 - **Usage limits**: Limit stops display the exhausted window, reset time, and (on workspace plans) whether credits or spend limits need adjustment.
 - **Feedback to OpenAI**: Send `/feedback <description>` in an existing Codex thread to upload conversation and Codex logs to OpenAI.
 
+## No project chats on Mac
+
+On a Mac host, new **No project** chats use `scratch/Documents/Codex/YYYY-MM-DD-…` for ChatGPT's Recent grouping. The project root remains `scratch`. Existing paths are not moved. Storage cleanup leaves the nested tree alone because imported chats can share folders. Windows and Linux retain the direct layout.
+
 ## Idle sessions
 
 When a resumable Codex thread is open but idle, T3 normally keeps the session warm for 8 minutes. Macs with 8 GiB of memory or less use 2 minutes instead. To choose a different interval, set `T3CODE_CODEX_VIEWED_IDLE_MINUTES` to a whole number from 2 to 30 in the **server's** environment before starting it. Other values use the host default.
