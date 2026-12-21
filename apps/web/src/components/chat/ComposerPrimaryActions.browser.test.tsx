@@ -231,3 +231,23 @@ it("previews the action the held modifier selects after paste resets shortcut st
   await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key })));
   expect(send()).toHaveAccessibleName("Steer message");
 });
+
+it("previews queue only while the modifier is down during a background wait", async () => {
+  const props = setup();
+  await using screen = await render(
+    <ComposerPrimaryActions
+      {...props}
+      isRunning={false}
+      canInterrupt={false}
+      backgroundWaiting
+      hasSendableContent
+    />,
+  );
+  const modifier = navigator.platform.toLowerCase().includes("mac") ? "metaKey" : "ctrlKey";
+  const key = modifier === "metaKey" ? "Meta" : "Control";
+  const send = screen.getByRole("button", { name: "Submit message" }).element();
+  await act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key, [modifier]: true })));
+  expect(send).toHaveAccessibleName("Queue message");
+  await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key })));
+  expect(send).toHaveAccessibleName("Submit message");
+});

@@ -518,6 +518,7 @@ export interface ChatComposerProps {
   projectSelectionRequired: boolean;
 
   phase: SessionPhase;
+  backgroundWaiting?: boolean;
   canInterrupt: boolean;
   isSendBusy: boolean;
   canResume: boolean;
@@ -746,6 +747,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     forceExpandedOnMobile,
     projectSelectionRequired,
     phase,
+    backgroundWaiting = false,
     canInterrupt,
     isSendBusy,
     canResume,
@@ -3050,7 +3052,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         isSoftwareKeyboardOpen,
         hasSoftwareKeyboard,
         isDraftThread: routeKind === "draft",
-        isRunning: phase === "running" || phase === "connecting",
+        isRunning: phase === "running" || phase === "connecting" || backgroundWaiting,
         sendShortcut: settings.sendShortcut,
         prompt: promptRef.current,
       });
@@ -3061,6 +3063,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         undefined,
         resolveComposerDispatchMode({
           running: phase === "running" || phase === "connecting",
+          backgroundWaiting,
           alternateModifier: intent === "alternate",
           canSteer,
           activeTurnDefault: followUpBehavior,
@@ -3077,11 +3080,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event,
       resolveComposerDispatchMode({
         running,
+        backgroundWaiting,
         alternateModifier,
         activeTurnDefault: followUpBehavior,
         canSteer,
       }),
-      running && alternateModifier ? "alternate" : undefined,
+      (running || backgroundWaiting) && alternateModifier ? "alternate" : undefined,
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
@@ -3210,6 +3214,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerRichTextEnabled: settings.composerRichTextEnabled,
       routeKind,
       phase,
+      backgroundWaiting,
       canSteer,
       followUpBehavior,
       isSoftwareKeyboardOpen,
@@ -5325,6 +5330,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     canOperateThread={canOperateThread}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
+                    backgroundWaiting={backgroundWaiting && !draftRunsLocally}
                     canInterrupt={canInterrupt}
                     runId={activeThread?.runtime?.activeRunId ?? null}
                     followUpBehavior={followUpBehavior}

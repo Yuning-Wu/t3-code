@@ -1,3 +1,4 @@
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -1891,6 +1892,8 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     serverThreadShell,
   );
+  const backgroundWaiting =
+    phase === "ready" && backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []);
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
@@ -3331,7 +3334,7 @@ export default function ChatView(props: ChatViewProps) {
         activeElement?.getAttribute("data-testid") === "composer-editor" &&
         isInSideChatPane(activeElement) === embedded,
       draftThreadRoute: routeKind === "draft",
-      turnRunning: phase === "running" || phase === "connecting",
+      turnRunning: phase === "running" || phase === "connecting" || backgroundWaiting,
       composerEmpty: composerShortcutEmpty({
         editingQueuedMessage: queuedRunEdit.isEditing,
         pendingQuestion: pendingUserInputs.length > 0,
@@ -4519,6 +4522,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 phase={phase}
                                 canSteer={canSteer}
+                                backgroundWaiting={backgroundWaiting}
                                 canInterrupt={canInterruptRunningThread}
                                 isSendBusy={
                                   (isSendBusy && !sendQueuesBehindSetup) ||

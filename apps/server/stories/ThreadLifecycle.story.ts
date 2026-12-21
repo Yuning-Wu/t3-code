@@ -268,6 +268,56 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
+  it.effect("queues user input until both background work and CI settle, in either order", () => {
+    const story = Story.make({ name: "lifecycle-background-queue" });
+    const t1 = Thread.ref("background-queue");
+    return story(
+      Story.runningTurn(t1, "review and watch CI"),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "review", kind: "subagent" }])),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.watchPr(t1, 7)),
+      Story.when(Thread.queue(t1, "first")),
+      Story.when(Thread.queue(t1, "second")),
+      Story.runs(t1, ["completed", "queued", "queued"]),
+      Story.shell(t1, (shell) => assert.lengthOf(shell.pendingBackgroundTasks ?? [], 2)),
+      Story.when(Thread.unwatchPr(t1, 7)),
+      Story.runs(t1, ["completed", "queued", "queued"]),
+      Story.emit(Provider.backgroundTasks(t1, [])),
+      Story.turnStarts(t1, "first"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "second"),
+      Story.emit(
+        Provider.backgroundTasks(t1, [{ taskId: "build", kind: "command", awaited: true }]),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.watchPr(t1, 8)),
+      Story.when(Thread.queue(t1, "after CI")),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "server", kind: "command" }])),
+      Story.runs(t1, ["completed", "completed", "completed", "queued"]),
+      Story.when(Thread.unwatchPr(t1, 8)),
+      Story.turnStarts(t1, "after CI"),
+    );
+  });
+
+  it.effect("keeps immediate sends available while waiting for a background review", () => {
+    const story = Story.make({ name: "lifecycle-review-queue" });
+    const t1 = Thread.ref("review-queue");
+    return story(
+      Story.runningTurn(t1, "review"),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "review", kind: "subagent" }])),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.queue(t1, "later")),
+      Story.runs(t1, ["completed", "queued"]),
+      Story.when(Thread.send(t1, "now", { deliveryIntent: "auto" })),
+      Story.turnStarts(t1, "now"),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "review", kind: "subagent" }])),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "queued", "completed"]),
+      Story.emit(Provider.backgroundTasks(t1, [])),
+      Story.turnStarts(t1, "later"),
+    );
+  });
+
   it.effect("keeps a finished thread working in its shell while a PR watch is active", () => {
     const story = Story.make({ name: "lifecycle-pr-watch-shell" });
     const t1 = Thread.ref("watched-pr");

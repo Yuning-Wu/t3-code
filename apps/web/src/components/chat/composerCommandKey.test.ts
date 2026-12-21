@@ -82,6 +82,26 @@ function keyEvent(key: string, shiftKey: boolean) {
   return { key, shiftKey, ctrlKey: false, metaKey: false, altKey: false } as KeyboardEvent;
 }
 
+it("queues instead of navigating on Command-Enter while only background work remains", () => {
+  const { input, submitComposer } = setup("after review", true);
+  vi.stubGlobal("navigator", { platform: "MacIntel" });
+  try {
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      routeKind: "server",
+      backgroundWaiting: true,
+      followUpBehavior: "steer",
+    });
+    const enter = keyEvent("Enter", false);
+    expect(onKey("Enter", { ...enter, metaKey: true })).toBe(true);
+    expect(submitComposer).toHaveBeenLastCalledWith(undefined, "queue", "alternate");
+    expect(onKey("Enter", enter)).toBe(true);
+    expect(submitComposer).toHaveBeenLastCalledWith(undefined, "auto", "foreground");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe.each([false, true])("prompt suggestion keys (rich text: %s)", (richText) => {
   it.each(["Tab", "ArrowRight"])("accepts the suggestion with plain %s", (key) => {
     const { input, applyPromptReplacement, submitComposer } = setup("", richText);

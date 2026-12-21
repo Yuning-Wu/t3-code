@@ -43,6 +43,7 @@ export function composerCommandKeyHandler(input: {
   readonly composerRichTextEnabled: ChatComposerProps["settings"]["composerRichTextEnabled"];
   readonly routeKind: ChatComposerProps["routeKind"];
   readonly phase: ChatComposerProps["phase"];
+  readonly backgroundWaiting?: boolean;
   readonly canSteer: boolean;
   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
   readonly isSoftwareKeyboardOpen: boolean;
@@ -102,6 +103,7 @@ export function composerCommandKeyHandler(input: {
     composerRichTextEnabled,
     routeKind,
     phase,
+    backgroundWaiting = false,
     canSteer,
     followUpBehavior,
     isSoftwareKeyboardOpen,
@@ -241,7 +243,7 @@ export function composerCommandKeyHandler(input: {
       isSoftwareKeyboardOpen,
       hasSoftwareKeyboard,
       isDraftThread: routeKind === "draft",
-      isRunning: phase === "running" || phase === "connecting",
+      isRunning: phase === "running" || phase === "connecting" || backgroundWaiting,
       sendShortcut,
       prompt: promptRef.current,
     });
@@ -323,6 +325,7 @@ export function composerCommandKeyHandler(input: {
         undefined,
         resolveComposerDispatchMode({
           running: phase === "running" || phase === "connecting",
+          backgroundWaiting,
           alternateModifier: submissionIntent === "alternate",
           activeTurnDefault: followUpBehavior,
           canSteer,

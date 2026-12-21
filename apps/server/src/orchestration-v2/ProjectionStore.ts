@@ -7164,7 +7164,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     )
                     AND (SELECT status FROM orchestration_v2_projection_runs
                          WHERE thread_id = child.thread_id
-                           AND NOT (status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS 1)
+                           AND NOT (status = 'queued' AND (json_extract(payload_json, '$.queueHeld') IS 1
+                             OR json_extract(payload_json, '$.waitForBackgroundWork') IS 1))
                          ORDER BY ordinal DESC LIMIT 1
                     ) IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
                   ))
@@ -12005,7 +12006,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE candidate.thread_id = ${threadId}
         AND NOT (
           candidate.status = 'queued'
-          AND json_extract(candidate.payload_json, '$.queueHeld') IS 1
+          AND (json_extract(candidate.payload_json, '$.queueHeld') IS 1
+            OR json_extract(candidate.payload_json, '$.waitForBackgroundWork') IS 1)
         )
         AND NOT (
           candidate.status = 'cancelled'

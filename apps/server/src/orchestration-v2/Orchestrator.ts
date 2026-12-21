@@ -1215,9 +1215,13 @@ function worktreeSetupPending(
 
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+  waitForBackground = false,
 ): OrchestrationV2Run | undefined {
   return queuedRunsInDeliveryOrder(projection).find(
-    (run) => run.queueHeld !== true && !pullRequestWatchWakeAwaitsRead(projection, run),
+    (run) =>
+      run.queueHeld !== true &&
+      !(waitForBackground && run.waitForBackgroundWork) &&
+      !pullRequestWatchWakeAwaitsRead(projection, run),
   );
 }
 
@@ -2889,6 +2893,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return true;
   });
 
+  // Only subscribe a thread to idle queue releases while it has a deferred send.
+  // Recovery and each drain rebuild this hint from the persisted runs.
+  const backgroundQueues = new Set<ThreadId>();
+  const backgroundWorkPending = (threadId: ThreadId) =>
+    projectionStore.getThreadShell(threadId).pipe(
+      Effect.map((shell) => backgroundWorkHoldsCompletion(shell?.pendingBackgroundTasks ?? [])),
+      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+    );
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -2901,7 +2914,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly userStarted?: boolean;
       },
     ) {
-      if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+      if (!(yield* projectionStore.canStartQueuedRun(threadId))) {
+        backgroundQueues.delete(threadId);
+        return;
+      }
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -2922,9 +2938,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns);
       }
+      // A completion or monitor wake may be the very thing that releases the user's queue.
+      const hasDeferredSend = projection.runs.some(
+        (run) => run.status === "queued" && run.waitForBackgroundWork,
+      );
+      if (hasDeferredSend) backgroundQueues.add(threadId);
+      const waitForBackground = hasDeferredSend && (yield* backgroundWorkPending(threadId));
+      if (!waitForBackground) backgroundQueues.delete(threadId);
       let storedQueuedRun =
         options?.queuedRunId === undefined
-          ? nextQueuedRun(projection)
+          ? nextQueuedRun(projection, waitForBackground && !options?.userStarted)
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
@@ -2936,7 +2959,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
-        storedQueuedRun = nextQueuedRun(projection);
+        storedQueuedRun = nextQueuedRun(projection, waitForBackground);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
       const currentWake =
@@ -9314,7 +9337,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
-    const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    const sentByUserFromClient =
+      command.steerFollowUpOfRunId === undefined &&
+      command.createdBy === "user" &&
+      (command.creationSource === "web" || command.creationSource === "mobile") &&
+      command.scheduledTaskId === undefined;
+    const waitForBackgroundWork =
+      sentByUserFromClient &&
+      command.dispatchMode.type === "queue_after_active" &&
+      command.deliveryIntent === undefined &&
+      (activeRun === undefined || activeRun.status === "waiting") &&
+      (yield* backgroundWorkPending(command.threadId).pipe(mapDispatchError(command)));
+    const shouldQueue =
+      (queueBehindRun !== undefined || waitForBackgroundWork) && startsOrQueuesRun;
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -9346,11 +9381,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Client messages resume held queues; server continuations and scheduled tasks do not.
     // Provider failure or usage limits re-hold the queue.
     const worktreeSetupUnresolved = worktreeSetupPending(projection);
-    const sentByUserFromClient =
-      command.steerFollowUpOfRunId === undefined &&
-      command.createdBy === "user" &&
-      (command.creationSource === "web" || command.creationSource === "mobile") &&
-      command.scheduledTaskId === undefined;
     const heldRunsToRelease =
       sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
         ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
@@ -9380,9 +9410,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queueProviderThread =
         activeProviderThread ??
         projection.providerThreads.find(
-          (candidate) => candidate.id === queueBehindRun.providerThreadId,
+          (candidate) => candidate.id === queueBehindRun?.providerThreadId,
         );
-      if (queueProviderThread === undefined) {
+      if (queueProviderThread === undefined && queueBehindRun !== undefined) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -9394,7 +9424,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
       const targetProviderThread = freshContext
         ? undefined
-        : modelSelection.instanceId === queueProviderThread.providerInstanceId
+        : modelSelection.instanceId === queueProviderThread?.providerInstanceId
           ? queueProviderThread
           : rootProviderThreadsForProvider(
               projection,
@@ -9446,7 +9476,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
       const rootNodeId = idAllocator.derive.rootNode({ runId });
       const checkpointScope =
-        queueBehindRun.status === "preparing" || worktreeMissingRun !== undefined
+        queueBehindRun?.status === "preparing" || worktreeMissingRun !== undefined
           ? null
           : yield* resolveCheckpointCwd(projection.thread, modelSelection).pipe(
               Effect.flatMap((cwd) =>
@@ -9530,6 +9560,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rootNodeId,
         activeAttemptId: attemptId,
         status: "queued",
+        ...(waitForBackgroundWork ? { waitForBackgroundWork: true as const } : {}),
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
@@ -19491,14 +19522,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "thread.pull-request-watch.sync" ||
       command.type === "thread.pull-request.watch" ||
-      command.type === "thread.pull-request.unlink"
+      command.type === "thread.pull-request.unlink" ||
+      command.type === "thread.background-work.settle" ||
+      // Recheck after commit in case the last task ended while this send was being queued.
+      (command.type === "message.dispatch" &&
+        committed.storedEvents.some(
+          ({ event }) => event.type === "run.created" && event.payload.waitForBackgroundWork,
+        ))
     ) {
       yield* requeueUnreadSteers(command.threadId).pipe(
         Effect.andThen(startNextQueuedRun(command.threadId, { latestRunEnded: true })),
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
-            : Effect.logWarning("Failed to start the queue after a pull request watch change", {
+            : Effect.logWarning("Failed to start the queue after a background work change", {
                 threadId: command.threadId,
                 cause,
               }),
@@ -20056,6 +20093,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadReactions.run(
         threadId,
         parentUpdates.run(threadId, updateDelegatedParentTask(threadId)),
+      ),
+    ),
+    withoutParentSpan,
+    Effect.forkScoped,
+  );
+
+  // An idle thread receives no run-end event when its last background task settles.
+  yield* Stream.merge(
+    eventSink.stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "provider-thread.updated",
+    }),
+    eventSink.stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "turn-item.updated",
+    }),
+  ).pipe(
+    Stream.filter(({ event }) => backgroundQueues.has(event.threadId)),
+    Stream.filter(({ event }) =>
+      event.type === "provider-thread.updated"
+        ? !backgroundWorkHoldsCompletion(event.payload.pendingBackgroundTasks ?? [])
+        : event.type === "turn-item.updated" &&
+          (event.payload.type === "subagent" || event.payload.type === "dynamic_tool") &&
+          !isOrchestrationV2WorkActive(event.payload.status),
+    ),
+    Stream.runForEach(({ event: { threadId } }) =>
+      threadReactions.run(
+        threadId,
+        threadDispatch.withLock(
+          threadId,
+          startNextQueuedRun(threadId, { latestRunEnded: true }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to release background queue", { threadId, cause }),
+            ),
+          ),
+        ),
       ),
     ),
     withoutParentSpan,

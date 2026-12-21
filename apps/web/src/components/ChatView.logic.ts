@@ -1575,9 +1575,7 @@ export function planComposerTurn(input: {
         ? ("queue" as const)
         : dispatchMode,
     shouldQueueBehindActiveRun:
-      compactBeforeSend ||
-      input.sendQueuesBehindSetup ||
-      ((input.phase === "running" || input.phase === "connecting") && dispatchMode === "queue"),
+      compactBeforeSend || input.sendQueuesBehindSetup || dispatchMode === "queue",
   };
 }
 
