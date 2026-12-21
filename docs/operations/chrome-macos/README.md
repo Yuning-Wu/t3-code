@@ -8,6 +8,8 @@
 
 如需把每日源码同步迁到这台 Mac，按[定时同步](../../../.github/README.md#定时同步)单独安装。Chrome 安装不会创建同步任务。
 
+迁移个人版时，另行将可露希尔原图恢复到 `~/.t3-fork/custom-icon.icns`（普通文件），再构建 Mac 目录版。打包时会在签名前嵌入 Dock 图标。侧栏沿用 T3 Code 字标，应用身份和数据目录仍用 Yo Workbench。
+
 ## 1. 准备原生扩展
 
 1. 在运行 Chrome 的 Mac 上执行安装。检查 Google Chrome、ChatGPT.app 和 T3 的 Codex 提供方。通过 ChatGPT 的 Computer use 设置安装并启用官方 Chrome 扩展，完成本机连接。旧机器的登录态、扩展授权和钥匙串不随 Git 迁移。

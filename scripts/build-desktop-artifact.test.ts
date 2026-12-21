@@ -365,7 +365,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ),
   );
 
-  it.effect("uses only the activated signer for trusted local Mac directory builds", () =>
+  it.effect("reserves the signer and icon for trusted local Mac directory builds", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -378,6 +378,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         options: {
           readonly version?: string;
           readonly untrusted?: boolean;
+          readonly target?: string;
           readonly signed?: boolean;
           readonly ci?: boolean;
           readonly platform?: NodeJS.Platform;
@@ -385,7 +386,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ) =>
         createBuildConfig(
           "mac",
-          "dir",
+          options.target ?? "dir",
           options.version ?? "0.1.17",
           options.signed ?? false,
           false,
@@ -405,6 +406,21 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           ),
         );
       assert.notProperty(yield* config(), "sign");
+      assert.propertyVal(yield* config(), "icon", "icon.icns");
+      const icon = path.join(home, ".t3-fork", "custom-icon.icns");
+      yield* fs.makeDirectory(path.dirname(icon));
+      yield* fs.writeFileString(icon, "personal icon");
+      assert.propertyVal(yield* config(), "icon", icon);
+      for (const options of [
+        { target: "dmg" },
+        { signed: true },
+        { untrusted: true },
+        { ci: true },
+        { version: "0.1.17-pr.42.1" },
+        { platform: "linux" },
+      ] as const) {
+        assert.propertyVal(yield* config(options), "icon", "icon.icns");
+      }
       yield* fs.writeFileString(signer, "throw Error()");
       assert.propertyVal(yield* config(), "sign", signer);
       assert.propertyVal(yield* config(), "identity", "-");

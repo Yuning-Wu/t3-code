@@ -112,6 +112,21 @@ function project(id: string): Project {
   };
 }
 
+it("keeps the T3 Code wordmark in the desktop sidebar", async () => {
+  await using _viewport = await useDesktopViewport();
+  const { SidebarChromeHeader } =
+    await vi.importActual<typeof import("./sidebar/SidebarChrome")>("./sidebar/SidebarChrome");
+  await using screen = await render(
+    <SidebarProvider>
+      <style>{appCss}</style>
+      <SidebarChromeHeader isElectron />
+    </SidebarProvider>,
+  );
+  const brand = screen.getByRole("link", { name: "T3 Code home" });
+  await expect.element(brand).toHaveTextContent("Code");
+  await expect.element(brand.getByLabelText("T3", { exact: true })).toBeVisible();
+});
+
 describe("sidebar header new thread", () => {
   it.each([
     { mode: "normal", count: 2, shift: false, picker: true },

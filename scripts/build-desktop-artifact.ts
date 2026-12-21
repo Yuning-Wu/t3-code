@@ -2907,23 +2907,20 @@ export function resolveDesktopProductName(version: string): string {
     : (desktopPackageJson.productName ?? "T3 Code");
 }
 
-// The personal installer writes this entry point only after verifying a signed
-// app. The helper under tools/signing is staged, not an opt-in to using a key.
-const activatedMacSigner = Effect.gen(function* () {
+const localMacFile = Effect.fn("build-desktop-artifact.localMacFile")(function* (
+  relativePath: string,
+) {
   if ((yield* HostProcess.Platform) !== "darwin" || (yield* HostProcess.Environment).CI)
     return undefined;
   if (yield* Config.Boolean("T3CODE_DESKTOP_UNTRUSTED_BUNDLE").pipe(Config.withDefault(false)))
     return undefined;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const signer = path.join(
-    yield* HostProcess.HomeDirectory,
-    "Library/Application Support/yo-workbench-data/tools/sign-mac.cjs",
-  );
+  const file = path.join(yield* HostProcess.HomeDirectory, relativePath);
   const info = yield* fs
-    .lstat(signer)
+    .lstat(file)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
-  return info?.type === "File" && (yield* fs.realPath(signer)) === signer ? signer : undefined;
+  return info?.type === "File" && (yield* fs.realPath(file)) === file ? file : undefined;
 });
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -3017,13 +3014,17 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
     buildConfig.afterPack = path.join(repoRoot, "scripts/macos-after-pack.ts");
-    const localSigner =
-      !signed && target === "dir" && !mockUpdates && !isDesktopPreviewVersion(version)
-        ? yield* activatedMacSigner
-        : undefined;
+    const personalBuild =
+      !signed && target === "dir" && !mockUpdates && !isDesktopPreviewVersion(version);
+    // Only the activated entry point opts into signing, never the staged helper under tools/signing.
+    const localSigner = personalBuild
+      ? yield* localMacFile("Library/Application Support/yo-workbench-data/tools/sign-mac.cjs")
+      : undefined;
+    // Keep the Dock icon even if an update clears the Finder override.
+    const localIcon = personalBuild ? yield* localMacFile(".t3-fork/custom-icon.icns") : undefined;
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
-      icon: "icon.icns",
+      icon: localIcon ?? "icon.icns",
       category: "public.app-category.developer-tools",
       extendInfo: {
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
