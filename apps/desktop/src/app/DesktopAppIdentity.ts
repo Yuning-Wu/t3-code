@@ -105,10 +105,13 @@ export const make = Effect.gen(function* () {
       yield* electronApp.setAppUserModelId(environment.appUserModelId);
     }
 
-    // Packaged bundles carry their icon in Info.plist; setting it again overwrites the user's custom icon.
-    if (environment.platform === "darwin" && !environment.isPackaged) {
-      const iconPaths = yield* assets.iconPaths;
-      yield* Option.match(iconPaths.png, {
+    // macOS adds a backing plate to the bundle icon. A personal PNG keeps the
+    // running Dock tile transparent without changing the signed app in Finder.
+    if (environment.platform === "darwin") {
+      const dockIcon = environment.isPackaged
+        ? Option.fromNullishOr(assets.personalDockIcon)
+        : (yield* assets.iconPaths).png;
+      yield* Option.match(dockIcon, {
         onNone: () => Effect.void,
         onSome: electronApp.setDockIcon,
       });

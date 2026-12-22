@@ -68,8 +68,9 @@ const layerElectronApp = (calls: ElectronAppCalls) =>
     on: () => Effect.void,
   } satisfies ElectronApp.ElectronApp["Service"]);
 
-const layerAssets = (png: Option.Option<string>) =>
+const layerAssets = (png: Option.Option<string>, personalDockIcon?: string) =>
   Layer.succeed(DesktopAssets.DesktopAssets, {
+    ...(personalDockIcon ? { personalDockIcon } : {}),
     iconPaths: Effect.succeed({
       ico: Option.none(),
       icns: Option.none(),
@@ -111,6 +112,7 @@ const withIdentity = <A, E, R>(
     readonly legacyPathExists?: boolean;
     readonly legacyPathProbeError?: PlatformError.PlatformError;
     readonly packageJson?: string;
+    readonly personalDockIcon?: string;
     readonly pngIconPath?: Option.Option<string>;
   } = {},
 ) => {
@@ -136,7 +138,7 @@ const withIdentity = <A, E, R>(
               Effect.succeed(input.packageJson ?? '{"t3codeCommitHash":"abcdef1234567890"}'),
           }),
         ),
-        Layer.provideMerge(layerAssets(input.pngIconPath ?? Option.none())),
+        Layer.provideMerge(layerAssets(input.pngIconPath ?? Option.none(), input.personalDockIcon)),
         Layer.provideMerge(layerElectronApp(calls)),
         Layer.provideMerge(layerEnvironment(input.environment)),
       ),
@@ -145,6 +147,56 @@ const withIdentity = <A, E, R>(
 };
 
 describe("DesktopAppIdentity", () => {
+  it.effect("uses local personal artwork only on the matching platform", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const homeDirectory = yield* fs.makeTempDirectoryScoped();
+      const assets = (platform: NodeJS.Platform) =>
+        DesktopAssets.make.pipe(Effect.provide(layerEnvironment({ homeDirectory, platform })));
+      const { path } = yield* DesktopEnvironment.DesktopEnvironment.pipe(
+        Effect.provide(layerEnvironment({ homeDirectory })),
+      );
+      const folder = path.join(homeDirectory, ".t3-fork");
+      yield* fs.makeDirectory(folder);
+      const ico = path.join(folder, "custom-icon.ico");
+      const png = path.join(folder, "custom-icon.png");
+      yield* fs.writeFileString(ico, "");
+      assert.isTrue(Option.isNone((yield* (yield* assets("win32")).iconPaths).ico));
+      assert.isUndefined((yield* assets("darwin")).personalDockIcon);
+      yield* fs.writeFileString(ico, "personal ico");
+      yield* fs.writeFileString(png, "personal png");
+      const windows = yield* assets("win32");
+      assert.deepEqual((yield* windows.iconPaths).ico, Option.some(ico));
+      assert.isUndefined(windows.personalDockIcon);
+      assert.equal((yield* assets("darwin")).personalDockIcon, png);
+      assert.isUndefined((yield* assets("linux")).personalDockIcon);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each([
+    { isPackaged: true, personalDockIcon: "/personal.png", expected: ["/personal.png"] },
+    { isPackaged: true, personalDockIcon: "", expected: [] },
+    { isPackaged: false, personalDockIcon: "", expected: ["/development.png"] },
+  ])(
+    "selects the Dock image for packaged=$isPackaged, personal=$personalDockIcon",
+    ({ isPackaged, personalDockIcon, expected }) => {
+      const calls: ElectronAppCalls = { setAboutPanelOptions: [], setDockIcon: [], setName: [] };
+      return withIdentity(
+        Effect.gen(function* () {
+          const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+          yield* identity.configure;
+          assert.deepEqual(calls.setDockIcon, expected);
+        }),
+        {
+          calls,
+          environment: { isPackaged },
+          personalDockIcon,
+          pngIconPath: Option.some("/development.png"),
+        },
+      );
+    },
+  );
+
   it.effect("isolates the personal Mac profile from official profiles", () =>
     withIdentity(
       Effect.gen(function* () {

@@ -29,6 +29,7 @@ export class DesktopAssetProbeError extends Schema.TaggedError<DesktopAssetProbe
 export class DesktopAssets extends Context.Service<
   DesktopAssets,
   {
+    readonly personalDockIcon?: string;
     readonly iconPaths: Effect.Effect<DesktopIconPaths>;
     readonly resolveResourcePath: (
       fileName: string,
@@ -119,6 +120,22 @@ const resolveIconPath = Effect.fn("desktop.assets.resolveIconPath")(function* (
   return yield* resolveResourcePath(`icon.${ext}`);
 });
 
+// User artwork stays outside both the source tree and the signed application.
+const personalIcon = Effect.fn("desktop.assets.personalIcon")(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const { platform, homeDirectory, path } = environment;
+  if (platform !== "win32" && (platform !== "darwin" || !environment.isPackaged)) return;
+  const file = path.join(
+    homeDirectory,
+    ".t3-fork",
+    platform === "win32" ? "custom-icon.ico" : "custom-icon.png",
+  );
+  const fs = yield* FileSystem.FileSystem;
+  const info = yield* fs.lstat(file).pipe(Effect.orElseSucceed(() => undefined));
+  if (info?.type !== "File" || info.size === 0n) return;
+  return platform === "win32" ? { ico: file } : { dock: file };
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const context = yield* Effect.context<
@@ -128,9 +145,15 @@ export const make = Effect.gen(function* () {
     [resolveIconPath("ico"), resolveIconPath("icns"), resolveIconPath("png")] as const,
     { concurrency: "unbounded" },
   );
-  const iconPaths = { ico, icns, png } satisfies DesktopIconPaths;
+  const personal = yield* personalIcon();
+  const iconPaths = {
+    ico: personal?.ico ? Option.some(personal.ico) : ico,
+    icns,
+    png,
+  } satisfies DesktopIconPaths;
 
   return DesktopAssets.of({
+    ...(personal?.dock ? { personalDockIcon: personal.dock } : {}),
     iconPaths: Effect.succeed(iconPaths),
     resolveResourcePath: Effect.fn("desktop.assets.resolveResourcePath.scoped")(
       function* (fileName) {

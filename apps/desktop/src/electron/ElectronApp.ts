@@ -199,7 +199,10 @@ export const make = ElectronApp.of({
   getAppMetrics: Effect.sync(() => Electron.app.getAppMetrics()),
   setDockIcon: Effect.fn("ElectronApp.setDockIcon")(function (iconPath) {
     return Effect.sync(() => {
-      Electron.app.dock?.setIcon(iconPath);
+      // Identity is configured both before and after Electron becomes ready.
+      if (!Electron.app.isReady() || !Electron.app.dock) return;
+      const image = Electron.nativeImage.createFromPath(iconPath);
+      if (!image.isEmpty()) Electron.app.dock.setIcon(image);
     });
   }),
   appendCommandLineSwitch: Effect.fn("ElectronApp.appendCommandLineSwitch")(
