@@ -3817,7 +3817,9 @@ it.effect.each(["cancels", "settles"] as const)(
         commandId: CommandId.make("send:delivery-settlement-race:next"),
         messageId: nextMessageId,
         text: "Next message",
-        dispatchMode: { type: "queue_after_active" },
+        // A normal send must start. An explicit queue would wait for the other
+        // delegated task by design, even though its parent already completed.
+        dispatchMode: { type: "start_immediately" },
       });
       assert.notEqual((yield* runFor(nextMessageId)).status, "queued");
     }).pipe(Effect.provide(layer));
