@@ -31,6 +31,7 @@ import {
   workEntryCommandDescription,
   contextCompactionLabel,
   isCommandCompletion,
+  providerErrorPresentation,
   liveThoughtLine,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
@@ -352,7 +353,12 @@ export function workEntryRowLabel(
   expanded = false,
   resolve: M = mSource,
 ): string {
-  if (entry.itemType === "fork" || entry.itemType === "error") return entry.label;
+  if (entry.itemType === "fork") return entry.label;
+  // A retry's message outlives its outcome, so the collapsed row shows its lifecycle instead.
+  if (entry.structuredPayload?.type === "error" && entry.structuredPayload.retry !== undefined) {
+    return expanded ? entry.detail || entry.label : entry.label;
+  }
+  if (entry.itemType === "error") return entry.label;
   if (entry.questionAnswer) {
     const heading = getQuestionTextPreview(entry.questionAnswer);
     if (heading) return compactWorkEntryText(heading);
@@ -716,73 +722,6 @@ function itemToolPresentation(
     resolveT3McpToolPresentation(item.toolName, item.input, resolve) ??
     resolveT3McpToolPresentation(item.title, item.input, resolve)
   );
-}
-
-function providerErrorPresentation(
-  item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
-  resolve: M,
-  locale?: string,
-): { readonly label: string; readonly detail: string } {
-  if (item.retry === undefined) {
-    return {
-      label:
-        item.failure.class === "usage_limit"
-          ? resolve(msg("Usage limit reached"))
-          : item.title?.trim() || resolve(msg("Provider error")),
-      detail: item.failure.message,
-    };
-  }
-  const progress =
-    item.retry.maxAttempts === null
-      ? `${item.retry.attempt}`
-      : `${item.retry.attempt}/${item.retry.maxAttempts}`;
-  const counts = { progress, attempt: item.retry.attempt };
-  const label =
-    item.status === "running"
-      ? resolve(msg`Retrying provider (${{ progress }})`)
-      : item.status === "completed"
-        ? resolve(
-            msg`${plural(
-              { attempt: counts.attempt },
-              {
-                one: part`Provider recovered (${{ progress: counts.progress }} retries)`,
-                other: part`Provider recovered (${{ progress: counts.progress }} retries)`,
-              },
-            )}`,
-          )
-        : item.status === "failed"
-          ? item.failure.class === "usage_limit"
-            ? resolve(
-                msg`${plural(
-                  { attempt: counts.attempt },
-                  {
-                    one: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
-                    other: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
-                  },
-                )}`,
-              )
-            : resolve(
-                msg`${plural(
-                  { attempt: counts.attempt },
-                  {
-                    one: part`Provider error after ${{ progress: counts.progress }} retries`,
-                    other: part`Provider error after ${{ progress: counts.progress }} retries`,
-                  },
-                )}`,
-              )
-          : resolve(msg`Provider retry stopped (${{ progress }})`);
-  const retryDelay =
-    item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
-      ? item.retry.retryDelayMs < 1_000
-        ? ` ${resolve(msg`Retrying in ${{ delay: item.retry.retryDelayMs }}ms.`)}`
-        : ` ${resolve(
-            msg`Retrying in ${{ delay: new Intl.NumberFormat(locale ?? "en-US", { maximumFractionDigits: 1, useGrouping: false }).format(item.retry.retryDelayMs / 1_000) }}s.`,
-          )}`
-      : "";
-  return {
-    label,
-    detail: `${item.failure.message}${retryDelay}`,
-  };
 }
 
 function itemSummary(
@@ -1234,15 +1173,13 @@ function toFeedActivity(
     item.type === "dynamic_tool" && toolGroupAction(workEntry) === "read"
       ? collectToolFilePaths(item)
       : null;
-  const getFullDetail = memoizeValue(() =>
-    item.type === "proposed_plan"
-      ? item.markdown
-      : readPaths
-        ? readPaths.join("\n") || null
-        : item.type === "notification"
-          ? item.detail?.trim() || null
-          : formatItemFullDetail(row, item, resolve),
-  );
+  const getFullDetail = memoizeValue(() => {
+    if (item.type === "proposed_plan") return item.markdown;
+    if (readPaths) return readPaths.join("\n") || null;
+    if (item.type === "notification") return item.detail?.trim() || null;
+    if (item.type === "error" && item.retry !== undefined) return null;
+    return formatItemFullDetail(row, item, resolve);
+  });
   const getCopyText = memoizeValue(() => {
     if (item.type === "proposed_plan") return `${item.markdown.trimEnd()}\n`;
     if (workEntry.questionAnswer) return getFullDetail() ?? "";
@@ -1765,9 +1702,11 @@ function deriveFeedFoldRetainedAssistantIds(
   for (const group of groupsByRunId.values()) {
     if (feedRunGroupIsStreaming(group)) continue;
     const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
+    const wakeIndexes = new Set(group.wakeSegments.map((segment) => segment.startIndex));
     const replies: TurnFoldReplyEntry[] = [];
     for (let index = 0; index <= group.entries.length; index += 1) {
       if (steerIndexes.has(index)) replies.push({ kind: "steer" });
+      if (wakeIndexes.has(index)) replies.push({ kind: "wake" });
       const entry = group.entries[index];
       if (entry !== undefined) replies.push(...feedEntryToTurnFoldReplyEntries(entry));
     }
@@ -1776,14 +1715,16 @@ function deriveFeedFoldRetainedAssistantIds(
   return retained;
 }
 
-function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
+/** A note the agent sent alongside its turn, which is never the turn's answer. */
+export function isAsyncFeedMessage(message: ThreadFeedMessage): boolean {
   return (
-    entry.type === "message" &&
-    !(
-      entry.message.projectedItem?.item.type === "assistant_message" &&
-      entry.message.projectedItem.item.delivery === "async"
-    )
+    message.projectedItem?.item.type === "assistant_message" &&
+    message.projectedItem.item.delivery === "async"
   );
+}
+
+function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
+  return entry.type === "message" && !isAsyncFeedMessage(entry.message);
 }
 
 function deriveThreadFeedRunFolds(
@@ -2267,10 +2208,7 @@ function zenAnswerMessageIds(
       awaitingReply = isSteerMessage(entry.message);
     } else if (reply !== null) {
       replies.push({ message: reply, index });
-      const isAsync =
-        reply.projectedItem?.item.type === "assistant_message" &&
-        reply.projectedItem.item.delivery === "async";
-      if (!isAsync) {
+      if (!isAsyncFeedMessage(reply)) {
         lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
         if (awaitingReply) {
           candidate = reply.id;
@@ -3043,8 +2981,21 @@ function appendPresentedFeedEntry(
     return;
   }
   const singleActivity = entry.activities.length === 1 ? entry.activities[0] : undefined;
+  if (isContextCompactionActivityGroup(entry)) {
+    const previous = result.at(-1);
+    if (
+      previous?.type === "activity-group" &&
+      isContextCompactionActivityGroup(previous) &&
+      previous.runId === entry.runId &&
+      previous.activities[0]?.projectedItem.item.status !== "failed"
+    ) {
+      result[result.length - 1] = entry;
+    } else {
+      result.push(entry);
+    }
+    return;
+  }
   if (
-    isContextCompactionActivityGroup(entry) ||
     isContextHandoffActivityGroup(entry) ||
     isUserInputActivityGroup(entry) ||
     entry.activities[0]?.projectedItem.item.type === "subagent" ||
