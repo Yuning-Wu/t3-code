@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Scheduler from "effect/Scheduler";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -24,7 +25,13 @@ import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { withTurnStartLease } from "../workspace/workspaceLease.ts";
+import {
+  withTurnStartLease,
+  withTerminalLease,
+  withWorkspaceLease,
+  withGitCheckoutLease,
+  withGitActionLease,
+} from "../workspace/workspaceLease.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
@@ -368,6 +375,9 @@ it.effect("recreates missing Scratch folders only in the Scratch root", () =>
     assert.isFalse(yield* fs.exists(legacy));
     yield* restore.restore({ ...thread, projectId, worktreePath: legacy, branch: null });
     assert.deepEqual(yield* fs.readDirectory(legacy), []);
+    assert.isTrue(
+      yield* restore.readyScratch({ ...thread, projectId, worktreePath: legacy, branch: null }),
+    );
     const notes = path.join(legacy, "notes.md");
     yield* fs.writeFileString(notes, "keep me");
     yield* restore.restore({ ...thread, projectId, worktreePath: legacy, branch: null });
@@ -376,6 +386,95 @@ it.effect("recreates missing Scratch folders only in the Scratch root", () =>
     yield* restore.restore({ ...thread, worktreePath: outside, branch: null });
     assert.isFalse(yield* fs.exists(outside));
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("shares startup only in an existing managed Scratch folder outside Git and setup", () =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, workspaceRoot, restore, thread, git } = yield* fixture;
+    const scratch = path.join(baseDir, "scratch");
+    yield* fs.makeDirectory(scratch);
+    const projectId = yield* registerProject(scratch);
+    const worktreePath = path.join(scratch, "2026-12-17-abcdef12");
+    const child = { ...thread, projectId, worktreePath, branch: null };
+    assert.isFalse(yield* restore.readyScratch(child));
+    yield* fs.symlink(workspaceRoot, worktreePath);
+    assert.isFalse(yield* restore.readyScratch(child));
+    yield* fs.remove(worktreePath);
+    yield* restore.restore(child);
+    assert.isTrue(yield* restore.readyScratch(child));
+    assert.isFalse(yield* restore.readyScratch({ ...child, branch: "main" }));
+    assert.isFalse(yield* restore.readyScratch({ ...child, projectId: thread.projectId }));
+    yield* restore.markSetupPending(worktreePath);
+    assert.isFalse(yield* restore.readyScratch(child));
+    yield* restore.setupDone(worktreePath);
+    yield* git(worktreePath, ["init", "-b", "main"]);
+    assert.isFalse(yield* restore.readyScratch(child));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("cancelling while acquiring a Scratch batch never strands the next startup", () =>
+  Effect.gen(function* () {
+    // Exercise yields before and after the permit is granted.
+    for (let budget = 1; budget <= 64; budget++) {
+      const cwd = `/scratch/cancel-${budget}`;
+      const first = yield* withTurnStartLease(cwd, Effect.void, "siblings").pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, budget),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const next = yield* withTurnStartLease(cwd, Effect.void).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Fiber.interrupt(first);
+      yield* Fiber.join(next);
+    }
+  }),
+);
+
+it.effect("the last Scratch startup releases the checkout even when the first is cancelled", () =>
+  Effect.gen(function* () {
+    const cwd = "/scratch/batch";
+    const started: string[] = [];
+    const record = (key: string) => Effect.sync(() => started.push(key));
+    const gate = yield* Deferred.make<void>();
+    const launch = (label: string) =>
+      withTurnStartLease(
+        cwd,
+        record(label).pipe(Effect.andThen(Deferred.await(gate))),
+        "siblings",
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+    const first = yield* launch("a");
+    const second = yield* launch("b");
+    const third = yield* launch("c");
+    const fourth = yield* launch("d");
+    assert.deepEqual(started, ["a", "b", "c"]);
+    yield* Fiber.interrupt(first);
+    const blocked = yield* Effect.forEach(
+      [
+        withTerminalLease(cwd, record("terminal")),
+        withTurnStartLease(cwd, record("foreground")),
+        withGitCheckoutLease(cwd, record("checkout")),
+        withGitActionLease(cwd, (local) => local(record("git"))),
+        withWorkspaceLease(cwd, record("cleanup")),
+      ],
+      (job) => job.pipe(Effect.forkScoped({ startImmediately: true })),
+    );
+    yield* withTurnStartLease("/scratch/other", record("other"), "siblings");
+    assert.deepEqual(started, ["a", "b", "c", "other"]);
+    yield* Deferred.succeed(gate, undefined);
+    yield* Fiber.joinAll([second, third, fourth, ...blocked]);
+    assert.sameMembers(started, [
+      "a",
+      "b",
+      "c",
+      "other",
+      "d",
+      "terminal",
+      "foreground",
+      "checkout",
+      "git",
+      "cleanup",
+    ]);
+  }),
 );
 
 it.effect("does not restore through a linked legacy scratch parent", () =>
@@ -388,6 +487,10 @@ it.effect("does not restore through a linked legacy scratch parent", () =>
     const worktreePath = path.join(scratch, "Documents", "Codex", "2026-12-17-abcdef12");
     yield* restore.restore({ ...thread, projectId, worktreePath, branch: null });
     assert.isFalse(yield* fs.exists(path.join(workspaceRoot, "Codex")));
+    yield* fs.makeDirectory(worktreePath, { recursive: true });
+    assert.isFalse(
+      yield* restore.readyScratch({ ...thread, projectId, worktreePath, branch: null }),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
