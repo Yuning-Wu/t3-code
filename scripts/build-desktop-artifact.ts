@@ -4075,11 +4075,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   const webAssetBrand = resolveDesktopWebAssetBrand(appVersion);
-  if (options.platform === "mac") {
-    yield* fs.copy(path.join(repoRoot, "apps/web/public"), path.dirname(bundledClientEntry));
-  } else {
-    yield* applyWebBrandAssets(webAssetBrand, "apps/server/dist/client");
-  }
+  yield* applyWebBrandAssets(webAssetBrand, "apps/server/dist/client");
   yield* Effect.log(`[desktop-artifact] Applied ${webAssetBrand} web client branding.`);
   yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
 

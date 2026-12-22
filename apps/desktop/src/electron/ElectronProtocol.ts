@@ -59,7 +59,10 @@ export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
   readonly clerkFrontendApiHostname: string | undefined;
   readonly custom: () => CustomFrontendSource | undefined;
-} & ({ readonly assetDirectory: string } | { readonly targetOrigin: URL });
+} & (
+  | { readonly assetDirectory: string; readonly splashIconPath?: string }
+  | { readonly targetOrigin: URL }
+);
 
 export class ElectronProtocol extends Context.Service<
   ElectronProtocol,
@@ -149,6 +152,7 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   request: Request,
   assetDirectory: string,
   local: boolean,
+  splashIconPath?: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -159,6 +163,22 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   }
   const pathname = Option.getOrNull(Option.liftThrowable(decodeURIComponent)(url.pathname));
   if (pathname === null || pathname.includes("\0")) return new Response(null, { status: 400 });
+  if (!local && splashIconPath !== undefined && pathname === "/apple-touch-icon.png") {
+    const personal = yield* fileSystem
+      .readFile(splashIconPath)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (personal !== null && personal.byteLength > 0) {
+      const body =
+        personal.buffer instanceof ArrayBuffer
+          ? new Uint8Array(personal.buffer, personal.byteOffset, personal.byteLength)
+          : new Uint8Array(personal);
+      return new Response(request.method === "HEAD" ? null : body, {
+        headers: {
+          "content-type": Option.getOrElse(Mime.getType(splashIconPath), () => "image/png"),
+        },
+      });
+    }
+  }
   const root = path.resolve(assetDirectory);
   const assetPath = path.resolve(root, `.${pathname}`);
   if (assetPath !== root && !assetPath.startsWith(root + path.sep)) {
@@ -218,9 +238,13 @@ export const make = Effect.gen(function* () {
             Electron.protocol.handle(input.scheme, async (request) => {
               const custom = input.custom();
               const source = custom ?? input;
+              const splashIconPath =
+                custom === undefined && "assetDirectory" in input
+                  ? input.splashIconPath
+                  : undefined;
               const response = await runPromise(
                 "assetDirectory" in source
-                  ? serveDesktopAsset(request, source.assetDirectory, !!custom)
+                  ? serveDesktopAsset(request, source.assetDirectory, !!custom, splashIconPath)
                   : proxyRequest(request, source, DESKTOP_HOST).pipe(
                       Effect.catchTags({
                         ElectronProtocolFetchError: (error) =>

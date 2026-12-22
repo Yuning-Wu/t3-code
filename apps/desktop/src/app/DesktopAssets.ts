@@ -30,6 +30,7 @@ export class DesktopAssets extends Context.Service<
   DesktopAssets,
   {
     readonly personalDockIcon?: string;
+    readonly personalSplashIcon?: string;
     readonly iconPaths: Effect.Effect<DesktopIconPaths>;
     readonly resolveResourcePath: (
       fileName: string,
@@ -120,20 +121,34 @@ const resolveIconPath = Effect.fn("desktop.assets.resolveIconPath")(function* (
   return yield* resolveResourcePath(`icon.${ext}`);
 });
 
+const probeNonEmptyFile = Effect.fn("desktop.assets.probeNonEmptyFile")(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const info = yield* fs.lstat(file).pipe(Effect.orElseSucceed(() => undefined));
+  return info?.type === "File" && info.size > 0n ? file : undefined;
+});
+
+interface PersonalIcons {
+  readonly ico?: string;
+  readonly dock?: string;
+  readonly splash?: string;
+}
+
 // User artwork stays outside both the source tree and the signed application.
-const personalIcon = Effect.fn("desktop.assets.personalIcon")(function* () {
+const personalIcon = Effect.fn("desktop.assets.personalIcon")(function* (): Effect.fn.Return<
+  PersonalIcons | undefined,
+  never,
+  FileSystem.FileSystem | DesktopEnvironment.DesktopEnvironment
+> {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const { platform, homeDirectory, path } = environment;
   if (platform !== "win32" && (platform !== "darwin" || !environment.isPackaged)) return;
-  const file = path.join(
-    homeDirectory,
-    ".t3-fork",
-    platform === "win32" ? "custom-icon.ico" : "custom-icon.png",
-  );
-  const fs = yield* FileSystem.FileSystem;
-  const info = yield* fs.lstat(file).pipe(Effect.orElseSucceed(() => undefined));
-  if (info?.type !== "File" || info.size === 0n) return;
-  return platform === "win32" ? { ico: file } : { dock: file };
+  const folder = path.join(homeDirectory, ".t3-fork");
+  const png = yield* probeNonEmptyFile(path.join(folder, "custom-icon.png"));
+  if (platform === "darwin") {
+    return png ? { dock: png, splash: png } : undefined;
+  }
+  const ico = yield* probeNonEmptyFile(path.join(folder, "custom-icon.ico"));
+  return ico || png ? { ...(ico ? { ico } : {}), ...(png ? { splash: png } : {}) } : undefined;
 });
 
 /** @public */
@@ -154,6 +169,7 @@ export const make = Effect.gen(function* () {
 
   return DesktopAssets.of({
     ...(personal?.dock ? { personalDockIcon: personal.dock } : {}),
+    ...(personal?.splash ? { personalSplashIcon: personal.splash } : {}),
     iconPaths: Effect.succeed(iconPaths),
     resolveResourcePath: Effect.fn("desktop.assets.resolveResourcePath.scoped")(
       function* (fileName) {

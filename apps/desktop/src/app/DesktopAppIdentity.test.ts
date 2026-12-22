@@ -168,8 +168,13 @@ describe("DesktopAppIdentity", () => {
       const windows = yield* assets("win32");
       assert.deepEqual((yield* windows.iconPaths).ico, Option.some(ico));
       assert.isUndefined(windows.personalDockIcon);
-      assert.equal((yield* assets("darwin")).personalDockIcon, png);
-      assert.isUndefined((yield* assets("linux")).personalDockIcon);
+      assert.equal(windows.personalSplashIcon, png);
+      const mac = yield* assets("darwin");
+      assert.equal(mac.personalDockIcon, png);
+      assert.equal(mac.personalSplashIcon, png);
+      const linux = yield* assets("linux");
+      assert.isUndefined(linux.personalDockIcon);
+      assert.isUndefined(linux.personalSplashIcon);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

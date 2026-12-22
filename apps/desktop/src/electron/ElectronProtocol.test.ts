@@ -98,6 +98,41 @@ describe("ElectronProtocol", () => {
     }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
   );
 
+  it.effect("serves a local personal splash icon for /apple-touch-icon.png with fallback", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const personalDir = yield* fileSystem.makeTempDirectoryScoped();
+      const personalIcon = `${personalDir}/custom-icon.png`;
+      yield* fileSystem.writeFileString(`${directory}/apple-touch-icon.png`, "bundled-png");
+      yield* fileSystem.writeFileString(personalIcon, "personal-png");
+      let handler: ((request: Request) => Promise<Response>) | undefined;
+      handleMock.mockImplementation((_scheme, nextHandler) => {
+        handler = nextHandler;
+      });
+      const protocol = yield* ElectronProtocol.ElectronProtocol;
+      yield* protocol.registerDesktopProtocol({
+        scheme: "t3code",
+        custom: () => undefined,
+        assetDirectory: directory,
+        splashIconPath: personalIcon,
+        clerkFrontendApiHostname: undefined,
+      });
+      const request = (pathname: string) =>
+        Effect.promise(() => handler!(new Request(`t3code://app${pathname}`)));
+
+      const override = yield* request("/apple-touch-icon.png");
+      assert.equal(override.status, 200);
+      assert.equal(override.headers.get("content-type"), "image/png");
+      assert.equal(yield* Effect.promise(() => override.text()), "personal-png");
+
+      yield* fileSystem.remove(personalIcon);
+      const fallback = yield* request("/apple-touch-icon.png");
+      assert.equal(fallback.status, 200);
+      assert.equal(yield* Effect.promise(() => fallback.text()), "bundled-png");
+    }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
+  );
+
   it.effect("recovers during a missing build even if clearing the saved preference fails", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
