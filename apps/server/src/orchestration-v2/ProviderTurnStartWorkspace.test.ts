@@ -359,6 +359,9 @@ it.effect("recreates missing Scratch folders only in the Scratch root", () =>
     const worktreePath = path.join(scratch, "notes");
     yield* restore.restore({ ...thread, projectId, worktreePath, branch: null });
     assert.deepEqual(yield* fs.readDirectory(worktreePath), []);
+    // Initialize Git in the Scratch root gives its threads a branch.
+    const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
+    assert.isTrue(Option.isNone(yield* findRemovedWorktree({ worktreePath, branch: "main" })));
     const documents = path.join(scratch, "Documents");
     const parent = path.join(documents, "Codex");
     const legacy = path.join(parent, "2026-12-17-abcdef12");
