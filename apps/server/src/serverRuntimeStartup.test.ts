@@ -298,6 +298,7 @@ const layerStartupDependencies = (options: {
           ThreadWorktreeRestore.of({
             restore: () => Effect.void,
             restoreLeased: () => Effect.void,
+            readyScratch: () => Effect.succeed(false),
             markSetupPending: () => Effect.void,
             pendingSetup: () => Effect.undefined,
             setupDone: () => Effect.void,

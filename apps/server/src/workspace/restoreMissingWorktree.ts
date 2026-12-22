@@ -439,6 +439,8 @@ export class ThreadWorktreeRestore extends Context.Service<
     readonly restore: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
     /** `restore` for a caller already holding the worktree's workspace lease. */
     readonly restoreLeased: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
+    /** Check under a turn-start lease before skipping recovery for a fresh delegate. */
+    readonly readyScratch: (thread: WorktreeThread) => Effect.Effect<boolean>;
     /** Records that a recreated checkout still needs its setup. */
     readonly markSetupPending: (worktreePath: string) => Effect.Effect<void>;
     /** A checkout this service recreated whose setup has not succeeded yet. */
@@ -465,7 +467,8 @@ export const layerThreadWorktreeRestore = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
-    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const { stateDir, baseDir } = yield* ServerConfig.ServerConfig;
+    const git = yield* GitWorkflowService.GitWorkflowService;
     // Sends and terminals restore before dispatch, so turn start finds the checkout present and
     // runs setup from this marker. It lives on disk, is keyed by checkout and is cleared only
     // once setup succeeds, so a failed, stopped or restarted setup runs again on the next turn.
@@ -481,12 +484,12 @@ export const layerThreadWorktreeRestore = Layer.effect(
     // from starting the same setup while the first one runs.
     const setupRunning = new Set<string>();
     const setupPendingInMemory = new Set<string>();
-    const hasPendingSetup = (worktreePath: string) =>
+    const hasPendingSetup = (worktreePath: string, onError = false) =>
       setupPendingInMemory.has(path.resolve(worktreePath))
         ? Effect.succeed(true)
         : pendingSetupMarker(worktreePath).pipe(
             Effect.flatMap((marker) => fileSystem.exists(marker)),
-            Effect.orElseSucceed(() => false),
+            Effect.orElseSucceed(() => onError),
           );
     const markSetupPending = Effect.fn("ThreadWorktreeRestore.markSetupPending")(function* (
       worktreePath: string,
@@ -519,6 +522,23 @@ export const layerThreadWorktreeRestore = Layer.effect(
           : withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread)),
       ),
       restoreLeased,
+      readyScratch: Effect.fn("ThreadWorktreeRestore.readyScratch")(
+        function* ({ projectId, branch, worktreePath: folder }: WorktreeThread) {
+          if (branch !== null || !folder || setupRunning.has(folder)) return false;
+          const root = scratchFolderRoot(baseDir, path);
+          const project = Option.getOrUndefined(yield* projects.getById(projectId));
+          if (!project || path.resolve(project.workspaceRoot) !== root) return false;
+          if (
+            (yield* fileSystem.realPath(root)) !== root ||
+            !(yield* legacyScratchFolder(root, folder, "startup", path, fileSystem)) ||
+            (yield* fileSystem.exists(path.join(folder, ".git"))) ||
+            (yield* hasPendingSetup(folder, true))
+          )
+            return false;
+          return (yield* git.repositoryRoot(folder)) === null;
+        },
+        Effect.orElseSucceed(() => false),
+      ),
       markSetupPending,
       pendingSetup: Effect.fn("ThreadWorktreeRestore.pendingSetup")(function* ({
         projectId,

@@ -79,6 +79,13 @@ export const isScratchContainer = (name: string) => name.toLowerCase() === "docu
 
 const codexParents = ["Documents", "Codex"] as const;
 
+export const scratchThreadParts = (root: string, folder: string, path: Path.Path) => {
+  const name = path.basename(folder);
+  if (!/^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(name)) return undefined;
+  if (folder === path.join(root, name)) return [name];
+  return folder === path.join(root, ...codexParents, name) ? [...codexParents, name] : undefined;
+};
+
 // Check one component at a time. Recursive mkdir would follow a linked parent.
 // Concurrent first chats can both observe a missing parent; check the winner too.
 const checkScratchDirectories = Effect.fnUntraced(function* (
@@ -107,23 +114,13 @@ export const legacyScratchFolder = Effect.fn("ManagedProjectFolders.legacyScratc
   function* (
     root: string,
     folder: string,
-    mode: "restore" | "promote",
+    mode: "restore" | "promote" | "startup",
     path: Path.Path,
     fs: FileSystem.FileSystem,
   ) {
-    const name = path.basename(folder);
-    if (
-      !/^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(name) ||
-      folder !== path.join(root, ...codexParents, name)
-    )
-      return false;
-    return yield* checkScratchDirectories(
-      root,
-      [...codexParents, name],
-      mode === "restore",
-      path,
-      fs,
-    );
+    const parts = scratchThreadParts(root, folder, path);
+    if (!parts || (mode !== "startup" && parts.length === 1)) return false;
+    return yield* checkScratchDirectories(root, parts, mode === "restore", path, fs);
   },
   Effect.orElseSucceed(() => false),
 );

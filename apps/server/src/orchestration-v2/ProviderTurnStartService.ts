@@ -3,6 +3,7 @@ import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -13,6 +14,7 @@ import {
   latestProviderTurnForAttempt,
   type CheckpointId,
   type MessageId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
@@ -53,6 +55,7 @@ import {
 } from "./Adapters/ClaudeAdapterSupport.ts";
 import { withTurnStartLease, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import { scratchFolderRoot, scratchThreadParts } from "../project/ManagedProjectFolders.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -254,6 +257,8 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
 
 const CUT_TURN_SETTLED = "cut-turn-settled";
 const RETRY_ADMISSION = "retry-admission";
+const RETRY_EXCLUSIVE = "retry-exclusive";
+const encodeScratchGroup = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 /**
  * The latest cancelled or interrupted turn when no adapter said whether it kept the request. Later
@@ -504,6 +509,45 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+
+    const scratchRoot = scratchFolderRoot((yield* ServerConfig.ServerConfig).baseDir, path);
+    const availableMemory = yield* HostProcess.AvailableMemoryBytes;
+    const scratchGroupFor = Effect.fnUntraced(function* (
+      thread: OrchestrationV2AppThread,
+      run: OrchestrationV2Run,
+    ) {
+      if (
+        thread.lineage.relationshipToParent !== "subagent" ||
+        thread.lineage.parentThreadId === null ||
+        thread.branch !== null ||
+        !thread.worktreePath ||
+        !scratchThreadParts(scratchRoot, thread.worktreePath, path) ||
+        run.ordinal !== 1 ||
+        // Three cold dsh processes use roughly 700 MiB before MCP children.
+        availableMemory() < 1024 ** 3
+      )
+        return undefined;
+      const instance = yield* serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.providerInstances[run.providerInstanceId]),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (
+        instance?.driver !== "acpRegistry" ||
+        !Predicate.isObject(instance.config) ||
+        instance.config.source !== "local" ||
+        typeof instance.config.commandPath !== "string" ||
+        !/^dsh(?:\.cmd|\.exe)?$/iu.test(path.basename(instance.config.commandPath))
+      )
+        return undefined;
+      return encodeScratchGroup([
+        thread.lineage.parentThreadId,
+        thread.projectId,
+        thread.worktreePath,
+        thread.runtimeMode,
+        thread.interactionMode,
+        run.providerInstanceId,
+      ]);
+    });
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -960,6 +1004,7 @@ export const layer: Layer.Layer<
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
+      scratchGroup?: string,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -976,6 +1021,20 @@ export const layer: Layer.Layer<
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === run.providerThreadId,
       );
+      // Only a fresh dsh session can share the pre-prompt phase. Recheck under
+      // the lease after admission waits, before any recovery or checkout work.
+      if (scratchGroup !== undefined) {
+        if (
+          (yield* scratchGroupFor(projection.thread, run)) !== scratchGroup ||
+          attempt?.reason !== "initial" ||
+          providerThread?.driver !== "acpRegistry" ||
+          providerThread.nativeThreadRef !== null ||
+          providerThread.status !== "not_loaded" ||
+          providerThread.forkedFrom !== null ||
+          !(yield* worktreeRestore.readyScratch(projection.thread))
+        )
+          return RETRY_EXCLUSIVE;
+      }
       const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
@@ -1376,7 +1435,9 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+      const recreateResult = yield* Effect.result(
+        scratchGroup === undefined ? restoreMissingWorktree(projection.thread) : Effect.void,
+      );
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
@@ -1398,7 +1459,10 @@ export const layer: Layer.Layer<
       if (recreateResult.success !== undefined)
         yield* worktreeRestore.markSetupPending(recreateResult.success.worktreePath);
       const recreated =
-        recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
+        recreateResult.success ??
+        (scratchGroup === undefined
+          ? yield* worktreeRestore.pendingSetup(projection.thread)
+          : undefined);
       if (recreated !== undefined) {
         const { project, worktreePath } = recreated;
         // Opening the setup terminal takes its own workspace lease.
@@ -3628,6 +3692,7 @@ export const layer: Layer.Layer<
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
           let admission;
+          let scratchGroup: string | undefined;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
               input.threadId,
@@ -3646,6 +3711,8 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
+              // Keep one waiter per checkout. Its valid() releases the next sibling
+              // as soon as setup finishes, while the independent ACP sessions boot.
               admission = yield* launches.acquire(
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
@@ -3654,6 +3721,7 @@ export const layer: Layer.Layer<
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
               );
+              scratchGroup = yield* scratchGroupFor(thread, run);
             }
           }
           const cwd =
@@ -3663,7 +3731,10 @@ export const layer: Layer.Layer<
               .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
           // Settling a turn a restart cut off, or moving to a compacted session, changes what a
           // start reads, so it starts again; each can happen once.
-          const startAttempt = start(input, captureStartingRun, admission?.valid);
+          const valid = admission?.valid;
+          const startAttempt = Effect.suspend(() =>
+            start(input, captureStartingRun, valid, scratchGroup),
+          );
           const startSettled = startAttempt.pipe(
             Effect.filterOrElse(
               (started) => started !== CUT_TURN_SETTLED,
@@ -3684,15 +3755,19 @@ export const layer: Layer.Layer<
                   path.resolve(cwd),
                   thread.worktreePath === null
                     ? startSettled
-                    : withTurnStartLease(path.resolve(thread.worktreePath), startSettled),
+                    : Effect.suspend(() =>
+                        withTurnStartLease(path.resolve(cwd), startSettled, scratchGroup),
+                      ),
                 );
           // Keep the checkout's queue position across setup, without holding the git lease.
           let providerTurn = yield* withLease;
           while (
             providerTurn === RETRY_ADMISSION ||
+            providerTurn === RETRY_EXCLUSIVE ||
             (providerTurn && "worktreeSetup" in providerTurn)
           ) {
-            if (providerTurn === RETRY_ADMISSION) {
+            if (providerTurn === RETRY_EXCLUSIVE) scratchGroup = undefined;
+            else if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
               yield* admission.retry;
             } else if (!(yield* providerTurn.worktreeSetup)) return;

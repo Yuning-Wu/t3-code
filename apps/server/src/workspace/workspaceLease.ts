@@ -1,33 +1,75 @@
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 const EXCLUSIVE = Number.MAX_SAFE_INTEGER;
 
+interface Lease {
+  readonly semaphore: Semaphore.Semaphore;
+  users: number;
+  group?: { key: string; active: number; admitted: number; scope: Scope.Closeable };
+}
+
+// One exclusive turn-start permit belongs to the whole batch. No member owns
+// another's lifetime, and a queued terminal, checkout or turn closes the batch.
+const withStartGroup = <A, E, R>(lease: Lease, key: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const current = lease.group;
+      if (current?.key === key && current.admitted < 3 && current.active === lease.users - 1) {
+        current.active++;
+        current.admitted++;
+      } else {
+        // Waiting is interruptible. The scoped take registers its release
+        // atomically, even if cancellation lands before the group is published.
+        const scope = yield* Scope.make();
+        yield* restore(lease.semaphore.takeScoped(EXCLUSIVE).pipe(Scope.provide(scope))).pipe(
+          Effect.onError(() => Scope.close(scope, Exit.void)),
+        );
+        lease.group = { key, active: 1, admitted: 1, scope };
+      }
+      return yield* restore(effect).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            const group = lease.group!;
+            if (--group.active > 0) return Effect.void;
+            delete lease.group;
+            return Scope.close(group.scope, Exit.void);
+          }),
+        ),
+      );
+    }),
+  );
+
 const makeKeyedLease = () => {
-  const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
+  const leases = new Map<string, Lease>();
   return <A, E, R>(
     cwd: string,
     permits: number,
     effect: Effect.Effect<A, E, R>,
+    startGroup?: string,
   ): Effect.Effect<A, E, R> =>
     Effect.suspend(() => {
       const lease = leases.get(cwd) ?? { semaphore: Semaphore.makeUnsafe(EXCLUSIVE), users: 0 };
       leases.set(cwd, lease);
       lease.users++;
-      return lease.semaphore
-        .withPermits(permits)(effect)
-        .pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              lease.users--;
-              if (lease.users === 0) leases.delete(cwd);
-            }),
-          ),
-        );
+      return (
+        startGroup === undefined
+          ? lease.semaphore.withPermits(permits)(effect)
+          : withStartGroup(lease, startGroup, effect)
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            lease.users--;
+            if (lease.users === 0) leases.delete(cwd);
+          }),
+        ),
+      );
     });
 };
 
@@ -53,7 +95,9 @@ const withSharedWorkspaceLease = <A, E, R>(
 export const withTurnStartLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => withSharedWorkspaceLease(cwd, turnStartLease(cwd, EXCLUSIVE, effect));
+  scratchGroup?: string,
+): Effect.Effect<A, E, R> =>
+  withSharedWorkspaceLease(cwd, turnStartLease(cwd, EXCLUSIVE, effect, scratchGroup));
 
 export type WithLocalChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
