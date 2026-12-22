@@ -19,7 +19,6 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import {
-  makePersistenceLayers,
   makeThread,
   makeProviderThread,
   threadCreatedEvent,
@@ -28,6 +27,7 @@ import {
   makeRun,
   runEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import {
   makeCodexWorkspaceRefresh,
   readDesktopMoves,
