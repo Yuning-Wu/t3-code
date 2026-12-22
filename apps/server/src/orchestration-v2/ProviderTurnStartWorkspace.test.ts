@@ -436,16 +436,23 @@ it.effect("the last Scratch startup releases the checkout even when the first is
     const started: string[] = [];
     const record = (key: string) => Effect.sync(() => started.push(key));
     const gate = yield* Deferred.make<void>();
+    const batchReady = yield* Deferred.make<void>();
     const launch = (label: string) =>
       withTurnStartLease(
         cwd,
-        record(label).pipe(Effect.andThen(Deferred.await(gate))),
+        Effect.gen(function* () {
+          yield* record(label);
+          if (started.length === 3) yield* Deferred.succeed(batchReady, undefined);
+          yield* Deferred.await(gate);
+        }),
         "siblings",
       ).pipe(Effect.forkScoped({ startImmediately: true }));
     const first = yield* launch("a");
     const second = yield* launch("b");
     const third = yield* launch("c");
     const fourth = yield* launch("d");
+    // Lease keys resolve asynchronously, even when the fibers start immediately.
+    yield* Deferred.await(batchReady);
     assert.deepEqual(started, ["a", "b", "c"]);
     yield* Fiber.interrupt(first);
     const blocked = yield* Effect.forEach(
