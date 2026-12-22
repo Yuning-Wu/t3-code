@@ -354,6 +354,47 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
           output: "...",
           exitCode: 0,
         },
+        {
+          ...base,
+          id: TurnItemId.make("turn-item:cmd-realpath"),
+          ordinal: 6,
+          type: "command_execution",
+          title: null,
+          input:
+            "/bin/bash -lc 'cd /home/user/workspace/agent-skills/lark && cat SKILL.md; rg 消息 references/messages.md'",
+          exitCode: 0,
+        },
+        {
+          ...base,
+          id: TurnItemId.make("turn-item:cmd-fragment"),
+          ordinal: 7,
+          type: "command_execution",
+          title: null,
+          input:
+            'cd /home/user/.codex/skills && head -1 note/SKILL.md; cat "/home/user/.codex/skills/lark/references/tone.md" | head; echo cat /home/user/.codex/skills/fake/SKILL.md',
+          exitCode: 0,
+        },
+        {
+          ...base,
+          id: TurnItemId.make("turn-item:cmd-failed"),
+          ordinal: 8,
+          type: "command_execution",
+          title: null,
+          input: "cat /home/user/.codex/skills/fail/SKILL.md",
+          exitCode: 1,
+        },
+        {
+          ...base,
+          id: TurnItemId.make("turn-item:read-range"),
+          ordinal: 9,
+          type: "dynamic_tool",
+          title: "Read note",
+          toolName: "Read",
+          input: {
+            file_path: "/home/user/workspace/agent-skills/note/references/personal.md",
+            limit: 1,
+          },
+        },
       ];
       const handoff = yield* service.prepareProviderHandoff({
         threadId: ThreadId.make("thread:legacy-context"),
@@ -371,6 +412,13 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       assert.deepEqual(handoff.history?.loadedSkillPaths, [
         "/home/user/.codex/skills/project-dev/SKILL.md",
         "/home/user/.codex/skills/note/references/delivery.md",
+        "/home/user/workspace/agent-skills/lark/SKILL.md",
+      ]);
+      assert.deepEqual(handoff.history?.referencedSkillPaths, [
+        "/home/user/workspace/agent-skills/lark/references/messages.md",
+        "/home/user/.codex/skills/note/SKILL.md",
+        "/home/user/.codex/skills/lark/references/tone.md",
+        "/home/user/workspace/agent-skills/note/references/personal.md",
       ]);
     }),
   );

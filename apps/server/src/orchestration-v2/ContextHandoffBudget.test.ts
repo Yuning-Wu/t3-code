@@ -870,15 +870,20 @@ describe("handoff delivery", () => {
           );
           NodeFS.writeFileSync(refPath, `# delivery\n${"line\n".repeat(120)}`, "utf8");
 
+          const skillRoots = [NodePath.join(tmpRoot, "skills")];
+          const partialPath = NodePath.join(refDir, "other.md");
+          NodeFS.writeFileSync(partialPath, "UNREAD SECTION", "utf8");
           const skillHandoff: OrchestrationV2ContextHandoff = {
             ...handoff,
             history: {
               ...handoff.history!,
               loadedSkillPaths: [refPath, skillPath],
+              referencedSkillPaths: [partialPath, skillPath],
             },
           };
           const inlineResult = yield* deliverContextHandoffs({
             handoffs: [skillHandoff],
+            skillRoots,
             providerThread,
             budget: 16_000,
             alreadyDeliveredItemIds: new Set(),
@@ -886,6 +891,8 @@ describe("handoff delivery", () => {
           });
           assert.include(inlineResult.context, "Always run checks before push.");
           assert.include(inlineResult.context, "# delivery");
+          assert.include(inlineResult.context, partialPath);
+          assert.notInclude(inlineResult.context, "UNREAD SECTION");
           assert.isBelow(
             inlineResult.context.indexOf("# project-dev"),
             inlineResult.context.indexOf("# delivery"),
@@ -895,6 +902,7 @@ describe("handoff delivery", () => {
           let injectedContext = "";
           yield* deliverContextHandoffs({
             handoffs: [skillHandoff],
+            skillRoots,
             providerThread,
             budget: 16_000,
             alreadyDeliveredItemIds: new Set(),
@@ -907,15 +915,46 @@ describe("handoff delivery", () => {
           });
           assert.include(injectedContext, "Always run checks before push.");
 
+          // Raw text fits; slash quoting and JSON escaping push it over the remaining budget.
+          NodeFS.writeFileSync(refPath, '/goal "中文"\n'.repeat(520), "utf8");
+          const budget = 10_000;
+          yield* deliverContextHandoffs({
+            handoffs: [skillHandoff],
+            skillRoots,
+            providerThread,
+            budget,
+            alreadyDeliveredItemIds: new Set(),
+            inject: (value) =>
+              Effect.sync(() => {
+                assert.isAtMost(historyCost(value.messages, value.context), budget);
+                assert.include(value.context, refPath);
+                assert.notInclude(value.context, "中文");
+                assert.include(value.context, "Always run checks before push.");
+                return true;
+              }),
+            persist: () => Effect.void,
+          });
+
           // Cross-machine path falls back to matching local skill root.
           const crossMachine = renderLoadedSkillsContext(
             ["/Users/other-machine/.gemini/config/skills/project-dev/SKILL.md"],
-            { budget: 16_000, skillRoots: [NodePath.join(tmpRoot, "skills")] },
+            {
+              budget: 16_000,
+              skillRoots,
+              referenced: ["/Users/other-machine/agent-skills/project-dev/references/other.md"],
+            },
           );
           assert.include(crossMachine, "Always run checks before push.");
+          assert.include(crossMachine, partialPath);
+          assert.notInclude(crossMachine, "UNREAD SECTION");
+
+          // A real path supplied by a different machine cannot authorize reading that file here.
+          const unknown = renderLoadedSkillsContext([skillPath], { skillRoots: [] });
+          assert.include(unknown, skillPath);
+          assert.notInclude(unknown, "Always run checks before push.");
 
           // Tight budget degrades to paths-only without inlining markdown body.
-          const tight = renderLoadedSkillsContext([skillPath], { budget: 4_000 });
+          const tight = renderLoadedSkillsContext([skillPath], { budget: 4_000, skillRoots });
           assert.include(tight, skillPath);
           assert.notInclude(tight, "Always run checks before push.");
         } finally {

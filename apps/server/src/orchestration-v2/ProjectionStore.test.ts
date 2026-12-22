@@ -13422,10 +13422,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           [msgId],
         );
 
-        // Completed skill Read dynamic_tool items stay unskipped with only their compacted path.
+        // Keep only the path and read extent, never the tool output.
         const skillToolId = TurnItemId.make("turn-item:provider-switch-history:skill-read");
         const otherToolId = TurnItemId.make("turn-item:provider-switch-history:other-tool");
-        yield* store.apply({
+        const skillRead = {
           id: EventId.make("event:provider-switch-history:4"),
           type: "turn-item.updated",
           threadId,
@@ -13451,7 +13451,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             completedAt: at,
             updatedAt: at,
           },
-        });
+        } as const;
+        yield* store.apply(skillRead);
         yield* store.apply({
           id: EventId.make("event:provider-switch-history:5"),
           type: "turn-item.updated",
@@ -13479,7 +13480,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             updatedAt: at,
           },
         });
+        const partialToolId = TurnItemId.make("turn-item:provider-switch-history:partial");
+        const partialPath = "C:\\work\\agent-skills\\note\\references\\personal.md";
+        yield* store.apply({
+          ...skillRead,
+          id: EventId.make("event:provider-switch-history:6"),
+          payload: {
+            ...skillRead.payload,
+            id: partialToolId,
+            ordinal: 6,
+            title: null,
+            input: { file_path: partialPath, limit: 3 },
+          },
+        });
         const withTools = yield* store.getProviderSwitchHistory(threadId, [run1]);
+        const partialItem = withTools.find((item) => item.id === partialToolId);
+        assert(partialItem && !("skipped" in partialItem) && partialItem.type === "dynamic_tool");
+        assert.deepEqual(partialItem.input, { path: partialPath, partial: true });
+        assert.isUndefined(partialItem.output);
         const skillItem = withTools.find((item) => item.id === skillToolId);
         assert.isDefined(skillItem);
         assert.isFalse("skipped" in skillItem!);

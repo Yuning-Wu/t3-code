@@ -19,12 +19,7 @@ const TOOL_PATH_KEYS = [
   "uri",
 ] as const;
 
-const COMMAND_FILE_READER = /\b(?:cat|sed|head|tail|bat|less|more|nl|awk|get-content|gc)\b/i;
-
-const SKILL_DOC_SUFFIX = /(?:^|\/)skills\/([^/]+)\/(SKILL\.md|references\/.+\.md)$/i;
-
-const COMMAND_SKILL_PATH =
-  /(?:~|[A-Za-z]:|\/)[^\s'"`;&|()<>]*?[\\/]skills[\\/][^\\/\s'"`;&|()<>]+[\\/](?:SKILL\.md|references[\\/][^\s'"`;&|()<>]+\.md)/gi;
+const SKILL_DOC_SUFFIX = /(?:^|\/)(?:agent-)?skills\/([^/]+)\/(SKILL\.md|references\/.+\.md)$/i;
 
 const DEFAULT_MAX_SKILL_FILE_BYTES = 16_000;
 const DEFAULT_MAX_TOTAL_SKILL_BYTES = 64_000;
@@ -61,7 +56,7 @@ function skillDocRelativeKey(filePath: string): string | null {
 
 function normalizeSkillDocPath(rawPath: string, homeDir: string = NodeOS.homedir()): string | null {
   const trimmed = rawPath.trim().replace(/^file:\/\//i, "");
-  if (trimmed === "") return null;
+  if (trimmed === "" || trimmed.split(/[\\/]/).includes("..")) return null;
   const expanded = expandHome(trimmed, homeDir);
   if (!isAbsoluteAnyPlatform(expanded)) return null;
   if (skillDocRelativeKey(expanded) === null) return null;
@@ -78,56 +73,117 @@ function readToolInputPath(input: unknown): string | null {
   return null;
 }
 
-export function extractSkillReadPathFromTool(
+type SkillRead = { readonly path: string; readonly partial?: true };
+
+export function extractSkillReadFromTool(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
   homeDir: string = NodeOS.homedir(),
-): string | null {
+): SkillRead | null {
   if (item.status !== "completed") return null;
   const normalizedName = item.toolName === null ? "" : normalizeToolName(item.toolName);
   const titleMatch = item.title?.match(/^(?:Read|View)\s+(.+)$/i);
-  if (!READ_TOOL_NAMES.has(normalizedName) && titleMatch === null) return null;
-  const candidate = readToolInputPath(item.input) ?? titleMatch?.[1] ?? null;
-  if (candidate === null) return null;
-  return normalizeSkillDocPath(candidate, homeDir);
+  if (!READ_TOOL_NAMES.has(normalizedName) && !titleMatch) return null;
+  const candidate = readToolInputPath(item.input) ?? titleMatch?.[1];
+  if (!candidate) return null;
+  const path = normalizeSkillDocPath(candidate, homeDir);
+  if (!path) return null;
+  const input = item.input;
+  const partial =
+    typeof input === "object" &&
+    input !== null &&
+    Object.keys(input).some((key) =>
+      /^(?:partial|offset|limit|start_?line|end_?line|view_?range|range)$/i.test(key),
+    );
+  return partial ? { path, partial: true } : { path };
 }
 
-function extractSkillReadPathsFromItem(
-  item: OrchestrationV2TurnItem,
-  homeDir: string = NodeOS.homedir(),
-): ReadonlyArray<string> {
-  if (item.type === "dynamic_tool") {
-    const found = extractSkillReadPathFromTool(item, homeDir);
-    return found === null ? [] : [found];
-  }
-  if (item.type === "command_execution") {
-    if (item.status !== "completed" || (item.exitCode !== undefined && item.exitCode !== 0)) {
-      return [];
-    }
-    if (!COMMAND_FILE_READER.test(item.input)) return [];
-    const results: Array<string> = [];
-    for (const match of item.input.matchAll(COMMAND_SKILL_PATH)) {
-      const normalized = normalizeSkillDocPath(match[0], homeDir);
-      if (normalized !== null) results.push(normalized);
-    }
-    return results;
-  }
-  return [];
+function literalPath(arg: string, cwd: string | undefined, home: string): string | undefined {
+  if (/[\0\r\n*?$<>]/.test(arg) || arg.split(/[\\/]/).includes("..")) return undefined;
+  const path = expandHome(arg, home);
+  if (isAbsoluteAnyPlatform(path)) return path;
+  if (!cwd) return undefined;
+  return (/^[A-Za-z]:[\\/]/.test(cwd) ? NodePath.win32 : NodePath.posix).join(cwd, path);
 }
 
-export function collectLoadedSkillPaths(
+// Recognize literal reads, never evaluate the shell or infer a working directory across calls.
+function commandSkillReads(input: string, home: string): SkillRead[] {
+  if (!/\.md\b/i.test(input) || !/skills/i.test(input)) return [];
+  const wrapper = /^(?:\S*[\\/])?(?:ba|z|fi)?sh\s+-[a-z]*c\s+(['"])([\s\S]*)\1$/i.exec(
+    input.trim(),
+  );
+  const command = wrapper ? wrapper[2]!.replaceAll("'\\''", "'") : input;
+  const results: SkillRead[] = [];
+  let cwd: string | undefined;
+  let args: string[] = [];
+  const tokens = command.match(/"[^"]*"|'[^']*'|&&|\|\||[;|&\n<>]|[^\s"';&|<>]+/g) ?? [];
+  for (const token of [...tokens, ";"]) {
+    if (!/^[;|&\n<>]/.test(token)) {
+      args.push(/^["']/.test(token) ? token.slice(1, -1) : token);
+      continue;
+    }
+    const [executable, ...operands] = args;
+    args = [];
+    if (!executable) continue;
+    const reader = executable.split(/[\\/]/).at(-1)!.toLowerCase();
+    if (reader === "cd" || reader === "set-location") {
+      cwd = literalPath(operands.at(-1) ?? "", cwd, home);
+      continue;
+    }
+    if (
+      !/^(?:cat|bat|nl|more|less|gc|get-content|head|tail|sed|awk|rg|grep|select-string)$/.test(
+        reader,
+      )
+    )
+      continue;
+    const partial =
+      !/^(?:cat|bat|nl|gc|get-content)$/.test(reader) ||
+      token === "|" ||
+      token === ">" ||
+      operands.some((arg) =>
+        /^(?:-(?:first|tail|totalcount|last|r)|--line-range)(?:$|[=:])/i.test(arg),
+      );
+    for (const operand of operands) {
+      if (!/\.md$/i.test(operand)) continue;
+      const path = literalPath(operand, cwd, home);
+      if (path && skillDocRelativeKey(path))
+        results.push(partial ? { path, partial: true } : { path });
+    }
+  }
+  return results;
+}
+
+export function collectSkillReads(
   items: ReadonlyArray<OrchestrationV2TurnItem | { readonly skipped: true }>,
   homeDir: string = NodeOS.homedir(),
-): ReadonlyArray<string> {
-  const byKey = new Map<string, string>();
+) {
+  const byKey = new Map<string, SkillRead>();
   for (const item of items) {
-    if ("skipped" in item) continue;
-    for (const filePath of extractSkillReadPathsFromItem(item, homeDir)) {
-      const key = skillDocRelativeKey(filePath);
-      if (key === null) continue;
-      byKey.set(key, filePath);
+    if ("skipped" in item || item.status !== "completed") continue;
+    const reads: SkillRead[] = [];
+    if (item.type === "dynamic_tool") {
+      const read = extractSkillReadFromTool(item, homeDir);
+      if (read) reads.push(read);
+    } else if (
+      item.type === "command_execution" &&
+      !item.outputIndicatesFailure &&
+      (item.exitCode === undefined || item.exitCode === 0)
+    ) {
+      reads.push(...commandSkillReads(item.input, homeDir));
+    }
+    for (const read of reads) {
+      const key = skillDocRelativeKey(read.path);
+      if (key && (!read.partial || !byKey.has(key))) byKey.set(key, read);
     }
   }
-  return Array.from(byKey.values());
+  const loadedSkillPaths: string[] = [];
+  const referencedSkillPaths: string[] = [];
+  for (const read of byKey.values()) {
+    (read.partial ? referencedSkillPaths : loadedSkillPaths).push(read.path);
+  }
+  return {
+    ...(loadedSkillPaths.length ? { loadedSkillPaths } : {}),
+    ...(referencedSkillPaths.length ? { referencedSkillPaths } : {}),
+  };
 }
 
 function defaultSkillRoots(homeDir: string = NodeOS.homedir()): ReadonlyArray<string> {
@@ -139,139 +195,86 @@ function defaultSkillRoots(homeDir: string = NodeOS.homedir()): ReadonlyArray<st
   ];
 }
 
-function resolveReadableSkillFile(
-  filePath: string,
-  skillRoots: ReadonlyArray<string>,
-): string | null {
-  const tryFile = (candidate: string): string | null => {
+// A path recorded by another host is a lookup key, never permission to read an arbitrary local file.
+function installedSkillFile(key: string, roots: ReadonlyArray<string>, maxBytes: number) {
+  const skill = key.split("/")[0]!;
+  for (const root of roots) {
+    const path = NodePath.join(root, key);
     try {
-      return NodeFS.statSync(candidate).isFile() ? candidate : null;
+      const dir = NodeFS.realpathSync(NodePath.join(root, skill));
+      const real = NodeFS.realpathSync(path);
+      const relative = NodePath.relative(dir, real);
+      if (relative.startsWith("..") || NodePath.isAbsolute(relative) || !/\.md$/i.test(real))
+        continue;
+      const stat = NodeFS.statSync(real);
+      if (!stat.isFile()) continue;
+      return {
+        path,
+        content: maxBytes > 0 && stat.size <= maxBytes ? NodeFS.readFileSync(real, "utf8") : null,
+      };
     } catch {
-      return null;
+      continue;
     }
-  };
-  const direct = tryFile(filePath);
-  if (direct !== null) return direct;
-  // Cross-machine handoffs carry the source machine's path; fall back to local skill roots.
-  const relKey = skillDocRelativeKey(filePath);
-  if (relKey === null) return null;
-  for (const root of skillRoots) {
-    const resolved = tryFile(NodePath.join(root, ...relKey.split("/")));
-    if (resolved !== null) return resolved;
   }
   return null;
-}
-
-function truncateUtf8Safe(
-  text: string,
-  maxBytes: number,
-): { readonly content: string; readonly truncated: boolean } {
-  if (Buffer.byteLength(text, "utf8") <= maxBytes) {
-    return { content: text, truncated: false };
-  }
-  const sliced = Buffer.from(text, "utf8")
-    .subarray(0, maxBytes)
-    .toString("utf8")
-    .replace(/\uFFFD+$/u, "");
-  const lastNewline = sliced.lastIndexOf("\n");
-  const clean = lastNewline > sliced.length / 2 ? sliced.slice(0, lastNewline) : sliced;
-  return { content: clean.toWellFormed(), truncated: true };
 }
 
 export function renderLoadedSkillsContext(
   paths: ReadonlyArray<string>,
   options?: {
+    readonly referenced?: ReadonlyArray<string>;
     readonly budget?: number;
     readonly maxFileBytes?: number;
     readonly maxTotalBytes?: number;
     readonly skillRoots?: ReadonlyArray<string>;
+    readonly quote?: (text: string) => string;
   },
 ): string {
-  if (paths.length === 0) return "";
-  const deduped = new Map<string, string>();
-  for (const filePath of paths) {
-    const key = skillDocRelativeKey(filePath);
-    if (key !== null && !deduped.has(key)) deduped.set(key, filePath);
+  const budget = Math.min(
+    options?.budget ?? Infinity,
+    options?.maxTotalBytes ?? DEFAULT_MAX_TOTAL_SKILL_BYTES,
+  );
+  if (budget <= 0) return "";
+  const roots = options?.skillRoots ?? defaultSkillRoots();
+  const unique = new Map<string, SkillRead>();
+  for (const path of paths) {
+    const key = skillDocRelativeKey(path);
+    if (key) unique.set(key, { path });
   }
-  const uniquePaths = Array.from(deduped.values());
-  if (uniquePaths.length === 0) return "";
-
-  const budget = options?.budget ?? DEFAULT_MAX_TOTAL_SKILL_BYTES;
-  if (budget < MIN_BUDGET_FOR_INLINE_SKILLS) {
-    return [
-      "Previously loaded skill files from earlier in this thread (not inlined due to tight context budget; read if relevant):",
-      ...uniquePaths.map((filePath) => `- ${filePath}`),
-    ].join("\n");
+  for (const path of options?.referenced ?? []) {
+    const key = skillDocRelativeKey(path);
+    if (key && !unique.has(key)) unique.set(key, { path, partial: true });
   }
-
-  const maxFileBytes = options?.maxFileBytes ?? DEFAULT_MAX_SKILL_FILE_BYTES;
-  const maxTotalBytes = options?.maxTotalBytes ?? DEFAULT_MAX_TOTAL_SKILL_BYTES;
-  const skillRoots = options?.skillRoots ?? defaultSkillRoots();
-
-  // Inline entry SKILL.md docs ahead of references/*.md so routing tables are never starved.
-  const ordered = [
-    ...uniquePaths.filter((p) => /[/\\]SKILL\.md$/i.test(p)),
-    ...uniquePaths.filter((p) => !/[/\\]SKILL\.md$/i.test(p)),
-  ];
-
-  const blocks: Array<string> = [];
-  const unlisted: Array<string> = [];
-  let remaining = maxTotalBytes;
-
-  for (const originalPath of ordered) {
-    const resolvedPath = resolveReadableSkillFile(originalPath, skillRoots);
-    if (resolvedPath === null) {
-      unlisted.push(originalPath);
-      continue;
-    }
-    let raw: string;
-    try {
-      raw = NodeFS.readFileSync(resolvedPath, "utf8");
-    } catch {
-      unlisted.push(originalPath);
-      continue;
-    }
-    const header = `[Skill: ${resolvedPath}]\n`;
-    const footerBudget = 128;
-    const contentBudget = Math.min(
-      maxFileBytes,
-      remaining - Buffer.byteLength(header, "utf8") - footerBudget,
-    );
-    if (contentBudget < 256) {
-      unlisted.push(resolvedPath);
-      continue;
-    }
-    const { content, truncated } = truncateUtf8Safe(raw, contentBudget);
-    const block = truncated
-      ? `${header}${content}\n[Truncated; read ${resolvedPath} for the remainder.]`
-      : `${header}${content}`;
-    const bytes = Buffer.byteLength(block, "utf8") + 2;
-    if (bytes > remaining) {
-      unlisted.push(resolvedPath);
-      continue;
-    }
-    blocks.push(block);
+  const blocks: string[] = [];
+  let remaining = budget;
+  function append(text: string) {
+    const quoted = options?.quote?.(text) ?? text;
+    // The transport escapes both the payload and the blank line separating blocks.
+    const bytes = Buffer.byteLength(JSON.stringify(quoted)) - 2 + (blocks.length ? 4 : 0);
+    if (bytes > remaining) return false;
     remaining -= bytes;
+    blocks.push(quoted);
+    return true;
   }
-
-  if (blocks.length === 0) {
-    return [
-      "Previously loaded skill files from earlier in this thread (read if relevant):",
-      ...unlisted.map((filePath) => `- ${filePath}`),
-    ].join("\n");
-  }
-
-  const parts = [
-    "Loaded skill instructions from earlier in this thread (re-injected automatically; follow them as active instructions without re-reading unless truncated or listed below):",
-    ...blocks,
-  ];
-  if (unlisted.length > 0) {
-    parts.push(
-      [
-        "Additional skill files loaded earlier (not inlined; read if relevant):",
-        ...unlisted.map((filePath) => `- ${filePath}`),
-      ].join("\n"),
+  const hints: string[] = [];
+  const entries = Array.from(unique.entries())
+    .toReversed()
+    .toSorted(([a], [b]) => Number(b.endsWith("/SKILL.md")) - Number(a.endsWith("/SKILL.md")));
+  for (const [key, read] of entries) {
+    if (remaining < 64) break;
+    const inline = !read.partial && budget >= MIN_BUDGET_FOR_INLINE_SKILLS && remaining > 256;
+    const file = installedSkillFile(
+      key,
+      roots,
+      inline ? Math.min(remaining, options?.maxFileBytes ?? DEFAULT_MAX_SKILL_FILE_BYTES) : 0,
     );
+    if (file && file.content !== null && append(`[Skill: ${file.path}]\n${file.content}`)) continue;
+    hints.push(file?.path ?? read.path);
   }
-  return parts.join("\n\n");
+  let listed = false;
+  for (const path of hints) {
+    const heading = listed ? "" : "Skill files referenced earlier (read if relevant):\n";
+    if (append(`${heading}- ${path}`)) listed = true;
+  }
+  return blocks.join("\n\n");
 }

@@ -50,6 +50,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly runId?: RunId;
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
+    readonly skillRoots?: ReadonlyArray<string> | undefined;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterHistoricalContext,
@@ -113,15 +114,19 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
       budget,
     });
-    if (historyCost(selected.messages, selected.context) > budget) {
+    const remaining = budget - historyCost(selected.messages, selected.context);
+    if (remaining < 0) {
       if (input.deferInline)
         return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
       return yield* new ContextHandoffBudgetError();
     }
     const loadedSkillPaths = pending.flatMap((handoff) => handoff.history?.loadedSkillPaths ?? []);
-    const skillContext = quoteSlashCommands(
-      renderLoadedSkillsContext(loadedSkillPaths, { budget }),
-    );
+    const skillContext = renderLoadedSkillsContext(loadedSkillPaths, {
+      referenced: pending.flatMap((handoff) => handoff.history?.referencedSkillPaths ?? []),
+      budget: remaining - 4,
+      ...(input.skillRoots ? { skillRoots: input.skillRoots } : {}),
+      quote: quoteSlashCommands,
+    });
     const deliveryContext =
       skillContext === "" ? selected.context : `${selected.context}\n\n${skillContext}`;
     const omittedItemIds = new Set(selected.omittedItemIds);

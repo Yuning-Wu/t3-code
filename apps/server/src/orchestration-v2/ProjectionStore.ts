@@ -13,7 +13,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
-import { extractSkillReadPathFromTool } from "./handoffSkills.ts";
+import { extractSkillReadFromTool } from "./handoffSkills.ts";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -443,8 +443,7 @@ function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
     }
     case "dynamic_tool": {
       const { output: _output, ...tool } = item;
-      const skillPath = extractSkillReadPathFromTool(item);
-      return { ...tool, input: skillPath === null ? null : { path: skillPath } };
+      return { ...tool, input: extractSkillReadFromTool(item) };
     }
     case "reasoning":
       return { ...item, text: "" };
@@ -7812,7 +7811,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (!threads.length) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
         }
         if (runIds?.length === 0) return;
-        const eligible = sql`(type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)} OR (type = 'dynamic_tool' AND status = 'completed' AND (payload_json LIKE '%SKILL.md%' OR payload_json LIKE '%/skills/%' OR payload_json LIKE '%\\skills\\%')))`;
+        const eligible = sql`(type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)} OR (type = 'dynamic_tool' AND status = 'completed' AND (payload_json LIKE '%SKILL.md%' OR payload_json LIKE '%skills/%' OR payload_json LIKE '%skills\\%')))`;
         const keys = yield* sql<{
           readonly rowid: number;
           readonly turn_item_id: string;

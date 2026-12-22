@@ -1530,6 +1530,7 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
       loadedSkillPaths: Schema.optional(Schema.Array(Schema.String)),
+      referencedSkillPaths: Schema.optional(Schema.Array(Schema.String)),
     }),
   ),
   delivery: Schema.optional(
