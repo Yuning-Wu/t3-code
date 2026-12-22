@@ -231,12 +231,13 @@ const CODEX_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 
 type CodexFileChangeKinds = Readonly<Record<string, CodexSchema.V2PatchChangeKind>>;
 
-// Codex cannot edit a goal; setting "edit <text>" would replace the current one.
+// T3 normalizes its edit alias before dispatch. A raw edit reaching Codex
+// must stay read-only, even though the shared parser strips the edit prefix.
 function parseCodexGoalCommand(
   message: Parameters<typeof parseGoalCommand>[0],
 ): OrchestrationV2GoalCommand | null {
   const command = parseGoalCommand(message);
-  return command?.type === "set" && /^edit\s/iu.test(command.objective)
+  return command?.type === "set" && /^[/@]goal\s+edit\s/iu.test(message.text.trim())
     ? { type: "show" }
     : command;
 }
