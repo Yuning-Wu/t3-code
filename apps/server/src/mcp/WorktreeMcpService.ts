@@ -1,6 +1,8 @@
 import {
   CommandId,
   type GitCommandError,
+  isRuntimeModeAbove,
+  linkOriginIsFenced,
   type TaskFolderError,
   MessageId,
   type ProjectId,
@@ -375,6 +377,7 @@ const make = Effect.gen(function* () {
                 }),
         ).pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
 
+        let keptSessionInPlace = false;
         const recheckAndBind = Effect.gen(function* () {
           // A concurrent UI binding may have landed during git work; do not orphan a second worktree.
           const recheck = yield* loadThread(scope);
@@ -387,6 +390,13 @@ const make = Effect.gen(function* () {
               `Thread '${scope.thread.threadId}' was archived while the worktree was being created; the handoff was rolled back.`,
             );
           }
+          // Full access has no cwd write sandbox, so keep the live session and skip restart/context handoff.
+          const keepSession =
+            recheck.thread.runtimeMode === "full-access" &&
+            !isRuntimeModeAbove(recheck.thread.runtimeMode, maxRuntimeMode) &&
+            (recheck.thread.linkOrigin === undefined ||
+              !linkOriginIsFenced(recheck.thread.linkOrigin));
+          keptSessionInPlace = keepSession;
           return yield* threadManagement
             .dispatch({
               type: "thread.metadata.update",
@@ -395,17 +405,22 @@ const make = Effect.gen(function* () {
               branch: worktree.refName,
               worktreePath,
               expectedWorktreePath: null,
-              // Binding detaches the session and ends the caller; a later send could lose the race.
-              ...(input.continuationPrompt !== undefined
+              ...(keepSession
                 ? {
-                    continuation: {
-                      messageId: ids.continuationMessageId,
-                      text: input.continuationPrompt,
-                    },
+                    keepSession: true,
+                    ...(resumeRunId === null ? {} : { expectedActiveRunId: resumeRunId }),
                   }
-                : resumeRunId === null
-                  ? {}
-                  : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
+                : // Binding detaches the session and ends the caller; a later send could lose the race.
+                  input.continuationPrompt !== undefined
+                  ? {
+                      continuation: {
+                        messageId: ids.continuationMessageId,
+                        text: input.continuationPrompt,
+                      },
+                    }
+                  : resumeRunId === null
+                    ? {}
+                    : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
             })
             .pipe(
               Effect.catchCause((cause) => {
@@ -491,9 +506,11 @@ const make = Effect.gen(function* () {
           setupScript,
           continuation,
           note: `${
-            continuation.status === "scheduled"
-              ? "Handoff recorded. Changing the workspace ends this provider turn. The follow-up runs in the worktree and picks up the conversation. The worktree stays after the thread is deleted."
-              : "Handoff recorded. The next message runs in the worktree. The worktree stays after the thread is deleted."
+            keptSessionInPlace
+              ? `Worktree attached in place at '${worktreePath}' on branch '${worktree.refName}'. Your session stayed live (no restart or context handoff). Continue directly in this turn using paths inside '${worktreePath}' (and run shell commands from '${worktreePath}', since your shell's default cwd is still '${projectCwd}'). The worktree stays after the thread is deleted.`
+              : continuation.status === "scheduled"
+                ? "Handoff recorded. Changing the workspace ends this provider turn. The follow-up runs in the worktree and picks up the conversation. The worktree stays after the thread is deleted."
+                : "Handoff recorded. The next message runs in the worktree. The worktree stays after the thread is deleted."
           }${
             setupPermission === "agent-below-full-access"
               ? " Project setup scripts do not run for a handoff from a thread below Full access."

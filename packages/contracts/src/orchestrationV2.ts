@@ -3842,6 +3842,10 @@ export const OrchestrationV2Command = Schema.Union([
         Schema.Struct({ messageId: MessageId, resumeRunId: RunId }),
       ]),
     ),
+    /** Keep live provider sessions attached across a worktree change (honored only in Full access). */
+    keepSession: Schema.optional(Schema.Boolean),
+    /** Reject if another active run has taken over the thread. */
+    expectedActiveRunId: Schema.optional(RunId),
     /** Reject unless no message or run has landed on this thread. */
     expectedEmpty: Schema.optional(Schema.Boolean),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),

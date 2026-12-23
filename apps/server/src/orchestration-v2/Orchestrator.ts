@@ -84,6 +84,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ProviderInteractionMode,
   isRuntimeModeAbove,
+  linkOriginIsFenced,
   resolveProviderInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
   type ProviderSessionId,
@@ -5819,8 +5820,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
     }
+    const keepLiveSessionsOnWorktreeChange =
+      command.type === "thread.metadata.update" &&
+      command.keepSession === true &&
+      thread.runtimeMode === "full-access" &&
+      !isRuntimeModeAbove(thread.runtimeMode, runtimeModeCeiling?.maxRuntimeMode) &&
+      (thread.linkOrigin === undefined || !linkOriginIsFenced(thread.linkOrigin));
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
-    const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
+    const workspaceSessionsDetach =
+      (workspaceChanged && !keepLiveSessionsOnWorktreeChange) ||
+      command.type === "thread.workspace.move";
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
       !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
@@ -19040,31 +19049,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.metadata.update": {
         let continuation = metadataUpdateContinuation(command);
-        if (command.continuation !== undefined && "resumeRunId" in command.continuation) {
+        const expectedRunId =
+          command.expectedActiveRunId ??
+          (command.continuation !== undefined && "resumeRunId" in command.continuation
+            ? command.continuation.resumeRunId
+            : undefined);
+        if (expectedRunId !== undefined) {
           const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
             runStatuses: ["preparing", "starting", "running", "waiting"],
           });
           const run = runs[0];
-          // A late workspace change would detach the replacement run's session.
-          if (run !== undefined && run.id !== command.continuation.resumeRunId) {
+          // A late workspace change must not rebind or detach a replacement run's thread.
+          if (run !== undefined && run.id !== expectedRunId) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
               cause: "Another run took over the thread during the worktree handoff.",
             });
           }
-          if (
-            run?.status !== "running" ||
-            run.providerThreadId === null ||
-            (yield* stopReachedRun(command, command.threadId, run.id))
-          ) {
-            continuation = undefined;
-          } else if (continuation !== undefined) {
-            continuation = {
-              ...continuation,
-              modelSelection: run.modelSelection,
-              ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
-            };
+          if (command.continuation !== undefined && "resumeRunId" in command.continuation) {
+            if (
+              run?.status !== "running" ||
+              run.providerThreadId === null ||
+              (yield* stopReachedRun(command, command.threadId, run.id))
+            ) {
+              continuation = undefined;
+            } else if (continuation !== undefined) {
+              continuation = {
+                ...continuation,
+                modelSelection: run.modelSelection,
+                ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
+              };
+            }
           }
         }
         if (continuation !== undefined) {

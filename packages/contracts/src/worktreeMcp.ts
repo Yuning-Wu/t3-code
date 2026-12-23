@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { GitRefName, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-/** Uses the managed worktree folder; handoff detaches the provider, ending this turn and resuming there next run. */
+/** Uses the managed worktree folder; keeps live Full-access sessions in place and detaches sandboxed ones to resume next run. */
 export const WorktreeMcpHandoffInput = Schema.Struct({
   branch: GitRefName,
   baseRef: Schema.optional(
@@ -24,7 +24,7 @@ export const WorktreeMcpHandoffInput = Schema.Struct({
   continuationPrompt: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
       description:
-        "Instructions for the next turn. Omit to continue the current task in the worktree.",
+        "Next-turn prompt when sandboxed modes restart. Ignored when staying live in place.",
     }),
   ),
 });

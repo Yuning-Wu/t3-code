@@ -10,10 +10,13 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   RunId,
+  type RuntimeMode,
   ThreadId,
   WorktreeMcpHandoffInput,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -82,6 +85,7 @@ const scope: McpInvocationContext.McpInvocationScope = {
 
 interface ThreadFixture {
   readonly linkOrigin?: OrchestrationV2ThreadProjection["thread"]["linkOrigin"];
+  readonly runtimeMode?: RuntimeMode;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
 }
@@ -261,7 +265,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
         projectId,
         title: "Worktree test thread",
         modelSelection: { instanceId: claudeInstanceId, model: "claude-test" },
-        runtimeMode: "full-access",
+        runtimeMode: thread.runtimeMode ?? "full-access",
         interactionMode: "default",
         branch: thread.branch ?? null,
         worktreePath: thread.worktreePath ?? null,
@@ -416,9 +420,71 @@ describe("t3_worktree_handoff", () => {
     });
   });
 
-  // regression: #22971 a separate send let the detach settle the run before its follow-up existed
-  it.effect("commits the continuation with the thread binding", () => {
+  it.effect("keeps a Full-access session live in place without scheduling a continuation", () => {
     const harness = makeHarness();
+    return Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const providerSessionId = ProviderSessionId.make("provider-session:live-in-place");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:session:live-in-place"),
+            type: "provider-session.attached",
+            threadId,
+            driver: claudeDriver,
+            providerInstanceId: claudeInstanceId,
+            occurredAt: now,
+            payload: {
+              id: providerSessionId,
+              driver: claudeDriver,
+              providerInstanceId: claudeInstanceId,
+              cwd: workspaceRoot,
+              model: null,
+              status: "ready",
+              capabilities: ClaudeProviderCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          },
+        ],
+      });
+
+      const result = yield* runHandoff(harness, {
+        branch: "feature/in-place",
+        continuationPrompt: "Ignored in place.",
+      });
+      expect(result.continuation).toEqual({ status: "skipped" });
+      expect(result.note).toContain("stayed live");
+      expect(result.note).toContain("/worktrees/project/feature/in-place");
+      expect(harness.dispatch).toHaveBeenCalledTimes(1);
+      expect(harness.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "thread.metadata.update",
+          worktreePath: "/worktrees/project/feature/in-place",
+          keepSession: true,
+        }),
+      );
+      expect(harness.dispatch.mock.calls[0]?.[0]).not.toHaveProperty("continuation");
+
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const projection = yield* projectionStore.getThreadRecords(threadId, [
+        "providerSessions",
+        "runs",
+      ]);
+      expect(projection.thread.worktreePath).toBe("/worktrees/project/feature/in-place");
+      expect(projection.thread.branch).toBe("feature/in-place");
+      expect(
+        projection.providerSessions.find((session) => session.id === providerSessionId)?.status,
+      ).toBe("ready");
+      expect(projection.runs).toHaveLength(1);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  // regression: #22971 a separate send let the detach settle the run before its follow-up existed
+  it.effect("commits the continuation with the thread binding below Full access", () => {
+    const harness = makeHarness({ thread: { runtimeMode: "auto" } });
     return Effect.gen(function* () {
       const result = yield* runHandoff(harness, {
         branch: "feature/continue",
@@ -433,7 +499,55 @@ describe("t3_worktree_handoff", () => {
           continuation: expect.objectContaining({ text: "Keep going." }),
         }),
       );
+      expect(harness.dispatch.mock.calls[0]?.[0]).not.toHaveProperty("keepSession");
     });
+  });
+
+  it.effect("still detaches a sandboxed live session even if keepSession is requested", () => {
+    const harness = makeHarness({ thread: { runtimeMode: "auto" } });
+    return Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const now = yield* DateTime.now;
+      const providerSessionId = ProviderSessionId.make("provider-session:sandboxed");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:session:sandboxed"),
+            type: "provider-session.attached",
+            threadId,
+            driver: claudeDriver,
+            providerInstanceId: claudeInstanceId,
+            occurredAt: now,
+            payload: {
+              id: providerSessionId,
+              driver: claudeDriver,
+              providerInstanceId: claudeInstanceId,
+              cwd: workspaceRoot,
+              model: null,
+              status: "ready",
+              capabilities: ClaudeProviderCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          },
+        ],
+      });
+
+      const dispatched = yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:keep-session-below-full"),
+        threadId,
+        branch: "feature/sandboxed",
+        worktreePath: "/worktrees/project/feature/sandboxed",
+        expectedWorktreePath: null,
+        keepSession: true,
+      });
+      expect(
+        dispatched.storedEvents.some(({ event }) => event.type === "provider-session.detached"),
+      ).toBe(true);
+    }).pipe(Effect.provide(harness.layer));
   });
 
   it.effect("fails when the thread is already attached to a worktree", () => {
