@@ -30,22 +30,31 @@ export function assertCommandOutputStreamingOutput(
   assert.include(command.output ?? "", "progress 100%");
 
   const streamed = result.commandOutput?.get(command.id);
-  assert.isDefined(streamed, "the running command must stream its output");
-  assert.isAbove(streamed?.chunks ?? 0, 0);
-  const liveText = streamed?.output.text ?? "";
-  const live = terminalOutputPlainText(liveText);
-  // Codex omits pre-yield command output; the recording has no delta or aggregatedOutput for line 1.
-  for (const line of ["stream line 2", "stream line 3", "stream line 4", "progress 100%"]) {
-    assert.include(live, line);
-  }
-  assert.include(liveText, "\u001b[0;32mstream line 2\u001b[0m");
-  assert.notInclude(live, "\u001b");
-  assert.notInclude(live, "progress 50%");
   const final = terminalOutputPlainText(normalizeTerminalOutput(command.output ?? "").text);
-  assert.isTrue(
-    final.trimEnd().endsWith(live.trimEnd()),
-    `the live tail must agree with the persisted final output: ${JSON.stringify({ final, live })}`,
-  );
+  // ClaudeTaskOutputTail needs a Unix uid to locate task files. Windows receives only the result.
+  if (transcript.provider === "claudeAgent" && process.getuid === undefined) {
+    assert.isUndefined(streamed);
+    assert.equal(
+      final.trimEnd(),
+      "stream line 1\nstream line 2\nstream line 3\nstream line 4\nprogress 100%",
+    );
+  } else {
+    assert.isDefined(streamed, "the running command must stream its output");
+    assert.isAbove(streamed?.chunks ?? 0, 0);
+    const liveText = streamed?.output.text ?? "";
+    const live = terminalOutputPlainText(liveText);
+    // Codex omits pre-yield command output; the recording has no delta or aggregatedOutput for line 1.
+    for (const line of ["stream line 2", "stream line 3", "stream line 4", "progress 100%"]) {
+      assert.include(live, line);
+    }
+    assert.include(liveText, "\u001b[0;32mstream line 2\u001b[0m");
+    assert.notInclude(live, "\u001b");
+    assert.notInclude(live, "progress 50%");
+    assert.isTrue(
+      final.trimEnd().endsWith(live.trimEnd()),
+      `the live tail must agree with the persisted final output: ${JSON.stringify({ final, live })}`,
+    );
+  }
   assert.notInclude(final, '"stdout"');
 
   const commandEvents = result.domainEvents.flatMap((event) =>

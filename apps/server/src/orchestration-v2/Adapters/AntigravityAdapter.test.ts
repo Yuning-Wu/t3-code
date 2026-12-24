@@ -35,6 +35,7 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { createTestLink } from "@t3tools/shared/testing/symlinks";
 import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
@@ -1193,11 +1194,13 @@ describe("AntigravityAdapter client file system", () => {
       }
 
       assert.isTrue(Exit.isFailure(yield* read(outsideFile).pipe(Effect.exit)));
-      const linkPath = path.join(workspace, "linked-secret.txt");
-      yield* fileSystem.symlink(outsideFile, linkPath);
+      const linkPath = yield* Effect.promise(() =>
+        createTestLink(outsideFile, path.join(workspace, "linked-secret.txt"), "file"),
+      );
       assert.isTrue(Exit.isFailure(yield* read(linkPath).pipe(Effect.exit)));
-      const insideLink = path.join(workspace, "inside-link.ts");
-      yield* fileSystem.symlink(insidePath, insideLink);
+      const insideLink = yield* Effect.promise(() =>
+        createTestLink(insidePath, path.join(workspace, "inside-link.ts"), "file"),
+      );
       assert.equal((yield* read(insideLink)).content, "inside");
       assert.equal((yield* read(path.join("src", "inside.ts"))).content, "inside");
       const dotDotFile = path.join(workspace, "..notes.txt");
@@ -1302,9 +1305,10 @@ describe("AntigravityAdapter workspace changes", () => {
         yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-links-" }),
         "linked",
       );
-      yield* fileSystem.symlink(linkTarget.folder, linkedFolder);
-      const escapingLink = path.join(added.folder, "escape.txt");
-      yield* fileSystem.symlink(unrelated.file, escapingLink);
+      yield* Effect.promise(() => createTestLink(linkTarget.folder, linkedFolder, "dir"));
+      const escapingLink = yield* Effect.promise(() =>
+        createTestLink(unrelated.file, path.join(added.folder, "escape.txt"), "file"),
+      );
 
       const workspacePolicy = (
         extraRoots: ReadonlyArray<string>,
