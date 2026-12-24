@@ -3412,6 +3412,85 @@ describe("AntigravityAdapter update_steps checklist", () => {
       );
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "continues an in-progress checklist when a reply omits tool calls, unless asking the user a question",
+    () =>
+      Effect.gen(function* () {
+        let promptCall = 0;
+        const agy = yield* openAgyHarness({
+          runtime: {
+            onPrompt: Effect.fn("updateStepsContinue.onPrompt")(function* (_p, _o, ctrl) {
+              const emitNorm = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              promptCall += 1;
+              if (promptCall === 1) {
+                yield* emitNorm(
+                  u.tc("steps-1", "Run update_steps", "other", "in_progress", {
+                    steps: [
+                      { title: "Audit Mac", status: "done" },
+                      { title: "Audit Windows", status: "in_progress" },
+                    ],
+                  }),
+                );
+                yield* emitNorm(u.tcu("steps-1", "completed"));
+                yield* ctrl.emitSessionUpdate(
+                  u.msg("Finished Mac audit; reading Windows details next."),
+                );
+                return END_TURN;
+              }
+              if (promptCall === 2) {
+                yield* ctrl.emitSessionUpdate(
+                  u.tc("cmd-1", "Audit Windows", "execute", "in_progress", { command: "dir" }),
+                );
+                yield* ctrl.emitSessionUpdate(u.tcu("cmd-1", "completed", { output: "ok" }));
+                yield* emitNorm(
+                  u.tc("steps-2", "Run update_steps", "other", "in_progress", {
+                    steps: [
+                      { title: "Audit Mac", status: "done" },
+                      { title: "Audit Windows", status: "done" },
+                    ],
+                  }),
+                );
+                yield* emitNorm(u.tcu("steps-2", "completed"));
+                yield* ctrl.emitSessionUpdate(u.msg("All hosts audited."));
+                return END_TURN;
+              }
+              yield* emitNorm(
+                u.tc("steps-3", "Run update_steps", "other", "in_progress", {
+                  steps: [{ title: "Delete retired backup", status: "in_progress" }],
+                }),
+              );
+              yield* emitNorm(u.tcu("steps-3", "completed"));
+              yield* ctrl.emitSessionUpdate(
+                u.msg("Should I also remove the retired backup directory?"),
+              );
+              return END_TURN;
+            }),
+          },
+        });
+
+        yield* agy.thread.turn("audit all hosts");
+        assert.equal(promptCall, 2);
+        assert.deepEqual(
+          agy.harness
+            .eventsOf("plan.updated")
+            .flatMap((e) =>
+              e.plan.kind === "todo_list" ? [e.plan.steps.map((s) => [s.text, s.status])] : [],
+            )
+            .at(-1),
+          [
+            ["Audit Mac", "completed"],
+            ["Audit Windows", "completed"],
+          ],
+        );
+
+        yield* agy.thread.turn("clean retired backup");
+        assert.equal(promptCall, 3);
+      }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter mid-turn restart recovery", () => {

@@ -497,6 +497,11 @@ export function makeAntigravityAcpAdapterFlavor(
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
     promptInactivityTimeout: "15 minutes",
     geminiPromptUsage: true,
+    unfinishedTodoContinuation: {
+      maxContinuations: 2,
+      prompt:
+        "Your checklist still has an in-progress step, and your previous response ended without a tool call. Continue executing the remaining steps now; if you are blocked or need a user decision, ask the user explicitly or update the step status before ending your turn.",
+    },
     ...(profileDirectory === undefined
       ? {}
       : {

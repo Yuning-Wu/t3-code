@@ -859,6 +859,31 @@ export interface AcpAdapterFlavor {
   readonly sessionCarriesPullRequestLinking?: (
     initializeResult: EffectAcpSchema.InitializeResponse,
   ) => boolean;
+  /**
+   * Auto-continues a settled prompt when a `todo_list` updated in this turn still has a `running`
+   * step and the closing reply does not ask the user a question.
+   */
+  readonly unfinishedTodoContinuation?: {
+    readonly prompt: string;
+    readonly maxContinuations: number;
+  };
+}
+
+function closingReplyAsksUserQuestion(text: string): boolean {
+  if (text.length === 0) return false;
+  const stripped = text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`]*`/g, " ")
+    .replace(/(?:https?|file):\/\/\S+/g, " ")
+    .trim();
+  if (stripped.length === 0) return false;
+  const lastParagraph =
+    stripped
+      .split(/\n\s*\n/)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0)
+      .at(-1) ?? "";
+  return /[?？]/.test(lastParagraph);
 }
 
 /**
@@ -2102,6 +2127,9 @@ interface ActiveAcpTurn {
   promptSequence: number;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
+  readonly touchedTodoPlans: Set<{ latest: OrchestrationV2PlanArtifact | null }>;
+  todoContinuationCount: number;
+  todoContinuationSnapshot: string | null;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
@@ -3614,6 +3642,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
         let scheduleDeferredFinalize: (context: ActiveAcpTurn) => Effect.Effect<void> = () =>
           Effect.void;
+        let tryContinueUnfinishedTodo: (
+          context: ActiveAcpTurn,
+          generation: number,
+        ) => Effect.Effect<boolean> = () => Effect.succeed(false);
         let scheduleUnsettledReplyVerification: (
           context: ActiveAcpTurn,
         ) => Effect.Effect<void> = () => Effect.void;
@@ -6938,6 +6970,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           planState.latest = plan;
           plans.set(update.nativePlanId, planState);
+          if (plan.kind === "todo_list") {
+            context.touchedTodoPlans.add(planState);
+          }
           const completed = plan.status === "completed" || plan.status === "superseded";
           const nodeKind = plan.kind === "todo_list" ? "todo_list" : "plan";
           yield* emitProviderEvent({
@@ -10585,6 +10620,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return;
             }
             const status = context.promptSettledStatus ?? "completed";
+            if (status === "completed") {
+              const runtimeGen = yield* Ref.get(runtimeCallbackGeneration);
+              if (yield* tryContinueUnfinishedTodo(context, runtimeGen)) return;
+            }
             yield* finalizeTurn(context, status);
           }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
@@ -11593,6 +11632,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     );
                     return;
                   }
+                  if (
+                    status === "completed" &&
+                    settle.compactSession === undefined &&
+                    (yield* tryContinueUnfinishedTodo(context, settle.generation))
+                  ) {
+                    return;
+                  }
                   yield* finalizeTurn(context, status);
                 }),
               ).pipe(
@@ -11913,6 +11959,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
               outcomeResumed: false,
+              touchedTodoPlans: new Set(),
+              todoContinuationCount: 0,
+              todoContinuationSnapshot: null,
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
@@ -12510,6 +12559,73 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               detail: `Provider turn ${turnInput.providerTurnId} ended before it could be steered.`,
             });
           }
+        });
+
+        tryContinueUnfinishedTodo = Effect.fn("AcpAdapter.tryContinueUnfinishedTodo")(function* (
+          context: ActiveAcpTurn,
+          generation: number,
+        ) {
+          const policy = flavor.unfinishedTodoContinuation;
+          if (
+            policy === undefined ||
+            context.interrupted ||
+            context.finalized ||
+            context.input.runtimePolicy?.interactionMode === "plan" ||
+            context.goalAction !== undefined ||
+            SLASH_COMMAND_PATTERN.test(context.input.message.text.trimStart()) ||
+            context.todoContinuationCount >= policy.maxContinuations ||
+            context.pendingPromptSteers.length > 0 ||
+            hasDeferredBackgroundWork(context) ||
+            (yield* Ref.get(pendingRuntimeRequests)).size > 0 ||
+            agentRequests.size > 0
+          ) {
+            return false;
+          }
+          const runningPlans = [...context.touchedTodoPlans].flatMap((entry) =>
+            entry.latest !== null &&
+            entry.latest.kind === "todo_list" &&
+            entry.latest.status === "active" &&
+            entry.latest.steps.some((step) => step.status === "running")
+              ? [entry.latest]
+              : [],
+          );
+          if (runningPlans.length === 0) return false;
+          const closingText = lastAssistantReply(context)?.text.trim() ?? "";
+          if (closingText.length === 0 && context.tools.size === 0) return false;
+          if (closingReplyAsksUserQuestion(closingText)) return false;
+          const progressSignature = [
+            String(context.tools.size),
+            ...runningPlans.map((plan) =>
+              plan.steps.map((step) => `${step.id}:${step.status}:${step.text}`).join("\u0001"),
+            ),
+          ].join("\u0000");
+          if (context.todoContinuationSnapshot === progressSignature) return false;
+          context.todoContinuationCount += 1;
+          context.todoContinuationSnapshot = progressSignature;
+          yield* closeTextStreams(context);
+          yield* steerWithPrompt(
+            {
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              providerThread: context.input.providerThread,
+              providerTurnId: context.providerTurnId,
+              message: { ...context.input.message, text: policy.prompt, attachments: [] },
+            },
+            false,
+          ).pipe(
+            Effect.catchCause(() =>
+              runRuntimeCallbackAtGeneration(
+                generation,
+                Effect.suspend(() =>
+                  context.finalized || context.interrupted
+                    ? Effect.void
+                    : finalizeTurn(context, "completed"),
+                ),
+              ),
+            ),
+            Effect.forkIn(sessionScope),
+          );
+          return true;
         });
 
         yield* Effect.addFinalizer(() =>
