@@ -11,7 +11,7 @@
 
 1. 按[分支与同步](.github/README.md#分支与同步)核对两个远端并获取各自的 `main`，记录双方提交。若目标上游提交已在 `origin/main` 历史中，跳过合并和构建。禁止重复调度或用镜像覆盖主分支。每日 04:30 由一台 Mac 的 launchd 运行已安装的脚本，仅在 Git 存在未合并路径时读取本机 T3 `settings.json` 中已启用的主力/备选/收藏 provider 顺序动态降级调用本机 AI（支持主流 CLI 与通用 ACP harness）处理冲突，避免硬编码或单一模型无额度成为阻塞点，不创建周期性 AI 任务。
 2. 从 `origin/main` 建独立工作区，预演后用 `git merge --no-ff --no-commit` 合并固定的上游提交。不要夹带本机未提交或未推送的工作。既检查冲突，也检查自动合并的定制文件。按功能逐处解决，不能整文件选一边。若影响产品取舍且意图不清，保留隔离现场，报告阻塞。
-3. 侧栏左上和独立页沿用上游 T3 Code 字标，Mac 个人版 Dock 保留可露希尔（本机 ~/.t3-fork/custom-icon.icns，不入库）。保留 Yo Workbench 应用身份、数据和登录隔离、菜单栏、归档快捷键、Chrome 安装与本规则。跟随上游修复和功能变更，移除已失效的权限说明。检查相对上游的完整差异，验证受影响功能，执行 `vp run check:changed`。合并提交必须包含双方历史。
+3. 侧栏左上和独立页沿用上游 T3 Code 字标，仓库项目、网页和桌面端使用仓库内的可露希尔图标。保留 Yo Workbench 应用身份、数据和登录隔离、菜单栏、归档快捷键、Chrome 安装与本规则。跟随上游修复和功能变更，移除已失效的权限说明。检查相对上游的完整差异，验证受影响功能，执行 `vp run check:changed`。合并提交必须包含双方历史。
 4. 通过后复核远端未变，正常推送到 `origin/main` 并核验提交。仅在安全时快进本机 `main`。定时任务遇到本机有改动时保留原工作区并报告待快进。汇报同步范围、冲突处理、测试及两端状态。只同步源码，不自动替换或重启正在运行的应用。
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.

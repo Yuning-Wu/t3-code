@@ -8,7 +8,7 @@
 
 如需把每日源码同步迁到这台 Mac，按[定时同步](../../../.github/README.md#定时同步)单独安装。Chrome 安装不会创建同步任务。
 
-迁移个人版时，另行将可露希尔原图恢复到 `~/.t3-fork/custom-icon.icns`（普通文件），再构建 Mac 目录版。打包时会在签名前嵌入应用图标。另将同一图案的透明 PNG 保存到 `~/.t3-fork/custom-icon.png`，应用就绪后会用它设置 macOS Dock 图标（避免添加底板），并在 macOS / Windows 桌面端启动页替代默认图标。Windows 窗口使用 `%USERPROFILE%\.t3-fork\custom-icon.ico`，快捷方式的图标也可指向该文件。图标只在个人设备之间传递，不提交到仓库。侧栏沿用 T3 Code 字标，应用身份和数据目录仍用 Yo Workbench。
+仓库已包含可露希尔图标，克隆后即可使用。需要本机覆盖时，可将对应文件放到 `~/.t3-fork/` 下。`custom-icon.icns` 用于 Mac 目录版打包，`custom-icon.png` 用于 Mac Dock 和 Mac / Windows 启动页，`custom-icon.ico` 用于 Windows 窗口和快捷方式。侧栏沿用 T3 Code 字标，应用身份和数据目录仍用 Yo Workbench。
 
 ## 1. 准备原生扩展
 
