@@ -36,6 +36,7 @@ import {
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
 } from "@t3tools/client-runtime/state/projects";
+import { supportsClientThreadHandoff } from "@t3tools/client-runtime/handoff-request";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
@@ -63,7 +64,11 @@ import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -732,6 +737,13 @@ export function AddProjectDestinationScreen() {
     setError(null);
     const finishHandoff = async (projectId: ProjectId) => {
       if (!handoff) return;
+      const relayViaClient =
+        supportsClientThreadHandoff(
+          appAtomRegistry.get(serverEnvironment.configValueAtom(handoff.environmentId)),
+        ) &&
+        supportsClientThreadHandoff(
+          appAtomRegistry.get(serverEnvironment.configValueAtom(environment.environmentId)),
+        );
       const result = await runAtomCommand(
         appAtomRegistry,
         threadHandoffEnvironment.start,
@@ -742,6 +754,7 @@ export function AddProjectDestinationScreen() {
             environmentId: environment.environmentId,
             projectId,
             ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
+            ...(relayViaClient ? { viaClient: true, label: environment.label } : {}),
           },
         },
         { reportFailure: false },

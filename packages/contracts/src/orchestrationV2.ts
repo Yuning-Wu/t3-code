@@ -213,6 +213,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     /** When the user accepted, as ISO text; a message after it keeps the thread here. */
     acceptedAt: Schema.optional(Schema.String),
+    viaClient: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
@@ -224,6 +225,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
     sentScratch: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+    viaClient: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),

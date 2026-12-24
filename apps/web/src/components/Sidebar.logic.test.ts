@@ -248,6 +248,18 @@ describe("resolveThreadStatusPill", () => {
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
   });
+
+  it("never recedes pending approval rows even when already read and unselected", () => {
+    const idleRow = {
+      isUnread: false,
+      isWoke: false,
+      isActive: false,
+      isSelected: false,
+    };
+    expect(shouldRecedeThreadListRow({ ...idleRow, status: "approval" })).toBe(false);
+    expect(shouldRecedeThreadListRow({ ...idleRow, status: "input" })).toBe(false);
+    expect(shouldRecedeThreadListRow({ ...idleRow, status: "ready" })).toBe(true);
+  });
 });
 
 function makeThread(overrides: ThreadFixtureOverrides = {}): Thread {

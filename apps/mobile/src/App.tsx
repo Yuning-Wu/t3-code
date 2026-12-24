@@ -28,7 +28,12 @@ import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet
 import * as Dialog from "./components/ui/Dialog";
 import { useAuth } from "@clerk/expo";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  subscribeClientThreadHandoffs,
+  subscribeMovedThreadDrafts,
+} from "@t3tools/client-runtime/state/peerLinks";
+import { connectedEnvironmentIdsAtom } from "./state/presentation";
+import { threadHandoffEnvironment } from "./state/threadHandoff";
 import { environmentCatalog } from "./connection/catalog";
 import { AccountSheetHost } from "./features/layout/account-presentation";
 import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
@@ -283,6 +288,13 @@ const appServiceDisposers = [
     threadRefsAtom: environmentThreadShells.threadRefsAtom,
     catalogValueAtom: environmentCatalog.catalogValueAtom,
     move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
+  }),
+  subscribeClientThreadHandoffs({
+    registry: appAtomRegistry,
+    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    connectedEnvironmentIdsAtom,
+    handoffEnvironment: threadHandoffEnvironment,
   }),
   installAppearanceRuntime(),
   installAgentThreadRowLayout(),

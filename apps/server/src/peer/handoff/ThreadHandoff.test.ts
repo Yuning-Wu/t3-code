@@ -17,6 +17,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -33,6 +34,7 @@ import { FetchHttpClient } from "effect/http";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
+import { createPendingAttachmentId, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -226,6 +228,10 @@ const serveBox = (
   descriptor = box,
 ) =>
   Effect.gen(function* () {
+    const tappedRef = yield* Ref.make<{
+      readonly handoffImport: HandoffImport.HandoffImport["Service"];
+      readonly config: ServerConfig.ServerConfig["Service"];
+    } | null>(null);
     const core = yield* Layer.mergeAll(
       ThreadImportService.layer.pipe(
         Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
@@ -270,12 +276,29 @@ const serveBox = (
       Layer.provide(layerBoxEnv),
       Layer.provide(FetchHttpClient.layer),
     );
+    const layerTappedHandoffImport = Layer.merge(
+      HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer)),
+      Layer.effectDiscard(
+        Effect.flatMap(ServerConfig.ServerConfig, (boxCfg) =>
+          Ref.update(tappedRef, (prev) => (prev === null ? null : { ...prev, config: boxCfg })),
+        ),
+      ),
+    ).pipe(
+      Layer.tap((ctx) =>
+        Effect.flatMap(ServerConfig.ServerConfig, (boxCfg) =>
+          Ref.set(tappedRef, {
+            handoffImport: Context.get(ctx, HandoffImport.HandoffImport),
+            config: boxCfg,
+          }),
+        ),
+      ),
+    );
     const tools = Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
-      Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
+      Layer.provide(layerTappedHandoffImport),
       Layer.provide(layerBoxSupport),
       Layer.provide(layerCore),
       Layer.provide(layerUploads),
@@ -287,6 +310,47 @@ const serveBox = (
     return {
       ...served,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      attachmentsDir: Ref.get(tappedRef).pipe(
+        Effect.flatMap((tapped) =>
+          tapped === null
+            ? Effect.die("missing tapped config")
+            : Effect.succeed(tapped.config.attachmentsDir),
+        ),
+      ),
+      recordUpload: (attachmentId: string, uploadOwner: string) =>
+        Ref.get(tappedRef).pipe(
+          Effect.flatMap((tapped) =>
+            tapped === null
+              ? Effect.die("missing HandoffImport")
+              : tapped.handoffImport.recordUpload(attachmentId, uploadOwner),
+          ),
+        ),
+      importFromClient: (
+        input: Parameters<HandoffImport.HandoffImport["Service"]["importFromClient"]>[0],
+        uploadOwner: string,
+      ) =>
+        Ref.get(tappedRef).pipe(
+          Effect.flatMap((tapped) =>
+            tapped === null
+              ? Effect.die("missing HandoffImport")
+              : tapped.handoffImport
+                  .importFromClient(input, uploadOwner)
+                  .pipe(
+                    Effect.provide(
+                      layerBoxSupport.pipe(
+                        Layer.provideMerge(layerCore),
+                        Layer.provide(
+                          ServerSecretStore.layer.pipe(
+                            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), stateDir)),
+                          ),
+                        ),
+                        Layer.provide(NodeServices.layer),
+                        Layer.provide(NodeCrypto.layer),
+                      ),
+                    ),
+                  ),
+          ),
+        ),
     };
   });
 
@@ -430,12 +494,30 @@ const makeLaptop = (
       Layer.fresh,
     );
     const here = yield* Layer.build(layerHere);
+    const laptopSigner = yield* AssetSigner.layer.pipe(
+      Layer.provide(Layer.succeedContext(core)),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.build,
+    );
+    const handoff = Context.get(here, ThreadHandoff.ThreadHandoff);
+    const config = Context.get(core, ServerConfig.ServerConfig);
     return {
       links: Context.get(linking, PeerLinks.PeerLinks),
       sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      projections: Context.get(core, ProjectionStore.ProjectionStoreV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
-      handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      config,
+      handoff,
+      exportPackage: (input: Parameters<typeof handoff.exportPackage>[0]) =>
+        handoff
+          .exportPackage(input)
+          .pipe(
+            Effect.provideService(ServerConfig.ServerConfig, config),
+            Effect.provide(Layer.succeedContext(laptopSigner)),
+          ),
+      completeHandoff: (input: Parameters<typeof handoff.complete>[0]) =>
+        handoff.complete(input).pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
     };
   });
 
@@ -587,6 +669,7 @@ it.live.each([
           {
             environmentId: box.environmentId,
             label: "Box",
+            access: "full-access",
             projectId: "project:box",
             reason: null,
           },
@@ -831,7 +914,12 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       );
       yield* seedThread(a, folder);
       // Link and move needs the transfer kind before the first machine is linked.
-      expect(yield* a.handoff.options(threadId)).toEqual({ scratch: true, options: [] });
+      expect(yield* a.handoff.options(threadId)).toEqual({
+        scratch: true,
+        options: [],
+        repositoryCanonicalKey: null,
+        notMovableReason: null,
+      });
       const checkout = path.join(scratch, "checkout");
       yield* fs.makeDirectory(checkout);
       yield* git(checkout, ["init", "--quiet", "--initial-branch=main"]);
@@ -841,7 +929,13 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       expect((yield* a.handoff.options(checkoutId)).scratch).toBe(false);
       yield* linkTo(a.links, b, "auto");
       expect((yield* a.handoff.options(threadId)).options).toEqual([
-        { environmentId: box.environmentId, label: "Box", projectId: null, reason: null },
+        {
+          environmentId: box.environmentId,
+          label: "Box",
+          access: "auto",
+          projectId: null,
+          reason: null,
+        },
       ]);
       const link = path.join(folder, "hardlink");
       yield* fs.link(path.join(folder, "results", "notes.md"), link);
@@ -863,7 +957,11 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       expect(there.thread.runtimeMode).toBe("auto");
       expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
       const cwd = there.thread.worktreePath!;
-      const destination = path.join(boxState, "scratch");
+      const platform = yield* HostProcess.Platform;
+      const destination =
+        platform === "darwin"
+          ? path.join(boxState, "scratch", "Documents", "Codex")
+          : path.join(boxState, "scratch");
       expect(path.dirname(cwd)).toBe(destination);
       expect(yield* fs.readDirectory(destination)).toEqual([path.basename(cwd)]);
       expect(yield* fs.readFileString(path.join(cwd, "results", "notes.md"))).toBe("# findings");
@@ -896,6 +994,7 @@ it.live("a thread outside git does not arrive without its files", () =>
         {
           environmentId: box.environmentId,
           label: "Box",
+          access: "full-access",
           projectId: null,
           reason: "This thread's folder is not a Git repository with a commit, so it cannot move.",
         },
@@ -1844,4 +1943,144 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       ).toContain(lastError);
     }),
   ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "surfaces a pending handoff_request as awaiting user input in shell snapshots and relays an unlinked move unfenced in full-access",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const releases = yield* Queue.unbounded<void>();
+        const a = yield* makeLaptop(laptopRepo, laptopTurns, Queue.take(releases));
+        yield* a.handoff.start_();
+
+        yield* createThread(a, laptopRepo);
+        yield* fileSystem.writeFileString(
+          path.join(laptopRepo, "app.ts"),
+          "export const version = 2;\n",
+        );
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:send:relay"),
+          threadId,
+          messageId: MessageId.make("message:relay"),
+          text: "Move this thread to ThinkBook.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* until(a.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
+        );
+
+        yield* a.handoff.propose(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: "test",
+            thread: {
+              threadId,
+              providerSessionId: "session",
+              providerInstanceId: modelSelection.instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+          },
+          { environmentId: box.environmentId, continuationPrompt: "CLIENT_RELAY_CONTINUE" },
+        );
+
+        const waitingShell = (yield* a.projections.getShellSnapshot()).threads.find(
+          (entry) => entry.id === threadId,
+        );
+        expect(waitingShell?.pendingRuntimeRequest).toMatchObject({
+          kind: "user_input",
+          blocking: true,
+          userOnly: true,
+        });
+
+        const card = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.find(
+          (item) => item.type === "handoff_request",
+        );
+        if (card === undefined) return yield* Effect.die("missing handoff_request card");
+
+        const started = yield* a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+          turnItemId: card.id,
+          viaClient: true,
+          label: "Box",
+        });
+        expect(started).toMatchObject({ state: "pending", viaClient: true });
+
+        const answeredShell = (yield* a.projections.getShellSnapshot()).threads.find(
+          (entry) => entry.id === threadId,
+        );
+        expect(answeredShell?.pendingRuntimeRequest ?? null).toBeNull();
+
+        yield* Queue.offer(releases, undefined);
+        const departing = yield* until(
+          a.orchestrator,
+          threadId,
+          (projection) => projection.thread.handoff?.state === "departing",
+        );
+        const handoffId = departing.thread.handoff?.handoffId;
+        if (handoffId === undefined) return yield* Effect.die("missing handoffId");
+
+        const exported = yield* a.exportPackage({ threadId, handoffId });
+        expect(exported.archive?.kind).toBe("bundle");
+        if (exported.archive === null || exported.importInput.bundle === undefined) {
+          return yield* Effect.die("expected git bundle archive");
+        }
+        const sourceArchivePath = resolveAttachmentPathById({
+          attachmentsDir: a.config.attachmentsDir,
+          attachmentId: exported.importInput.bundle.attachmentId,
+        });
+        if (sourceArchivePath === null) return yield* Effect.die("missing exported archive");
+
+        const destAttachmentId = createPendingAttachmentId("bundle");
+        const boxAttachmentsDir = yield* b.attachmentsDir;
+        yield* fileSystem.makeDirectory(boxAttachmentsDir, { recursive: true });
+        const destArchivePath = path.join(boxAttachmentsDir, `${destAttachmentId}.bundle`);
+        yield* fileSystem.copyFile(sourceArchivePath, destArchivePath);
+        yield* b.recordUpload(destAttachmentId, "ws:client-session");
+
+        const imported = yield* b.importFromClient(
+          {
+            ...exported.importInput,
+            bundle: { ...exported.importInput.bundle, attachmentId: destAttachmentId },
+          },
+          "ws:client-session",
+        );
+
+        yield* a.completeHandoff({
+          threadId,
+          handoffId,
+          destinationThreadId: imported.threadId,
+        });
+        const departed = yield* a.orchestrator.getThreadProjection(threadId);
+        expect(departed.thread.handoff).toMatchObject({
+          state: "departed",
+          threadId: imported.threadId,
+        });
+
+        const settledOnBox = yield* idle(b.orchestrator, imported.threadId);
+        expect(settledOnBox.thread.linkOrigin).toBeUndefined();
+        expect(settledOnBox.thread.runtimeMode).toBe("full-access");
+        expect(
+          settledOnBox.messages.some((message) => message.text.includes("CLIENT_RELAY_CONTINUE")),
+        ).toBe(true);
+        const boxFile = yield* fileSystem.readFileString(
+          path.join(settledOnBox.thread.worktreePath ?? boxRepo, "app.ts"),
+        );
+        expect(boxFile).toBe("export const version = 2;\n");
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );

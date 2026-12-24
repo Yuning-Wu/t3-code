@@ -4,6 +4,7 @@ import {
   handoffLinkCandidates,
   handoffRequestDisplay,
   type HandoffRequestItem,
+  type ResolvedThreadHandoffOption,
   handoffRequestTarget,
 } from "@t3tools/client-runtime/handoff-request";
 import {
@@ -36,7 +37,11 @@ import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks"
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
-import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
+import {
+  resolvedThreadHandoffOptions,
+  threadHandoffEnvironment,
+  useCanMoveThreads,
+} from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadHasQueuedMessages, useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useHandoffProject } from "./useHandoffProject";
@@ -79,7 +84,7 @@ function PendingHandoffRequest(props: {
   const { item } = props;
   const canMove = useCanMoveThreads(props.environmentId);
   const targets = useEnvironmentQuery(
-    threadHandoffEnvironment.options({
+    resolvedThreadHandoffOptions({
       environmentId: props.environmentId,
       input: { threadId: item.threadId },
     }),
@@ -133,16 +138,25 @@ function PendingHandoffRequest(props: {
     chosen?.projectChoices,
     item.id,
   );
-  const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
-    start({
+  const move = (
+    option: Pick<
+      ResolvedThreadHandoffOption,
+      "environmentId" | "label" | "projectId" | "viaClient"
+    >,
+    projectId?: ProjectId,
+  ) => {
+    const resolvedProjectId = projectId ?? option.projectId ?? undefined;
+    return start({
       environmentId: props.environmentId,
       input: {
         threadId: item.threadId,
-        environmentId,
+        environmentId: option.environmentId,
         turnItemId: item.id,
-        ...(projectId === undefined ? {} : { projectId }),
+        ...(resolvedProjectId === undefined ? {} : { projectId: resolvedProjectId }),
+        ...(option.viaClient ? { viaClient: true, label: option.label } : {}),
       },
     });
+  };
 
   const answer = async (
     key: "move" | "decline",
@@ -201,7 +215,10 @@ function PendingHandoffRequest(props: {
     if (project.clone) project.clone();
     else
       await answer("move", () =>
-        move(machine.environmentId, project.projectId ?? suggestedProject),
+        move(
+          { environmentId: machine.environmentId, label: machine.label, projectId: null },
+          project.projectId ?? suggestedProject,
+        ),
       );
   };
 
@@ -316,9 +333,7 @@ function PendingHandoffRequest(props: {
           if (toLink !== undefined) void linkAndMove(toLink);
           else if (project.clone) project.clone();
           else if (chosen !== undefined)
-            void answer("move", () =>
-              move(chosen.environmentId, project.projectId ?? suggestedProject),
-            );
+            void answer("move", () => move(chosen, project.projectId ?? suggestedProject));
         }}
       />
       <Button

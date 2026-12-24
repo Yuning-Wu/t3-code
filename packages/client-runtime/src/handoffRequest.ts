@@ -4,6 +4,10 @@ import type {
   AuthMcpClientAccess,
   EnvironmentId,
   OrchestrationV2TurnItem,
+  ProjectId,
+  ServerConfig,
+  ThreadHandoffOption,
+  ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
 
 import type { LinkableMachine } from "./linkRequest.ts";
@@ -12,6 +16,132 @@ export type HandoffRequestItem = Extract<
   OrchestrationV2TurnItem,
   { readonly type: "handoff_request" }
 >;
+
+export type ResolvedThreadHandoffOption = ThreadHandoffOption & {
+  readonly viaClient?: boolean;
+};
+
+export interface ClientHandoffDestinationProject {
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+}
+
+export interface ClientHandoffDestination {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly supportsClientHandoff: boolean;
+  readonly canOperate: boolean;
+  readonly projects: ReadonlyArray<ClientHandoffDestinationProject>;
+}
+
+export interface ServerThreadHandoffOptionsData {
+  readonly options: ReadonlyArray<ThreadHandoffOption>;
+  readonly scratch?: boolean | undefined;
+  readonly repositoryCanonicalKey?: string | null | undefined;
+  readonly notMovableReason?: string | null | undefined;
+}
+
+export const supportsClientThreadHandoff = (
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): boolean => config?.environment.capabilities.clientThreadHandoff === true;
+
+function buildClientDestinationOption(
+  destination: ClientHandoffDestination,
+  data: ServerThreadHandoffOptionsData,
+): ResolvedThreadHandoffOption {
+  const base = {
+    environmentId: destination.environmentId,
+    label: destination.label,
+    viaClient: true,
+  } as const;
+  if (data.notMovableReason != null) {
+    return { ...base, projectId: null, reason: data.notMovableReason };
+  }
+  if (data.scratch === true) {
+    return { ...base, projectId: null, reason: null };
+  }
+  const key = data.repositoryCanonicalKey ?? null;
+  if (key === null) {
+    return {
+      ...base,
+      projectId: null,
+      projectSelectionRequired: true,
+      reason: "Choose the destination project for this thread.",
+    };
+  }
+  const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
+  for (const project of destination.projects) {
+    if (project.repositoryIdentity?.canonicalKey === key) {
+      matchesById.set(project.id, {
+        id: project.id,
+        title: project.title,
+        workspaceRoot: project.workspaceRoot,
+      });
+    }
+  }
+  const matches = [...matchesById.values()];
+  if (matches.length === 1) {
+    return { ...base, projectId: matches[0]!.id, reason: null };
+  }
+  return {
+    ...base,
+    projectId: null,
+    projectSelectionRequired: true,
+    reason:
+      matches.length === 0
+        ? `No project there has this repository (${key}). Add it there first.`
+        : `Several projects there have this repository; pick one: ${matches.map((p) => p.title).join(", ")}.`,
+    ...(matches.length > 1 ? { projectChoices: matches } : {}),
+  };
+}
+
+/**
+ * Merges server-reported peer-link destinations with environments this client is directly
+ * connected to and authorized to operate, preferring client relay whenever the source lacks a
+ * reachable full-access peer link to that destination.
+ */
+export function resolveClientHandoffOptions(input: {
+  readonly sourceEnvironmentId: EnvironmentId;
+  readonly sourceSupportsClientHandoff: boolean;
+  readonly data: ServerThreadHandoffOptionsData;
+  readonly destinations: ReadonlyArray<ClientHandoffDestination>;
+}): ReadonlyArray<ResolvedThreadHandoffOption> {
+  if (!input.sourceSupportsClientHandoff) {
+    return input.data.options;
+  }
+  const eligibleById = new Map<EnvironmentId, ClientHandoffDestination>();
+  for (const destination of input.destinations) {
+    if (
+      destination.environmentId !== input.sourceEnvironmentId &&
+      destination.supportsClientHandoff &&
+      destination.canOperate
+    ) {
+      eligibleById.set(destination.environmentId, destination);
+    }
+  }
+  const seen = new Set<EnvironmentId>();
+  const resolved: Array<ResolvedThreadHandoffOption> = [];
+  for (const option of input.data.options) {
+    seen.add(option.environmentId);
+    const direct = eligibleById.get(option.environmentId);
+    const fullAccessHealthy =
+      option.access === "full-access" &&
+      (option.reason === null || option.projectSelectionRequired === true);
+    if (direct !== undefined && !fullAccessHealthy) {
+      resolved.push(buildClientDestinationOption(direct, input.data));
+    } else {
+      resolved.push(option);
+    }
+  }
+  for (const destination of eligibleById.values()) {
+    if (!seen.has(destination.environmentId)) {
+      resolved.push(buildClientDestinationOption(destination, input.data));
+    }
+  }
+  return resolved;
+}
 
 export type HandoffRequestDisplay =
   | { readonly kind: "pending" }

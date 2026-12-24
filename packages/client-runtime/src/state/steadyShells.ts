@@ -5,6 +5,7 @@ import type {
   ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -158,12 +159,18 @@ interface ShellView {
   readonly held: HeldRows | null;
 }
 
-/** The row asks the user for something, or its shown version did. Such a row never waits. */
-function asksUser(shown: ThreadShell | undefined, live: ThreadShell): boolean {
+function rowNeedsImmediateStatus(row: ThreadShell): boolean {
   return (
-    live.pendingRuntimeRequest !== null ||
-    (shown !== undefined && shown.pendingRuntimeRequest !== null)
+    row.pendingRuntimeRequest !== null ||
+    row.blockedOnThreadWait === true ||
+    (row.pendingGuestMessageCount ?? 0) > 0 ||
+    backgroundWorkNeedsUserAction(row.pendingBackgroundTasks ?? [])
   );
+}
+
+/** The row asks the user for something or changed wait state, or its shown version did. */
+function asksUser(shown: ThreadShell | undefined, live: ThreadShell): boolean {
+  return rowNeedsImmediateStatus(live) || (shown !== undefined && rowNeedsImmediateStatus(shown));
 }
 
 /**

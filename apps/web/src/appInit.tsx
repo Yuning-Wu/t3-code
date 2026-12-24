@@ -43,7 +43,10 @@ import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
+import { subscribeClientThreadHandoffs } from "@t3tools/client-runtime/state/peerLinks";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
+import { environmentSummaries } from "./state/presentation";
+import { threadHandoffEnvironment } from "./state/threadHandoff";
 import {
   getClientSettings,
   isClientSettingsHydrated,
@@ -337,6 +340,13 @@ export function startAppServices(): AppRouter {
     threadShellAtom: environmentThreadShells.quietThreadShellAtom,
     threadRefsAtom: environmentThreadShells.threadRefsAtom,
     catalogValueAtom: environmentCatalog.catalogValueAtom,
+  });
+  subscribeClientThreadHandoffs({
+    registry: appAtomRegistry,
+    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    connectedEnvironmentIdsAtom: environmentSummaries.connectedEnvironmentIdsAtom,
+    handoffEnvironment: threadHandoffEnvironment,
   });
   installIdleThreadPages();
   startMainAppLocationTracking(router);

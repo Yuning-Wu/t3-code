@@ -1,3 +1,4 @@
+import { supportsClientThreadHandoff } from "@t3tools/client-runtime/handoff-request";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { createThreadHandoffEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -6,18 +7,28 @@ import { Atom } from "effect/reactivity";
 import { createThreadDialog } from "../components/chat/threadOverlayRetention";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentPresentations } from "./presentation";
+import { environmentPresentations, environmentSummaries } from "./presentation";
+import { environmentProjects } from "./projects";
+import { serverEnvironment } from "./server";
 
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
-/** Whether `environmentId` offers links and this client may move its threads over one. */
+export const resolvedThreadHandoffOptions = threadHandoffEnvironment.resolvedOptions({
+  connectedEnvironmentIdsAtom: environmentSummaries.connectedEnvironmentIdsAtom,
+  identitiesAtom: environmentSummaries.identitiesAtom,
+  serverConfigAtom: serverEnvironment.configValueAtom,
+  projectsAtom: environmentProjects.projectsAtom,
+});
+
+/** Whether `environmentId` supports thread handoff and this client may move its threads. */
 export const canMoveThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make(
-    (get) =>
-      offersLinkedEnvironments(
-        get(environmentPresentations.serverConfigsAtom).get(environmentId),
-      ) && get(threadHandoffEnvironment.start.permissionAtom(environmentId)),
-  ).pipe(Atom.withLabel(`thread-handoff:available:${environmentId}`)),
+  Atom.make((get) => {
+    const config = get(environmentPresentations.serverConfigsAtom).get(environmentId);
+    return (
+      (offersLinkedEnvironments(config) || supportsClientThreadHandoff(config)) &&
+      get(threadHandoffEnvironment.start.permissionAtom(environmentId))
+    );
+  }).pipe(Atom.withLabel(`thread-handoff:available:${environmentId}`)),
 );
 
 export function readCanMoveThreads(environmentId: EnvironmentId): boolean {

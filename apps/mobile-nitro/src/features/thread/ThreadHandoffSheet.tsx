@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { ResolvedThreadHandoffOption } from "@t3tools/client-runtime/handoff-request";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -16,7 +17,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
+import { resolvedThreadHandoffOptions, threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { threadOutboxAtom } from "../../state/threadOutbox.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -40,7 +41,7 @@ export function ThreadHandoffSheet() {
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
   const { environmentId, threadId } = params;
   const targets = useAtomValue(
-    threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
+    resolvedThreadHandoffOptions({ environmentId, input: { threadId } }),
   );
   const targetsData = AsyncResult.getOrElse(targets, () => null);
   const targetsError =
@@ -55,10 +56,11 @@ export function ThreadHandoffSheet() {
     entries.some((entry) => entry.environmentId === environmentId && entry.threadId === threadId),
   );
 
-  const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
+  const choose = async (option: ResolvedThreadHandoffOption, projectId?: ProjectId) => {
     impactHaptic();
-    setStarting(target);
+    setStarting(option.environmentId);
     setError(null);
+    const resolvedProjectId = projectId ?? option.projectId ?? undefined;
     const result = await runAtomCommand(
       appAtomRegistry,
       threadHandoffEnvironment.start,
@@ -66,8 +68,9 @@ export function ThreadHandoffSheet() {
         environmentId,
         input: {
           threadId,
-          environmentId: target,
-          ...(projectId === undefined ? {} : { projectId }),
+          environmentId: option.environmentId,
+          ...(resolvedProjectId === undefined ? {} : { projectId: resolvedProjectId }),
+          ...(option.viaClient ? { viaClient: true, label: option.label } : {}),
         },
       },
       { reportFailure: false },
@@ -135,7 +138,7 @@ export function ThreadHandoffSheet() {
                 onPress={() => {
                   if (disabled) return;
                   if (option.projectSelectionRequired) setPicked(option.environmentId);
-                  else void choose(option.environmentId);
+                  else void choose(option);
                 }}
                 layout={{
                   flexDirection: "row",
@@ -168,7 +171,7 @@ export function ThreadHandoffSheet() {
         </GroupedSection>
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {needsProject && chosen !== undefined && (project.clone || project.projectId) ? (
         <Button
           label={project.clone ? m(msg("Add project and move")) : m(msg("Move"))}
           tone="primary"
@@ -176,7 +179,7 @@ export function ThreadHandoffSheet() {
           disabled={starting !== null || outboxWaiting}
           onPress={() => {
             if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
+            else void choose(chosen, project.projectId);
           }}
         />
       ) : null}

@@ -1,4 +1,5 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import type { ResolvedThreadHandoffOption } from "@t3tools/client-runtime/handoff-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -19,7 +20,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useEnvironmentQuery } from "../../state/query";
-import { threadHandoffEnvironment } from "../../state/threadHandoff";
+import { resolvedThreadHandoffOptions, threadHandoffEnvironment } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 
@@ -38,7 +39,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const targets = useEnvironmentQuery(
-    threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
+    resolvedThreadHandoffOptions({ environmentId, input: { threadId } }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId>();
@@ -48,13 +49,19 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const outboxWaiting = useQueuedThreadKeys().has(scopedThreadKey(environmentId, threadId));
   const close = () => navigation.goBack();
 
-  const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
+  const choose = async (option: ResolvedThreadHandoffOption, projectId?: ProjectId) => {
     void Haptics.selectionAsync();
-    setStarting(target);
+    setStarting(option.environmentId);
     setError(null);
+    const resolvedProjectId = projectId ?? option.projectId ?? undefined;
     const result = await start({
       environmentId,
-      input: { threadId, environmentId: target, ...(projectId === undefined ? {} : { projectId }) },
+      input: {
+        threadId,
+        environmentId: option.environmentId,
+        ...(resolvedProjectId === undefined ? {} : { projectId: resolvedProjectId }),
+        ...(option.viaClient ? { viaClient: true, label: option.label } : {}),
+      },
     });
     setStarting(null);
     if (result._tag === "Success") {
@@ -117,7 +124,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
               disabled={disabled}
               onPress={() => {
                 if (option.projectSelectionRequired) setPicked(option.environmentId);
-                else void choose(option.environmentId);
+                else void choose(option);
               }}
               className="border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
             >
@@ -134,14 +141,14 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         })
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {needsProject && chosen !== undefined && (project.clone || project.projectId) ? (
         <Button
           label={project.clone ? gt`Add project and move` : gt`Move`}
           tone="primary"
           disabled={starting !== null || outboxWaiting}
           onPress={() => {
             if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
+            else void choose(chosen, project.projectId);
           }}
         />
       ) : null}

@@ -23,6 +23,7 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
@@ -3540,6 +3541,7 @@ const layerWsRpc = (
         const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
         const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
         const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+        const handoffImport = yield* HandoffImport.HandoffImport;
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
@@ -4444,6 +4446,17 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadHandoff.start(input)),
             ),
+          [WS_METHODS.threadHandoffExport]: (input) =>
+            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+              Effect.andThen(threadHandoff.exportPackage(input)),
+            ),
+          [WS_METHODS.threadHandoffImport]: (input) =>
+            handoffImport.importFromClient(input, `ws:${currentSessionId}`),
+          [WS_METHODS.threadHandoffComplete]: (input) =>
+            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+              Effect.andThen(threadHandoff.complete(input)),
+              Effect.as({}),
+            ),
           [WS_METHODS.threadHandoffAdopt]: ({ threadId }) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
               Effect.andThen(threadHandoff.adopt(threadId)),
@@ -4810,7 +4823,12 @@ const layerWsRpc = (
                 layoutCommandApprovalWrites.set({ projectId: input.projectId, ...approval }),
               { discard: true },
             ).pipe(Effect.andThen(taskFolders.layoutCommands(input.projectId))),
-          [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
+          [WS_METHODS.attachmentsCreateUploadUrl]: (input) =>
+            issueAttachmentUploadUrl(input).pipe(
+              Effect.tap((minted) =>
+                handoffImport.recordUpload(minted.attachmentId, `ws:${currentSessionId}`),
+              ),
+            ),
           [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
           [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
           [WS_METHODS.agentSessionsImport]: (input) =>
@@ -5295,6 +5313,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const handoffImport = yield* HandoffImport.HandoffImport;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5345,6 +5364,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(Layer.succeed(HandoffImport.HandoffImport, handoffImport)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

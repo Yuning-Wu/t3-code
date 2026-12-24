@@ -44,6 +44,30 @@ export function turnItemUpdateCanEndBackgroundWork(
   return BACKGROUND_TURN_ITEM_TYPES.has(item.type) && !isOrchestrationV2WorkActive(item.status);
 }
 
+const T3_TOOL_CALL_PROXY_PATTERN = /^(?:(?:mcp[-_]{1,2})?t3[-_ ]?code(?:__|[-_.:/ ]))?tool_call$/iu;
+
+function resolveWaitDynamicTool(
+  toolName: string | null,
+  input: unknown,
+): { readonly tool: string | null; readonly input: unknown; readonly rawName: string } {
+  if (toolName === null) {
+    return { tool: null, input, rawName: "" };
+  }
+  if (
+    T3_TOOL_CALL_PROXY_PATTERN.test(toolName) &&
+    Predicate.isObject(input) &&
+    typeof Reflect.get(input, "name") === "string"
+  ) {
+    const innerName = String(Reflect.get(input, "name"));
+    return {
+      tool: resolveT3McpToolId(innerName),
+      input: Reflect.get(input, "arguments"),
+      rawName: innerName,
+    };
+  }
+  return { tool: resolveT3McpToolId(toolName), input, rawName: toolName };
+}
+
 export function deriveBlockedOnThreadWait(input: {
   readonly activeRun: Pick<OrchestrationV2Run, "id" | "status"> | null;
   readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
@@ -60,14 +84,19 @@ export function deriveBlockedOnThreadWait(input: {
     ) {
       continue;
     }
+    if (item.type === "subagent") {
+      hasWait = true;
+      continue;
+    }
     if (item.type !== "dynamic_tool") return false;
-    const tool = resolveT3McpToolId(item.toolName);
+    const resolved = resolveWaitDynamicTool(item.toolName, item.input);
     if (
-      tool !== "t3_thread_wait" &&
+      resolved.tool !== "t3_thread_wait" &&
+      resolved.rawName !== "schedule" &&
       !(
-        tool === "delegate_task" &&
-        Predicate.isObject(item.input) &&
-        Reflect.get(item.input, "mode") === "wait"
+        resolved.tool === "delegate_task" &&
+        Predicate.isObject(resolved.input) &&
+        Reflect.get(resolved.input, "mode") === "wait"
       )
     ) {
       return false;

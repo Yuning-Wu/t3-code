@@ -193,7 +193,8 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         {title}
       </Text>
       {detail === null ? null : <Text className="text-sm text-foreground-secondary">{detail}</Text>}
-      {handoff.state === "pending" ? (
+      {handoff.state === "pending" ||
+      (handoff.state === "departing" && handoff.viaClient === true) ? (
         <Button
           label={gt`Keep it here`}
           size="compact"

@@ -13576,13 +13576,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }) {
       const { turnItems } = yield* projectionStore
         .getThreadRecords(input.threadId, ["turnItems"], {
-          turnItemTypes: ["link_request"],
+          turnItemTypes: ["link_request", "handoff_request"],
           turnItemStatuses: ["waiting"],
           messageRoles: [],
         })
         .pipe(mapDispatchError(input.command));
       for (const item of turnItems) {
-        if (item.type !== "link_request" || item.linkStatus !== "pending") continue;
+        if (
+          (item.type !== "link_request" || item.linkStatus !== "pending") &&
+          (item.type !== "handoff_request" || item.handoffStatus !== "pending")
+        )
+          continue;
         yield* emit(
           input.events,
           input.command,
@@ -13592,13 +13596,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(item.runId === null ? {} : { runId: item.runId }),
           ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
           occurredAt: input.now,
-          payload: {
-            ...item,
-            status: "cancelled",
-            linkStatus: "cancelled",
-            completedAt: input.now,
-            updatedAt: input.now,
-          },
+          payload:
+            item.type === "link_request"
+              ? {
+                  ...item,
+                  status: "cancelled",
+                  linkStatus: "cancelled",
+                  completedAt: input.now,
+                  updatedAt: input.now,
+                }
+              : {
+                  ...item,
+                  status: "cancelled",
+                  handoffStatus: "cancelled",
+                  completedAt: input.now,
+                  updatedAt: input.now,
+                },
         });
       }
     },

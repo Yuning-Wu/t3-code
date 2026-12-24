@@ -227,7 +227,8 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
           {detail}
         </Text>
       )}
-      {handoff.state === "pending" ? (
+      {handoff.state === "pending" ||
+      (handoff.state === "departing" && handoff.viaClient === true) ? (
         <Button
           label={cancelling ? m(msg("Cancelling…")) : m(msg("Keep it here"))}
           compact

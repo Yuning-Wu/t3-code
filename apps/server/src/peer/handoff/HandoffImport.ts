@@ -1,9 +1,12 @@
 import {
   OrchestratorMcpFailure,
+  ThreadHandoffError,
   type OrchestratorMcpThreadImportInput,
+  type OrchestratorMcpThreadImportResult,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -20,8 +23,12 @@ import {
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
-import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
+import { resolveRuntimeMode, runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
+import * as OrchestrationMcp from "../../mcp/OrchestratorMcpService.ts";
+import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -33,6 +40,7 @@ export const UPLOAD_OWNER_REFUSAL = "Only the caller that prepared a pending upl
 export class HandoffImport extends Context.Service<
   HandoffImport,
   {
+    readonly recordUpload: (attachmentId: string, uploadOwner: string) => Effect.Effect<void>;
     readonly destination: (
       input: OrchestratorMcpThreadImportInput,
       uploadOwner: string,
@@ -55,6 +63,17 @@ export class HandoffImport extends Context.Service<
       readonly bundle: NonNullable<OrchestratorMcpThreadImportInput["bundle"]>;
       readonly subagentBranches?: OrchestratorMcpThreadImportInput["subagentBranches"];
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
+    readonly importFromClient: (
+      input: OrchestratorMcpThreadImportInput,
+      uploadOwner: string,
+    ) => Effect.Effect<
+      OrchestratorMcpThreadImportResult,
+      ThreadHandoffError,
+      | ManagedProjectFolders.ManagedProjectFolders
+      | ProjectService.ProjectService
+      | ProviderRegistry.ProviderRegistry
+      | ThreadImportService.ThreadImportService
+    >;
   }
 >()("t3/peer/handoff/HandoffImport") {}
 
@@ -234,7 +253,123 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.tapError(() => cleanupPendingUpload));
   });
 
-  return HandoffImport.of({ applyBundle, destination });
+  const recordUpload: HandoffImport["Service"]["recordUpload"] = (attachmentId, uploadOwner) =>
+    uploadOwners.record(attachmentId, uploadOwner);
+
+  const importFromClient: HandoffImport["Service"]["importFromClient"] = Effect.fn(
+    "HandoffImport.importFromClient",
+  )(function* (input, uploadOwner) {
+    if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt)))) {
+      return yield* new ThreadHandoffError({
+        reason: "refused",
+        message: "Every message needs a createdAt that is a date.",
+      });
+    }
+    if (input.worktreePath !== undefined) {
+      return yield* new ThreadHandoffError({
+        reason: "refused",
+        message: "Client thread handoff prepares its own checkout; omit worktreePath.",
+      });
+    }
+    if (input.subagentBranches?.length && input.bundle === undefined) {
+      return yield* new ThreadHandoffError({
+        reason: "refused",
+        message: "Subagent branches require a Git bundle.",
+      });
+    }
+    const toHandoffError = (error: OrchestratorMcpFailure) =>
+      new ThreadHandoffError({
+        reason: error.code === "invalid_request" ? "refused" : "failed",
+        message: error.message,
+        cause: error,
+      });
+    const { projectId, workspace: scratch } = yield* destination(input, uploadOwner).pipe(
+      Effect.mapError(toHandoffError),
+    );
+    const projects = yield* ProjectService.ProjectService;
+    const project = yield* projects.getById(projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.mapError(
+        (cause) =>
+          new ThreadHandoffError({
+            reason: "failed",
+            message: "Could not read destination projects.",
+            cause,
+          }),
+      ),
+    );
+    if (project === undefined) {
+      return yield* new ThreadHandoffError({
+        reason: "project_required",
+        message: "The destination project was not found.",
+      });
+    }
+    const currentSettings = yield* settings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ThreadHandoffError({
+            reason: "failed",
+            message: "Could not read server settings.",
+            cause,
+          }),
+      ),
+    );
+    const maxRuntimeMode = settings.managedPolicy?.limits?.maxRuntimeMode;
+    const requestedMode = input.runtimeMode ?? "full-access";
+    const ceilingMode =
+      maxRuntimeMode !== undefined &&
+      runtimeModeRank(requestedMode) > runtimeModeRank(maxRuntimeMode)
+        ? maxRuntimeMode
+        : requestedMode;
+    const registry = yield* ProviderRegistry.ProviderRegistry;
+    const providers = yield* registry.getProviders;
+    const provider = OrchestrationMcp.withWorkspaceModels(providers, project.workspaceRoot).find(
+      (candidate) => candidate.instanceId === input.modelSelection.instanceId,
+    );
+    const offeredMode = yield* resolveRuntimeMode(ceilingMode, undefined, {
+      modelSelection: input.modelSelection,
+      supportedRuntimeModes: provider?.supportedRuntimeModes,
+    }).pipe(Effect.mapError(toHandoffError));
+    const imports = yield* ThreadImportService.ThreadImportService;
+    const bundle = input.bundle;
+    const workspace =
+      bundle === undefined
+        ? scratch
+        : () =>
+            applyBundle({
+              projectId,
+              repoRoot: project.workspaceRoot,
+              handoffId: input.source.handoffId,
+              fenced: false,
+              bundle,
+              subagentBranches: input.subagentBranches,
+              uploadOwner,
+            });
+    const { group, ...moved } = input;
+    return yield* imports
+      .importThread({
+        ...moved,
+        projectId,
+        ...(currentSettings.threadGroupsEnabled && group !== undefined ? { group } : {}),
+        runtimeMode: offeredMode,
+        interactionMode: input.interactionMode ?? "default",
+        linkOrigin: undefined,
+        ...(workspace === undefined ? {} : { workspace }),
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          error._tag === "OrchestratorMcpFailure"
+            ? toHandoffError(error)
+            : new ThreadHandoffError({
+                reason: "failed",
+                message: error.message,
+                cause: error,
+              }),
+        ),
+      );
+  });
+
+  return HandoffImport.of({ applyBundle, destination, importFromClient, recordUpload });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(

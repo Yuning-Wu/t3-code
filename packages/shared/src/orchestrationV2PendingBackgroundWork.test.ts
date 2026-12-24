@@ -3,6 +3,7 @@ import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkHoldsQueue,
+  deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
   monitorHoldsWakeCompletion,
@@ -696,5 +697,102 @@ describe("deriveRunningSubagentCount", () => {
         ],
       }),
     ).toBe(1);
+  });
+});
+
+describe("deriveBlockedOnThreadWait", () => {
+  const activeRun = { id: "run-1" as never, status: "running" as const };
+
+  it("detects t3_thread_wait and synchronous delegate_task through ACP tool_call proxies", () => {
+    expect(
+      deriveBlockedOnThreadWait({
+        activeRun,
+        turnItems: [
+          {
+            id: "wait-proxy" as never,
+            runId: "run-1" as never,
+            type: "dynamic_tool",
+            status: "running",
+            toolName: "mcp_t3-code_tool_call",
+            input: { name: "t3_thread_wait", arguments: { threadId: "thread-2" } },
+          } as never,
+        ],
+      }),
+    ).toBe(true);
+
+    expect(
+      deriveBlockedOnThreadWait({
+        activeRun,
+        turnItems: [
+          {
+            id: "delegate-wait-proxy" as never,
+            runId: "run-1" as never,
+            type: "dynamic_tool",
+            status: "running",
+            toolName: "tool_call",
+            input: { name: "delegate_task", arguments: { task: "audit", mode: "wait" } },
+          } as never,
+        ],
+      }),
+    ).toBe(true);
+
+    expect(
+      deriveBlockedOnThreadWait({
+        activeRun,
+        turnItems: [
+          {
+            id: "delegate-async-proxy" as never,
+            runId: "run-1" as never,
+            type: "dynamic_tool",
+            status: "running",
+            toolName: "tool_call",
+            input: { name: "delegate_task", arguments: { task: "audit", mode: "async" } },
+          } as never,
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it("detects schedule timers and provider-native subagents unless foreground work is also running", () => {
+    expect(
+      deriveBlockedOnThreadWait({
+        activeRun,
+        turnItems: [
+          {
+            id: "timer-1" as never,
+            runId: "run-1" as never,
+            type: "dynamic_tool",
+            status: "running",
+            toolName: "schedule",
+            input: { DurationSeconds: 30, Prompt: "wake" },
+          } as never,
+        ],
+      }),
+    ).toBe(true);
+
+    const nativeSubagent = {
+      id: "sub-native" as never,
+      runId: "run-1" as never,
+      type: "subagent" as const,
+      status: "running" as const,
+      origin: "provider_native" as const,
+    } as never;
+    expect(deriveBlockedOnThreadWait({ activeRun, turnItems: [nativeSubagent] })).toBe(true);
+
+    expect(
+      deriveBlockedOnThreadWait({
+        activeRun,
+        turnItems: [
+          nativeSubagent,
+          {
+            id: "cmd-1" as never,
+            runId: "run-1" as never,
+            type: "command_execution",
+            status: "running",
+            title: "vp test",
+          } as never,
+        ],
+      }),
+    ).toBe(false);
   });
 });

@@ -5,6 +5,7 @@ import {
   handoffLinkCandidates,
   handoffRequestDisplay,
   type HandoffRequestItem,
+  type ResolvedThreadHandoffOption,
   handoffRequestTarget,
 } from "@t3tools/client-runtime/handoff-request";
 import {
@@ -35,6 +36,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import {
   mintPairingCodeOn,
   peerLinkEnvironment,
+  resolvedThreadHandoffOptions,
   threadHandoffEnvironment,
   useCanMoveThreads,
   useLinkableMachines,
@@ -123,7 +125,7 @@ function PendingHandoffRequest(props: {
   const m = useMessages();
   const { item } = props;
   const canMove = useCanMoveThreads(props.environmentId);
-  const optionsAtom = threadHandoffEnvironment.options({
+  const optionsAtom = resolvedThreadHandoffOptions({
     environmentId: props.environmentId,
     input: { threadId: item.threadId },
   });
@@ -175,21 +177,30 @@ function PendingHandoffRequest(props: {
     item.id,
   );
 
-  const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
-    runAtomCommand(
+  const move = (
+    option: Pick<
+      ResolvedThreadHandoffOption,
+      "environmentId" | "label" | "projectId" | "viaClient"
+    >,
+    projectId?: ProjectId,
+  ) => {
+    const resolvedProjectId = projectId ?? option.projectId ?? undefined;
+    return runAtomCommand(
       appAtomRegistry,
       threadHandoffEnvironment.start,
       {
         environmentId: props.environmentId,
         input: {
           threadId: item.threadId,
-          environmentId,
+          environmentId: option.environmentId,
           turnItemId: item.id,
-          ...(projectId === undefined ? {} : { projectId }),
+          ...(resolvedProjectId === undefined ? {} : { projectId: resolvedProjectId }),
+          ...(option.viaClient ? { viaClient: true, label: option.label } : {}),
         },
       },
       { reportFailure: false },
     );
+  };
 
   const answer = async (
     key: "move" | "decline",
@@ -257,7 +268,10 @@ function PendingHandoffRequest(props: {
     if (project.clone) project.clone();
     else {
       await answer("move", () =>
-        move(machine.environmentId, project.projectId ?? suggestedProject),
+        move(
+          { environmentId: machine.environmentId, label: machine.label, projectId: null },
+          project.projectId ?? suggestedProject,
+        ),
       );
     }
   };
@@ -380,9 +394,7 @@ function PendingHandoffRequest(props: {
           if (toLink !== undefined) void linkAndMove(toLink);
           else if (project.clone) project.clone();
           else if (chosen !== undefined) {
-            void answer("move", () =>
-              move(chosen.environmentId, project.projectId ?? suggestedProject),
-            );
+            void answer("move", () => move(chosen, project.projectId ?? suggestedProject));
           }
         }}
       />

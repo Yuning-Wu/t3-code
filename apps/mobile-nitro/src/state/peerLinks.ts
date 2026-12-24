@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { supportsClientThreadHandoff } from "@t3tools/client-runtime/handoff-request";
 import {
   linkableMachines,
   type LinkableMachine,
@@ -11,6 +12,7 @@ import {
 import {
   createPeerLinkEnvironmentAtoms,
   createThreadHandoffEnvironmentAtoms,
+  subscribeClientThreadHandoffs,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { createPeerPairingCodeCommand } from "@t3tools/client-runtime/state/peerPairingCode";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -28,29 +30,50 @@ import {
   reachesEnvironment,
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentServerConfigsAtom } from "./threadList.ts";
+import { serverEnvironment } from "./server.ts";
+import {
+  connectedEnvironmentIdsAtom,
+  environmentIdentitiesAtom,
+  environmentServerConfigsAtom,
+} from "./threadList.ts";
+import { environmentProjects, environmentThreadShells } from "./threads.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
+
+export const resolvedThreadHandoffOptions = threadHandoffEnvironment.resolvedOptions({
+  connectedEnvironmentIdsAtom,
+  identitiesAtom: environmentIdentitiesAtom,
+  serverConfigAtom: serverEnvironment.configValueAtom,
+  projectsAtom: environmentProjects.projectsAtom,
+});
+
+export function installClientThreadHandoffs(): () => void {
+  return subscribeClientThreadHandoffs({
+    registry: appAtomRegistry,
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+    connectedEnvironmentIdsAtom,
+    handoffEnvironment: threadHandoffEnvironment,
+  });
+}
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);
 
 const NO_LINKS = Atom.make(AsyncResult.initial<{ readonly links: ReadonlyArray<never> }>());
 const NO_PERMISSION = Atom.make(false);
 
-/** Whether `environmentId` offers links and this app may move its threads over one. */
+/** Whether `environmentId` supports thread handoff and this app may move its threads. */
 export function useCanMoveThreads(environmentId: EnvironmentId | null): boolean {
   const permitted = useAtomValue(
     environmentId === null
       ? NO_PERMISSION
       : threadHandoffEnvironment.start.permissionAtom(environmentId),
   );
-  return useAtomValue(
-    environmentServerConfigsAtom,
-    (configs) =>
-      permitted &&
-      offersLinkedEnvironments(environmentId === null ? undefined : configs.get(environmentId)),
-  );
+  return useAtomValue(environmentServerConfigsAtom, (configs) => {
+    const config = environmentId === null ? undefined : configs.get(environmentId);
+    return permitted && (offersLinkedEnvironments(config) || supportsClientThreadHandoff(config));
+  });
 }
 
 /** apps/mobile's useLinkableMachines: the user's other machines, Connect-only ones included. */

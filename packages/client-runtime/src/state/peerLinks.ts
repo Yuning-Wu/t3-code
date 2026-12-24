@@ -7,15 +7,34 @@ import {
   type PeerLinkThreadInput,
   type ScopedThreadRef,
   type ServerConfig,
+  ThreadHandoffError,
+  type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
-import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentRegistry } from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import {
+  type ClientHandoffDestinationProject,
+  type ResolvedThreadHandoffOption,
+  type ServerThreadHandoffOptionsData,
+  resolveClientHandoffOptions,
+  supportsClientThreadHandoff,
+} from "../handoffRequest.ts";
+import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import {
   lazyScopedThreadKeySet,
   parseScopedThreadKey,
@@ -30,6 +49,7 @@ import { request, subscribe } from "../rpc/client.ts";
 import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import {
+  createEnvironmentCommand,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   followStreamInEnvironment,
@@ -189,7 +209,17 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
   };
 }
 
-/** Moving threads to linked environments, as one environment's server does it. */
+const isApplicationHandoffFailure = (
+  error: unknown,
+): error is { readonly _tag: "ThreadHandoffError"; readonly message: string } =>
+  typeof error === "object" &&
+  error !== null &&
+  "_tag" in error &&
+  error._tag === "ThreadHandoffError" &&
+  "message" in error &&
+  typeof error.message === "string";
+
+/** Moving threads to linked or client-connected environments. */
 export function createThreadHandoffEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -205,21 +235,302 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
     tag: WS_METHODS.threadHandoffAdopt,
     concurrency: sameThread,
   });
+  const options = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:thread-handoff:options",
+    tag: WS_METHODS.threadHandoffOptions,
+    // Each read asks every linked environment for a matching project.
+    staleTimeMs: 15_000,
+  });
+  const exportPackage = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:thread-handoff:export",
+    tag: WS_METHODS.threadHandoffExport,
+  });
+  const importThread = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:thread-handoff:import",
+    tag: WS_METHODS.threadHandoffImport,
+  });
+  const complete = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:thread-handoff:complete",
+    tag: WS_METHODS.threadHandoffComplete,
+  });
+  const createUploadUrl = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:thread-handoff:create-upload-url",
+    tag: WS_METHODS.attachmentsCreateUploadUrl,
+  });
+
+  const inFlightClientRelays = new Set<string>();
+  const readHttpBaseUrl = createEnvironmentCommand(runtime, {
+    label: "environment-data:thread-handoff:http-base-url",
+    execute: () =>
+      Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, (supervisor) =>
+        SubscriptionRef.get(supervisor.prepared),
+      ).pipe(Effect.map((prepared) => Option.getOrNull(prepared)?.httpBaseUrl ?? null)),
+  });
+
+  const relayClientHandoff = (
+    registry: AtomRegistry.AtomRegistry,
+    input: {
+      readonly sourceEnvironmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly handoffId: string;
+      readonly destinationEnvironmentId: EnvironmentId;
+    },
+  ): Effect.Effect<void> => {
+    const relayKey = `${input.sourceEnvironmentId}:${input.threadId}:${input.handoffId}`;
+    if (inFlightClientRelays.has(relayKey)) return Effect.void;
+    return Effect.suspend(() => {
+      inFlightClientRelays.add(relayKey);
+      return Effect.gen(function* () {
+        const exported = yield* Effect.exit(
+          exportPackage.run(registry, {
+            environmentId: input.sourceEnvironmentId,
+            input: { threadId: input.threadId, handoffId: input.handoffId },
+          }),
+        );
+        if (Exit.isFailure(exported)) {
+          const failure = Cause.squash(exported.cause);
+          if (isApplicationHandoffFailure(failure)) {
+            yield* complete
+              .run(registry, {
+                environmentId: input.sourceEnvironmentId,
+                input: {
+                  threadId: input.threadId,
+                  handoffId: input.handoffId,
+                  failure: failure.message,
+                },
+              })
+              .pipe(Effect.ignore);
+          }
+          return;
+        }
+
+        let uploadedAttachmentId: string | undefined;
+        const archive = exported.value.archive;
+        if (archive !== null) {
+          const [sourceBase, destBase] = yield* Effect.all([
+            readHttpBaseUrl
+              .run(registry, { environmentId: input.sourceEnvironmentId, input: undefined })
+              .pipe(Effect.orElseSucceed(() => null)),
+            readHttpBaseUrl
+              .run(registry, { environmentId: input.destinationEnvironmentId, input: undefined })
+              .pipe(Effect.orElseSucceed(() => null)),
+          ]);
+          if (!sourceBase || !destBase) return;
+          const downloadUrl = resolveAssetUrl(sourceBase, archive.relativeUrl);
+          if (!downloadUrl) return;
+          const bytes = yield* Effect.gen(function* () {
+            const client = yield* HttpClient.HttpClient;
+            const response = yield* client.get(downloadUrl);
+            if (response.status < 200 || response.status >= 300) {
+              return yield* new ThreadHandoffError({
+                reason: "failed",
+                message: `Could not download handoff package (HTTP ${response.status}).`,
+              });
+            }
+            const buffer = yield* response.arrayBuffer;
+            return new Uint8Array(buffer);
+          }).pipe(Effect.provide(FetchHttpClient.layer), Effect.option);
+          if (Option.isNone(bytes)) return;
+
+          const minted = yield* Effect.exit(
+            createUploadUrl.run(registry, {
+              environmentId: input.destinationEnvironmentId,
+              input: {
+                type: "file",
+                name: archive.fileName,
+                mimeType: archive.mimeType,
+                sizeBytes: bytes.value.byteLength,
+              },
+            }),
+          );
+          if (Exit.isFailure(minted)) return;
+          const uploadUrl = resolveAssetUrl(destBase, minted.value.relativeUrl);
+          if (!uploadUrl) return;
+          const uploaded = yield* Effect.gen(function* () {
+            const client = yield* HttpClient.HttpClient;
+            const response = yield* client.execute(
+              HttpClientRequest.post(uploadUrl).pipe(
+                HttpClientRequest.setBody(HttpBody.uint8Array(bytes.value, archive.mimeType)),
+              ),
+            );
+            if (response.status < 200 || response.status >= 300) {
+              const detail = (yield* response.text.pipe(Effect.orElseSucceed(() => ""))).trim();
+              return yield* new ThreadHandoffError({
+                reason: "failed",
+                message: `Destination refused handoff upload (HTTP ${response.status})${detail === "" ? "." : `: ${detail.slice(0, 300)}`}`,
+              });
+            }
+            return minted.value.attachmentId;
+          }).pipe(Effect.provide(FetchHttpClient.layer), Effect.result);
+          if (uploaded._tag === "Failure") {
+            if (isApplicationHandoffFailure(uploaded.failure)) {
+              yield* complete
+                .run(registry, {
+                  environmentId: input.sourceEnvironmentId,
+                  input: {
+                    threadId: input.threadId,
+                    handoffId: input.handoffId,
+                    failure: uploaded.failure.message,
+                  },
+                })
+                .pipe(Effect.ignore);
+            }
+            return;
+          }
+          uploadedAttachmentId = uploaded.success;
+        }
+
+        const baseImport = exported.value.importInput;
+        const importPayload =
+          uploadedAttachmentId === undefined || archive === null
+            ? baseImport
+            : archive.kind === "scratch"
+              ? { ...baseImport, scratch: uploadedAttachmentId }
+              : baseImport.bundle === undefined
+                ? baseImport
+                : {
+                    ...baseImport,
+                    bundle: { ...baseImport.bundle, attachmentId: uploadedAttachmentId },
+                  };
+
+        const imported = yield* Effect.exit(
+          importThread.run(registry, {
+            environmentId: input.destinationEnvironmentId,
+            input: importPayload,
+          }),
+        );
+        if (Exit.isFailure(imported)) {
+          const failure = Cause.squash(imported.cause);
+          if (isApplicationHandoffFailure(failure)) {
+            yield* complete
+              .run(registry, {
+                environmentId: input.sourceEnvironmentId,
+                input: {
+                  threadId: input.threadId,
+                  handoffId: input.handoffId,
+                  failure: failure.message,
+                },
+              })
+              .pipe(Effect.ignore);
+          }
+          return;
+        }
+
+        yield* complete
+          .run(registry, {
+            environmentId: input.sourceEnvironmentId,
+            input: {
+              threadId: input.threadId,
+              handoffId: input.handoffId,
+              destinationThreadId: imported.value.threadId,
+            },
+          })
+          .pipe(Effect.ignore);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            inFlightClientRelays.delete(relayKey);
+          }),
+        ),
+      );
+    });
+  };
+
+  const resolvedOptions = (deps: {
+    readonly connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
+    readonly identitiesAtom: Atom.Atom<
+      ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>
+    >;
+    readonly serverConfigAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
+    readonly projectsAtom: Atom.Atom<
+      ReadonlyArray<ClientHandoffDestinationProject & { readonly environmentId: EnvironmentId }>
+    >;
+  }) => {
+    const family = Atom.family((key: string) => {
+      const target = JSON.parse(key) as {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly threadId: ThreadId };
+      };
+      const baseAtom = options(target);
+      return Atom.readable(
+        (
+          get,
+        ): AsyncResult.AsyncResult<
+          Omit<ServerThreadHandoffOptionsData, "options"> & {
+            readonly options: ReadonlyArray<ResolvedThreadHandoffOption>;
+          },
+          unknown
+        > => {
+          const base = get(baseAtom);
+          if (!AsyncResult.isSuccess(base)) return base;
+          const sourceSupports = supportsClientThreadHandoff(
+            get(deps.serverConfigAtom(target.environmentId)),
+          );
+          if (!sourceSupports) return base;
+          const connected = new Set(get(deps.connectedEnvironmentIdsAtom));
+          const labels = new Map(
+            get(deps.identitiesAtom).map((item) => [item.environmentId, item.label] as const),
+          );
+          const allProjects = get(deps.projectsAtom);
+          const projectsByEnv = new Map<EnvironmentId, Array<ClientHandoffDestinationProject>>();
+          for (const project of allProjects) {
+            if (!connected.has(project.environmentId)) continue;
+            const list = projectsByEnv.get(project.environmentId);
+            if (list) list.push(project);
+            else projectsByEnv.set(project.environmentId, [project]);
+          }
+          const destinations = [...connected].map((environmentId) => ({
+            environmentId,
+            label: labels.get(environmentId) ?? environmentId,
+            supportsClientHandoff: supportsClientThreadHandoff(
+              get(deps.serverConfigAtom(environmentId)),
+            ),
+            canOperate: get(importThread.permissionAtom(environmentId)),
+            projects: projectsByEnv.get(environmentId) ?? [],
+          }));
+          return AsyncResult.success(
+            {
+              ...base.value,
+              options: resolveClientHandoffOptions({
+                sourceEnvironmentId: target.environmentId,
+                sourceSupportsClientHandoff: true,
+                data: base.value,
+                destinations,
+              }),
+            },
+            { waiting: base.waiting },
+          );
+        },
+        (refresh) => refresh(baseAtom),
+      ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:thread-handoff:resolved:${key}`));
+    });
+    return (target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: { readonly threadId: ThreadId };
+    }) =>
+      family(
+        JSON.stringify({
+          environmentId: target.environmentId,
+          input: { threadId: target.input.threadId },
+        }),
+      );
+  };
+
   return {
     adopt,
-    options: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:thread-handoff:options",
-      tag: WS_METHODS.threadHandoffOptions,
-      // Each read asks every linked environment for a matching project.
-      staleTimeMs: 15_000,
-    }),
+    options,
+    resolvedOptions,
+    exportPackage,
+    importThread,
+    complete,
+    relayClientHandoff,
     start: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:thread-handoff:start",
       tag: WS_METHODS.threadHandoffStart,
       concurrency: sameThread,
       // The user who moved the thread makes it theirs where it landed, when this client has
-      // its own connection there. Otherwise the thread offers that itself once they open it.
-      onSuccess: (_target, registry, moved) =>
+      // its own connection there. Client-relayed moves start transferring as soon as departing.
+      onSuccess: (target, registry, moved) =>
         moved.state === "departed"
           ? adopt
               .run(registry, {
@@ -227,7 +538,14 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
                 input: { threadId: moved.threadId },
               })
               .pipe(Effect.ignore)
-          : Effect.void,
+          : moved.state === "departing" && moved.viaClient === true
+            ? relayClientHandoff(registry, {
+                sourceEnvironmentId: target.environmentId,
+                threadId: target.input.threadId,
+                handoffId: moved.handoffId,
+                destinationEnvironmentId: moved.environmentId,
+              })
+            : Effect.void,
     }),
     cancel: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:thread-handoff:cancel",
@@ -248,6 +566,63 @@ export const threadAwaitsAdoption = (thread: {
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"] | null;
 }): boolean =>
   isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
+
+/**
+ * Drives client-relayed moves once their turn ends (`pending -> departing`) or after a reconnect,
+ * while both source and destination environments are connected and operable here.
+ */
+export function subscribeClientThreadHandoffs(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
+  readonly threadShellAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Pick<EnvironmentThreadShell, "handoff"> | null>;
+  readonly connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
+  readonly handoffEnvironment: Pick<
+    ReturnType<typeof createThreadHandoffEnvironmentAtoms>,
+    "relayClientHandoff" | "start" | "importThread"
+  >;
+}): () => void {
+  const readyMovesAtom = Atom.make((get) => {
+    const connected = new Set(get(input.connectedEnvironmentIdsAtom));
+    if (connected.size < 2) return [];
+    const moves: Array<{
+      readonly sourceEnvironmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly handoffId: string;
+      readonly destinationEnvironmentId: EnvironmentId;
+    }> = [];
+    for (const ref of get(input.threadRefsAtom)) {
+      if (!connected.has(ref.environmentId)) continue;
+      const handoff = get(input.threadShellAtom(ref))?.handoff;
+      if (
+        handoff?.state !== "departing" ||
+        handoff.viaClient !== true ||
+        !connected.has(handoff.environmentId) ||
+        !get(input.handoffEnvironment.start.permissionAtom(ref.environmentId)) ||
+        !get(input.handoffEnvironment.importThread.permissionAtom(handoff.environmentId))
+      ) {
+        continue;
+      }
+      moves.push({
+        sourceEnvironmentId: ref.environmentId,
+        threadId: ref.threadId,
+        handoffId: handoff.handoffId,
+        destinationEnvironmentId: handoff.environmentId,
+      });
+    }
+    return moves;
+  });
+  return input.registry.subscribe(
+    readyMovesAtom,
+    (moves) => {
+      for (const move of moves) {
+        void Effect.runPromise(input.handoffEnvironment.relayClientHandoff(input.registry, move));
+      }
+    },
+    { immediate: true },
+  );
+}
 
 /**
  * Takes unsent drafts along when their thread moves to another machine. The thread continues

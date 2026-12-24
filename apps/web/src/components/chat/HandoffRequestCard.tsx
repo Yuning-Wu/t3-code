@@ -4,6 +4,7 @@ import {
   handoffLinkCandidates,
   handoffRequestDisplay,
   type HandoffRequestItem,
+  type ResolvedThreadHandoffOption,
   handoffRequestTarget,
 } from "@t3tools/client-runtime/handoff-request";
 import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
@@ -27,7 +28,11 @@ import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentsWithScope } from "~/state/session";
-import { canMoveThreadsAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
+import {
+  canMoveThreadsAtom,
+  resolvedThreadHandoffOptions,
+  threadHandoffEnvironment,
+} from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -72,7 +77,7 @@ function PendingHandoffRequest(props: {
   const { item } = props;
   const canMove = useAtomValue(canMoveThreadsAtom(props.environmentId));
   const targets = useEnvironmentQuery(
-    threadHandoffEnvironment.options({
+    resolvedThreadHandoffOptions({
       environmentId: props.environmentId,
       input: { threadId: item.threadId },
     }),
@@ -137,16 +142,25 @@ function PendingHandoffRequest(props: {
   };
   const disabled = submitting || !canMove;
 
-  const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
-    start({
+  const move = (
+    option: Pick<
+      ResolvedThreadHandoffOption,
+      "environmentId" | "label" | "projectId" | "viaClient"
+    >,
+    projectId?: ProjectId,
+  ) => {
+    const resolvedProjectId = projectId ?? option.projectId ?? undefined;
+    return start({
       environmentId: props.environmentId,
       input: {
         threadId: item.threadId,
-        environmentId,
+        environmentId: option.environmentId,
         turnItemId: item.id,
-        ...(projectId === undefined ? {} : { projectId }),
+        ...(resolvedProjectId === undefined ? {} : { projectId: resolvedProjectId }),
+        ...(option.viaClient ? { viaClient: true, label: option.label } : {}),
       },
     });
+  };
 
   /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
   const linkTo = async (machine: (typeof linkable)[number]): Promise<unknown> => {
@@ -183,12 +197,17 @@ function PendingHandoffRequest(props: {
       return;
     }
     targets.refresh();
-    await answer(() => move(machine.environmentId, projectId));
+    await answer(() =>
+      move(
+        { environmentId: machine.environmentId, label: machine.label, projectId: null },
+        projectId,
+      ),
+    );
   };
 
   const moveToTarget = (projectId?: ProjectId) => {
     if (toLink !== undefined) void linkAndMove(toLink, projectId);
-    else if (chosen !== undefined) void answer(() => move(chosen.environmentId, projectId));
+    else if (chosen !== undefined) void answer(() => move(chosen, projectId));
   };
 
   return (

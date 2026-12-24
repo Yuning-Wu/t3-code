@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   PeerLinkThreadReadError,
+  ProjectId,
   WS_METHODS,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
@@ -21,6 +22,7 @@ import { TestClock } from "effect/testing";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
+import { resolveClientHandoffOptions } from "../handoffRequest.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
@@ -194,6 +196,95 @@ describe("linkThroughRoutes", () => {
         environmentId: id("open"),
         label: "open",
         urls: ["https://open.example"],
+      },
+    ]);
+  });
+});
+
+describe("resolveClientHandoffOptions", () => {
+  const repoKey = "github.com/acme/handoff-app";
+  const destProject = {
+    id: ProjectId.make("project:thinkbook"),
+    title: "handoff-app",
+    workspaceRoot: "D:\\projects\\handoff-app",
+    repositoryIdentity: { canonicalKey: repoKey },
+  };
+
+  it("relays to unlinked or supervised connected machines while keeping healthy full-access peer links direct", () => {
+    const resolved = resolveClientHandoffOptions({
+      sourceEnvironmentId: id("agent"),
+      sourceSupportsClientHandoff: true,
+      data: {
+        repositoryCanonicalKey: repoKey,
+        notMovableReason: null,
+        options: [
+          {
+            environmentId: id("mac"),
+            label: "Mac",
+            access: "approval-required",
+            projectId: ProjectId.make("project:mac-peer"),
+            reason: null,
+          },
+          {
+            environmentId: id("vps"),
+            label: "VPS",
+            access: "full-access",
+            projectId: ProjectId.make("project:vps"),
+            reason: null,
+          },
+        ],
+      },
+      destinations: [
+        {
+          environmentId: id("mac"),
+          label: "Mac",
+          supportsClientHandoff: true,
+          canOperate: true,
+          projects: [
+            {
+              ...destProject,
+              id: ProjectId.make("project:mac-direct"),
+            },
+          ],
+        },
+        {
+          environmentId: id("thinkbook"),
+          label: "ThinkBook",
+          supportsClientHandoff: true,
+          canOperate: true,
+          projects: [destProject],
+        },
+        {
+          environmentId: id("vps"),
+          label: "VPS",
+          supportsClientHandoff: true,
+          canOperate: true,
+          projects: [],
+        },
+      ],
+    });
+
+    expect(resolved).toEqual([
+      {
+        environmentId: id("mac"),
+        label: "Mac",
+        viaClient: true,
+        projectId: ProjectId.make("project:mac-direct"),
+        reason: null,
+      },
+      {
+        environmentId: id("vps"),
+        label: "VPS",
+        access: "full-access",
+        projectId: ProjectId.make("project:vps"),
+        reason: null,
+      },
+      {
+        environmentId: id("thinkbook"),
+        label: "ThinkBook",
+        viaClient: true,
+        projectId: ProjectId.make("project:thinkbook"),
+        reason: null,
       },
     ]);
   });

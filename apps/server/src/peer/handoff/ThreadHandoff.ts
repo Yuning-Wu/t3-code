@@ -10,14 +10,17 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
+  type OrchestratorMcpThreadImportInput,
   type ProjectId,
   type RuntimeMode,
   type ThreadGroup,
+  type ThreadHandoffExportResult,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -29,11 +32,23 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { ASSET_ROUTE_PREFIX } from "../../assets/AssetAccess.ts";
+import * as AssetSigner from "../../assets/AssetSigner.ts";
+import { deletePendingAttachment } from "../../assets/AttachmentUpload.ts";
+import { base64UrlEncode } from "../../auth/utils.ts";
+import { resolveAttachmentRelativePath } from "../../attachmentPaths.ts";
+import {
+  attachmentFileExtension,
+  createPendingAttachmentId,
+  resolveAttachmentPathById,
+} from "../../attachmentStore.ts";
+import * as ServerConfig from "../../config.ts";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
@@ -62,6 +77,54 @@ const DEFAULT_CONTINUATION =
 const LFS_DOWNLOAD_GUIDANCE =
   "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
 
+const HANDOFF_EXPORT_URL_TTL_MS = 60 * 60 * 1000;
+
+const HandoffAttachmentClaimsJson = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("attachment"),
+    attachmentId: Schema.String,
+    download: Schema.Literal(true),
+    fileName: Schema.String,
+    mimeType: Schema.String,
+    expiresAt: Schema.Number,
+  }),
+);
+const encodeHandoffAttachmentClaims = Schema.encodeSync(HandoffAttachmentClaimsJson);
+
+const signHandoffAttachmentUrl = Effect.fn("ThreadHandoff.signHandoffAttachmentUrl")(
+  function* (input: {
+    readonly attachmentId: string;
+    readonly fileName: string;
+    readonly mimeType: string;
+  }) {
+    const expiresAt = (yield* Clock.currentTimeMillis) + HANDOFF_EXPORT_URL_TTL_MS;
+    const encodedPayload = base64UrlEncode(
+      encodeHandoffAttachmentClaims({
+        version: 1,
+        kind: "attachment",
+        attachmentId: input.attachmentId,
+        download: true,
+        fileName: input.fileName,
+        mimeType: input.mimeType,
+        expiresAt,
+      }),
+    );
+    const signer = yield* AssetSigner.AssetSigner;
+    const signature = yield* signer.sign(encodedPayload).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ThreadHandoffError({
+            reason: "failed",
+            message: "Could not sign handoff package URL.",
+            cause,
+          }),
+      ),
+    );
+    return `${ASSET_ROUTE_PREFIX}/${encodedPayload}.${signature}/${encodeURIComponent(input.fileName)}`;
+  },
+);
+
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
 
 /**
@@ -74,10 +137,13 @@ export class ThreadHandoff extends Context.Service<
   ThreadHandoff,
   {
     /** Where the thread can go: linked environments that can accept the move. */
-    readonly options: (
-      threadId: ThreadId,
-    ) => Effect.Effect<
-      { readonly options: ReadonlyArray<ThreadHandoffOption>; readonly scratch: boolean },
+    readonly options: (threadId: ThreadId) => Effect.Effect<
+      {
+        readonly options: ReadonlyArray<ThreadHandoffOption>;
+        readonly scratch: boolean;
+        readonly repositoryCanonicalKey: string | null;
+        readonly notMovableReason: string | null;
+      },
       ThreadHandoffError
     >;
     /**
@@ -105,7 +171,23 @@ export class ThreadHandoff extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
       readonly turnItemId?: TurnItemId | undefined;
+      readonly viaClient?: boolean | undefined;
+      readonly label?: string | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
+    readonly exportPackage: (input: {
+      readonly threadId: ThreadId;
+      readonly handoffId: string;
+    }) => Effect.Effect<
+      ThreadHandoffExportResult,
+      ThreadHandoffError,
+      ServerConfig.ServerConfig | AssetSigner.AssetSigner
+    >;
+    readonly complete: (input: {
+      readonly threadId: ThreadId;
+      readonly handoffId: string;
+      readonly destinationThreadId?: ThreadId | undefined;
+      readonly failure?: string | undefined;
+    }) => Effect.Effect<void, ThreadHandoffError, ServerConfig.ServerConfig>;
     /**
      * Declines the request `turnItemId`, cancels a move still waiting for its turn to end, or
      * clears a failed one, so its notice closes on every client.
@@ -664,6 +746,9 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
     handoff: Departing,
   ) {
+    if (handoff.viaClient === true) {
+      return handoff;
+    }
     const threadId = thread.id;
     const previous = recovering.get(threadId);
     const recovery: Recovery =
@@ -1099,23 +1184,36 @@ const make = Effect.gen(function* () {
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
         ),
       );
-      const cwd =
-        records.thread.worktreePath ??
-        (yield* projects.getById(records.thread.projectId).pipe(
-          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-          Effect.orElseSucceed(() => undefined),
-        ));
+      const hereProject = yield* projects.getById(records.thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const cwd = records.thread.worktreePath ?? hereProject?.workspaceRoot;
       // The move would refuse it once accepted, so no destination is offered.
       const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
       const scratch =
         notGit &&
         records.thread.worktreePath !== null &&
         (yield* managedFolders.isScratchProject(records.thread.projectId));
+      const notMovableReason =
+        notGit && !scratch
+          ? "This thread's folder is not a Git repository with a commit, so it cannot move."
+          : null;
+      const repositoryCanonicalKey =
+        scratch || notGit || hereProject === undefined
+          ? null
+          : ((yield* repositoryIdentities
+              .resolve(hereProject.workspaceRoot)
+              .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey ?? null);
       const options = yield* Effect.forEach(
         listed,
         (link) =>
           Effect.gen(function* () {
-            const destination = { environmentId: link.environmentId, label: link.label };
+            const destination = {
+              environmentId: link.environmentId,
+              label: link.label,
+              access: link.access,
+            };
             if (link.status !== "reachable" || link.access === "read-only") {
               return {
                 ...destination,
@@ -1150,7 +1248,7 @@ const make = Effect.gen(function* () {
           }),
         { concurrency: 4 },
       );
-      return { options, scratch };
+      return { options, scratch, repositoryCanonicalKey, notMovableReason };
     },
   );
 
@@ -1328,7 +1426,7 @@ const make = Effect.gen(function* () {
       const link = (yield* links.list.pipe(Effect.orElseSucceed(() => []))).find(
         (candidate) => candidate.environmentId === input.environmentId,
       );
-      if (link === undefined) {
+      if (input.viaClient !== true && link === undefined) {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "That environment is not linked.",
@@ -1338,22 +1436,52 @@ const make = Effect.gen(function* () {
       const projectHint =
         input.projectId ??
         (request?.environmentId === input.environmentId ? request.projectId : undefined);
-      // Resolved once and kept, so a restart mid-move lands in the same project.
-      const projectId = yield* remoteProject(
-        scopeFor(thread),
-        input.environmentId,
-        thread,
-        projectHint,
-      );
+      let projectId: ProjectId | undefined;
+      if (input.viaClient === true) {
+        const project = yield* projects.getById(thread.projectId).pipe(
+          Effect.map(Option.getOrUndefined),
+          Effect.orElseSucceed(() => undefined),
+        );
+        const cwd = thread.worktreePath ?? project?.workspaceRoot;
+        const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
+        const isScratch =
+          notGit &&
+          thread.worktreePath !== null &&
+          (yield* managedFolders.isScratchProject(thread.projectId));
+        if (notGit && !isScratch) {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message:
+              "This thread's folder is not a Git repository with a commit, so it cannot move.",
+          });
+        }
+        projectId = isScratch ? undefined : projectHint;
+        if (!isScratch && projectId === undefined) {
+          return yield* new ThreadHandoffError({
+            reason: "project_required",
+            message: "Choose the destination project for this thread.",
+          });
+        }
+      } else {
+        // Resolved once and kept, so a restart mid-move lands in the same project.
+        projectId = yield* remoteProject(
+          scopeFor(thread),
+          input.environmentId,
+          thread,
+          projectHint,
+        );
+      }
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
       const busy = records.runs.some((run) =>
         ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
       );
+      const label = input.label ?? link?.label ?? input.environmentId;
       const base = {
         handoffId,
         environmentId: input.environmentId,
-        label: link.label,
+        label,
         projectId,
+        ...(input.viaClient === true ? { viaClient: true as const } : {}),
         ...(request?.continuationPrompt === undefined
           ? {}
           : { continuationPrompt: request.continuationPrompt }),
@@ -1398,8 +1526,360 @@ const make = Effect.gen(function* () {
         if (request === undefined) {
           yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
         }
-        return (yield* depart(input.threadId)) ?? moving;
+        return input.viaClient === true ? moving : ((yield* depart(input.threadId)) ?? moving);
       }).pipe(Effect.forkIn(handoffs), Effect.flatMap(Fiber.join));
+    },
+  );
+
+  interface CachedClientExport {
+    readonly importInput: OrchestratorMcpThreadImportInput;
+    readonly archiveMeta: {
+      readonly kind: "bundle" | "scratch";
+      readonly attachmentId: string;
+      readonly fileName: string;
+      readonly mimeType: string;
+      readonly sizeBytes: number;
+    } | null;
+  }
+  const clientExports = new Map<string, CachedClientExport>();
+  const clientExportKey = (threadId: ThreadId, handoffId: string) => `${threadId}:${handoffId}`;
+  const cleanupClientExport = (threadId: ThreadId, handoffId: string) => {
+    const key = clientExportKey(threadId, handoffId);
+    const cached = clientExports.get(key);
+    clientExports.delete(key);
+    if (cached?.archiveMeta === null || cached?.archiveMeta === undefined) {
+      return Effect.void;
+    }
+    return Effect.serviceOption(ServerConfig.ServerConfig).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: (config) =>
+            deletePendingAttachment(cached.archiveMeta!.attachmentId).pipe(
+              Effect.provideService(ServerConfig.ServerConfig, config),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.ignore,
+            ),
+        }),
+      ),
+    );
+  };
+
+  const exportPackage: ThreadHandoff["Service"]["exportPackage"] = Effect.fn(
+    "ThreadHandoff.exportPackage",
+  )(function* (input) {
+    const config = yield* ServerConfig.ServerConfig;
+    const { thread } = yield* threads
+      .getThreadRecords(input.threadId, [])
+      .pipe(Effect.mapError(notFound));
+    const handoff = thread.handoff;
+    if (
+      handoff?.state !== "departing" ||
+      handoff.viaClient !== true ||
+      handoff.handoffId !== input.handoffId
+    ) {
+      return yield* new ThreadHandoffError({
+        reason: "refused",
+        message: "This thread has no active client handoff to export.",
+      });
+    }
+    const key = clientExportKey(input.threadId, input.handoffId);
+    const existing = clientExports.get(key);
+    if (
+      existing !== undefined &&
+      (existing.archiveMeta === null ||
+        resolveAttachmentPathById({
+          attachmentsDir: config.attachmentsDir,
+          attachmentId: existing.archiveMeta.attachmentId,
+        }) !== null)
+    ) {
+      const archive =
+        existing.archiveMeta === null
+          ? null
+          : {
+              kind: existing.archiveMeta.kind,
+              relativeUrl: yield* signHandoffAttachmentUrl({
+                attachmentId: existing.archiveMeta.attachmentId,
+                fileName: existing.archiveMeta.fileName,
+                mimeType: existing.archiveMeta.mimeType,
+              }),
+              fileName: existing.archiveMeta.fileName,
+              mimeType: existing.archiveMeta.mimeType,
+              sizeBytes: existing.archiveMeta.sizeBytes,
+            };
+      return {
+        handoffId: input.handoffId,
+        importInput: existing.importInput,
+        archive,
+      };
+    }
+
+    const built = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const projectId = handoff.projectId;
+        const project = yield* projects.getById(thread.projectId).pipe(
+          Effect.map(Option.getOrUndefined),
+          Effect.orElseSucceed(() => undefined),
+        );
+        const cwd = thread.worktreePath ?? project?.workspaceRoot;
+        const taskFolder =
+          projectId === undefined || thread.worktreePath === null
+            ? null
+            : yield* taskFolders
+                .find(thread.worktreePath)
+                .pipe(
+                  Effect.mapError(
+                    (error) =>
+                      new ThreadHandoffError({ reason: "refused", message: error.message }),
+                  ),
+                );
+        const trackedFolders =
+          projectId === undefined
+            ? []
+            : taskFolder !== null
+              ? taskFolder.repositories.map(({ worktreePath, name }) => ({
+                  path: worktreePath,
+                  name,
+                }))
+              : project !== undefined && cwd === project.workspaceRoot
+                ? yield* projectFolders({
+                    workspaceRoot: project.workspaceRoot,
+                    trackedFolders: project.trackedFolders ?? [],
+                  }).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                  )
+                : [];
+        const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadHandoffError({
+                reason: "failed",
+                message: "No temp space for the move.",
+                cause,
+              }),
+          ),
+        );
+        const subagents = yield* subagentsOf(input.threadId);
+        const checkouts = new Map<string, string>();
+        for (const { child } of subagents.listed.toReversed()) {
+          if (
+            child?.worktreePath != null &&
+            child.worktreePath !== cwd &&
+            !checkouts.has(child.worktreePath)
+          ) {
+            checkouts.set(
+              child.worktreePath,
+              movedBranch(handoff.handoffId, checkouts.size, child.branch),
+            );
+          }
+        }
+        const requested = [
+          ...(thread.movedSubagentBranches ?? []).map((branch) => ({ branch })),
+          ...[...checkouts].map(([checkoutCwd, branch]) => ({ cwd: checkoutCwd, branch })),
+        ];
+
+        const storeArchive = Effect.fn("ThreadHandoff.storeArchive")(function* (
+          kind: "bundle" | "scratch",
+          sourcePath: string,
+          sizeBytes: number,
+          fileName: string,
+          mimeType: string,
+        ) {
+          const extension = attachmentFileExtension(fileName);
+          const attachmentId = createPendingAttachmentId(extension);
+          const targetPath = resolveAttachmentRelativePath({
+            attachmentsDir: config.attachmentsDir,
+            relativePath: `${attachmentId}${extension}`,
+          });
+          if (!targetPath) {
+            return yield* new ThreadHandoffError({
+              reason: "failed",
+              message: "Could not allocate a handoff export path.",
+            });
+          }
+          yield* fileSystem.makeDirectory(path.dirname(targetPath), { recursive: true }).pipe(
+            Effect.andThen(fileSystem.copyFile(sourcePath, targetPath)),
+            Effect.mapError(
+              (cause) =>
+                new ThreadHandoffError({
+                  reason: "failed",
+                  message: "Could not store the handoff package.",
+                  cause,
+                }),
+            ),
+          );
+          return {
+            kind,
+            attachmentId,
+            fileName,
+            mimeType,
+            sizeBytes,
+          } as const;
+        });
+
+        let archiveMeta: CachedClientExport["archiveMeta"] = null;
+        let bundleMeta: OrchestratorMcpThreadImportInput["bundle"];
+        let extras: ReadonlyArray<HandoffGit.HandoffExtra> = [];
+        let lfs = false;
+
+        if (projectId === undefined) {
+          if (!project) {
+            return yield* new ThreadHandoffError({
+              reason: "refused",
+              message: "The No project folder is unavailable.",
+            });
+          }
+          const scratchArchive = yield* HandoffScratch.pack(
+            project.workspaceRoot,
+            thread.worktreePath,
+            tempDir,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          archiveMeta = yield* storeArchive(
+            "scratch",
+            scratchArchive.bundlePath,
+            scratchArchive.bundleBytes,
+            "scratch.tar",
+            "application/x-tar",
+          );
+        } else if (cwd !== undefined) {
+          const packed = yield* git
+            .pack({
+              cwd,
+              handoffId: handoff.handoffId,
+              outDir: tempDir,
+              trackedFolders,
+              extras: requested,
+            })
+            .pipe(
+              Effect.mapError(
+                (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+              ),
+            );
+          archiveMeta = yield* storeArchive(
+            "bundle",
+            packed.bundlePath,
+            packed.bundleBytes,
+            `${packed.snapshot.slice(0, 12)}.bundle`,
+            "application/x-git-bundle",
+          );
+          bundleMeta = {
+            attachmentId: archiveMeta.attachmentId,
+            branch: packed.branch,
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+          };
+          extras = packed.extras;
+          lfs = packed.lfs;
+        }
+
+        const subagentBranches = extras.flatMap(({ branch, commit }) =>
+          commit === null ? [] : [{ branch, commit }],
+        );
+        const continuation =
+          handoff.continuationPrompt ??
+          (archiveMeta === null
+            ? "This thread was moved here with its conversation. Continue where it left off."
+            : DEFAULT_CONTINUATION);
+        const lfsNotice = lfs
+          ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+          : extras.some((extra) => extra.commit !== null && extra.lfs)
+            ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+            : "";
+
+        const importInput: OrchestratorMcpThreadImportInput = {
+          ...(thread.group ? { group: thread.group } : {}),
+          source: {
+            environmentId: hereId,
+            threadId: input.threadId,
+            handoffId: handoff.handoffId,
+          },
+          ...(projectId === undefined
+            ? archiveMeta === null
+              ? {}
+              : { scratch: archiveMeta.attachmentId }
+            : { projectId }),
+          title: thread.title,
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          messages: yield* conversation(input.threadId, subagentReports(subagents, extras)),
+          continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
+          ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
+          ...(bundleMeta === undefined ? {} : { bundle: bundleMeta }),
+        };
+        return { importInput, archiveMeta } satisfies CachedClientExport;
+      }),
+    );
+
+    clientExports.set(key, built);
+    const archive =
+      built.archiveMeta === null
+        ? null
+        : {
+            kind: built.archiveMeta.kind,
+            relativeUrl: yield* signHandoffAttachmentUrl({
+              attachmentId: built.archiveMeta.attachmentId,
+              fileName: built.archiveMeta.fileName,
+              mimeType: built.archiveMeta.mimeType,
+            }),
+            fileName: built.archiveMeta.fileName,
+            mimeType: built.archiveMeta.mimeType,
+            sizeBytes: built.archiveMeta.sizeBytes,
+          };
+    return {
+      handoffId: input.handoffId,
+      importInput: built.importInput,
+      archive,
+    };
+  });
+
+  const complete: ThreadHandoff["Service"]["complete"] = Effect.fn("ThreadHandoff.complete")(
+    function* (input) {
+      const { thread } = yield* threads
+        .getThreadRecords(input.threadId, [])
+        .pipe(Effect.mapError(notFound));
+      const handoff = thread.handoff;
+      if (handoff?.state === "departed" && handoff.handoffId === input.handoffId) {
+        yield* cleanupClientExport(input.threadId, input.handoffId);
+        return;
+      }
+      if (
+        handoff?.state !== "departing" ||
+        handoff.viaClient !== true ||
+        handoff.handoffId !== input.handoffId
+      ) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "This thread has no active client handoff to complete.",
+        });
+      }
+      yield* cleanupClientExport(input.threadId, input.handoffId);
+      if (input.destinationThreadId !== undefined) {
+        yield* setHandoff(
+          input.threadId,
+          "departing",
+          {
+            state: "departed",
+            handoffId: handoff.handoffId,
+            environmentId: handoff.environmentId,
+            label: handoff.label,
+            threadId: input.destinationThreadId,
+          },
+          "departed",
+        );
+        return;
+      }
+      yield* failMove(input.threadId, "departing", {
+        state: "failed",
+        handoffId: handoff.handoffId,
+        environmentId: handoff.environmentId,
+        label: handoff.label,
+        lastError: input.failure ?? "The destination environment could not import the thread.",
+      });
     },
   );
 
@@ -1422,13 +1902,18 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(notFound));
       const handoff = thread.handoff;
       if (
-        (handoff?.state !== "pending" && handoff?.state !== "failed") ||
+        (handoff?.state !== "pending" &&
+          handoff?.state !== "failed" &&
+          !(handoff?.state === "departing" && handoff.viaClient === true)) ||
         (input.handoffId !== undefined && handoff.handoffId !== input.handoffId)
       ) {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "This thread has no move to cancel.",
         });
+      }
+      if (handoff.state === "departing") {
+        yield* cleanupClientExport(input.threadId, handoff.handoffId);
       }
       yield* setHandoff(
         input.threadId,
@@ -1559,7 +2044,17 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return ThreadHandoff.of({ options, propose, start, cancel, adopt, start_, settle });
+  return ThreadHandoff.of({
+    options,
+    propose,
+    start,
+    exportPackage,
+    complete,
+    cancel,
+    adopt,
+    start_,
+    settle,
+  });
 });
 
 export const layer = Layer.effect(ThreadHandoff, make);

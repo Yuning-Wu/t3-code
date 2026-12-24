@@ -12,7 +12,11 @@ import { useState } from "react";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
+import {
+  resolvedThreadHandoffOptions,
+  threadHandoffDialog,
+  threadHandoffEnvironment,
+} from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -53,7 +57,7 @@ function ThreadHandoffDialog({
   const view = useOwnerWindow();
   const machines = useEnvironmentMachines();
   const targets = useEnvironmentQuery(
-    threadHandoffEnvironment.options({
+    resolvedThreadHandoffOptions({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId },
     }),
@@ -74,13 +78,15 @@ function ThreadHandoffDialog({
   // The move outlasts the dialog: the thread's own notice shows how it goes.
   const move = (projectId?: ProjectId) => {
     if (chosen === undefined) return;
+    const resolvedProjectId = projectId ?? chosen.projectId ?? undefined;
     onClose();
     void start({
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
         environmentId: chosen.environmentId,
-        ...(projectId === undefined ? {} : { projectId }),
+        ...(resolvedProjectId === undefined ? {} : { projectId: resolvedProjectId }),
+        ...(chosen.viaClient ? { viaClient: true, label: chosen.label } : {}),
       },
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;

@@ -181,7 +181,43 @@ export function useThreadHandoffBannerItem(
         ),
       };
     case "departing":
-      return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: gt`Moving to ${{ machine }}…`,
+        ...(handoff.viaClient === true
+          ? {
+              actions: (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={cancelling || !canMove}
+                  onClick={() => {
+                    setCancelling(true);
+                    void cancel({
+                      environmentId: shell.environmentId,
+                      input: { threadId: shell.id, handoffId: handoff.handoffId },
+                    }).then((result) => {
+                      setCancelling(false);
+                      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+                      const error = squashAtomCommandFailure(result);
+                      toastManager.add(
+                        stackedThreadToast({
+                          type: "error",
+                          title: gt`Could not cancel the move`,
+                          ...(error instanceof Error ? { description: error.message } : {}),
+                        }),
+                      );
+                    });
+                  }}
+                >
+                  {gt`Keep it here`}
+                </Button>
+              ),
+            }
+          : {}),
+      };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
       return {

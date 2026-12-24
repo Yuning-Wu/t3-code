@@ -105,8 +105,13 @@ import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
+  AuthMcpClientAccess,
   EnvironmentAuthorizationError,
 } from "./auth.ts";
+import {
+  OrchestratorMcpThreadImportInput,
+  OrchestratorMcpThreadImportResult,
+} from "./orchestratorMcp.ts";
 import { ClientActivityReportInput } from "./background.ts";
 import {
   FilesystemGetMetadataInput,
@@ -668,6 +673,9 @@ export const WS_METHODS = {
   peerLinksNames: "peerLinks.names",
   threadHandoffOptions: "threadHandoff.options",
   threadHandoffStart: "threadHandoff.start",
+  threadHandoffExport: "threadHandoff.export",
+  threadHandoffImport: "threadHandoff.import",
+  threadHandoffComplete: "threadHandoff.complete",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
   peerLinksLink: "peerLinks.link",
@@ -1073,6 +1081,7 @@ const ThreadHandoffOption = Schema.Struct({
   label: Schema.String,
   projectId: Schema.NullOr(ProjectId),
   reason: Schema.NullOr(Schema.String),
+  access: Schema.optionalKey(AuthMcpClientAccess),
   projectSelectionRequired: Schema.optionalKey(Schema.Boolean),
   projectChoices: Schema.optionalKey(Schema.Array(ThreadHandoffProjectChoice)),
 });
@@ -1083,6 +1092,8 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   success: Schema.Struct({
     options: Schema.Array(ThreadHandoffOption),
     scratch: Schema.optionalKey(Schema.Boolean),
+    repositoryCanonicalKey: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    notMovableReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
@@ -1094,8 +1105,53 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
     projectId: Schema.optional(ProjectId),
     /** The agent's request this accepts, when the move answers one. */
     turnItemId: Schema.optional(TurnItemId),
+    /** Relays the move through this client instead of a source-to-destination peer link. */
+    viaClient: Schema.optional(Schema.Boolean),
+    label: Schema.optional(TrimmedNonEmptyString),
   }),
   success: OrchestrationV2ThreadHandoff,
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+export const ThreadHandoffExportArchive = Schema.Struct({
+  kind: Schema.Literals(["bundle", "scratch"]),
+  relativeUrl: TrimmedNonEmptyString,
+  fileName: TrimmedNonEmptyString,
+  mimeType: TrimmedNonEmptyString,
+  sizeBytes: NonNegativeInt,
+});
+export type ThreadHandoffExportArchive = typeof ThreadHandoffExportArchive.Type;
+
+export const ThreadHandoffExportResult = Schema.Struct({
+  handoffId: TrimmedNonEmptyString,
+  importInput: OrchestratorMcpThreadImportInput,
+  archive: Schema.NullOr(ThreadHandoffExportArchive),
+});
+export type ThreadHandoffExportResult = typeof ThreadHandoffExportResult.Type;
+
+const WsThreadHandoffExportRpc = Rpc.make(WS_METHODS.threadHandoffExport, {
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    handoffId: TrimmedNonEmptyString,
+  }),
+  success: ThreadHandoffExportResult,
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadHandoffImportRpc = Rpc.make(WS_METHODS.threadHandoffImport, {
+  payload: OrchestratorMcpThreadImportInput,
+  success: OrchestratorMcpThreadImportResult,
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadHandoffCompleteRpc = Rpc.make(WS_METHODS.threadHandoffComplete, {
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    handoffId: TrimmedNonEmptyString,
+    destinationThreadId: Schema.optional(ThreadId),
+    failure: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
@@ -2849,6 +2905,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,
   WsThreadHandoffStartRpc,
+  WsThreadHandoffExportRpc,
+  WsThreadHandoffImportRpc,
+  WsThreadHandoffCompleteRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
   WsPeerLinksLinkRpc,

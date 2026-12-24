@@ -1,3 +1,4 @@
+import { supportsClientThreadHandoff } from "@t3tools/client-runtime/handoff-request";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -1642,6 +1643,7 @@ export function AddProjectDestinationScreen(props: {
   readonly subdirectory?: string;
 }) {
   const openNewTaskDraft = useOpenNewTaskDraft();
+  const serverConfigs = useServerConfigs();
   const startHandoff = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [clonedProject, setClonedProject] = useState<ProjectId | null>(null);
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
@@ -1701,6 +1703,9 @@ export function AddProjectDestinationScreen(props: {
         );
         return;
       }
+      const relayViaClient =
+        supportsClientThreadHandoff(serverConfigs.get(handoff.environmentId)) &&
+        supportsClientThreadHandoff(serverConfigs.get(targetId));
       const result = await startHandoff({
         environmentId: handoff.environmentId,
         input: {
@@ -1708,6 +1713,7 @@ export function AddProjectDestinationScreen(props: {
           environmentId: targetId,
           projectId,
           ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
+          ...(relayViaClient ? { viaClient: true, label: environment.label } : {}),
         },
       });
       if (AsyncResult.isFailure(result)) setError(errorMessage(Cause.squash(result.cause), m));
