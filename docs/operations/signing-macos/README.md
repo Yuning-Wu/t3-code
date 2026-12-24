@@ -1,6 +1,6 @@
 # Personal Mac signing
 
-This is not Developer ID signing or notarization. Only use it with the existing, locally provisioned Yo Workbench identity. Never transfer keys, credentials or the machine's certificate pin. This tool does not install a certificate or change trust.
+This is not Developer ID signing or notarization. Only use it with the existing local signing identity for this personal fork. Never transfer keys, credentials or the machine's certificate pin. This tool does not install a certificate or change trust.
 
 Install the reviewed `activate.py` beside the Mac's private `sign-mac.cjs` helper and `yo-signing.sha1` in `~/Library/Application Support/yo-workbench-data/tools/signing` (private directory, mode 700). Back up the existing script and app first. Run as the Mac user, never as root.
 

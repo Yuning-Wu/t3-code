@@ -54,11 +54,11 @@ function makeVirtualFs(entries: Record<string, VirtualEntry>): MacPersonalPayloa
 }
 
 function baseFixture(overrides?: Record<string, VirtualEntry>): Record<string, VirtualEntry> {
-  const releaseApp = "/Users/yo/.t3-fork/releases/b934a9d1/desktop-out/mac-arm64/Yo Workbench.app";
+  const releaseApp = "/Users/yo/.t3-fork/releases/b934a9d1/desktop-out/mac-arm64/T3 Code.app";
   const asar = `${releaseApp}/Contents/Resources/app.asar`;
   return {
     "/Applications/T3 Code.app": { kind: "dir", uid: 502, mode: 0o755, size: 0 },
-    "/Applications/T3 Code.app/Contents/MacOS/Yo Workbench": {
+    "/Applications/T3 Code.app/Contents/MacOS/T3 Code": {
       kind: "file",
       uid: 502,
       mode: 0o755,
@@ -75,7 +75,7 @@ function baseFixture(overrides?: Record<string, VirtualEntry>): Record<string, V
     },
     "/Users/yo/.t3-fork/releases/b934a9d1": { kind: "dir", uid: 502, mode: 0o755, size: 0 },
     [releaseApp]: { kind: "dir", uid: 502, mode: 0o755, size: 0 },
-    [`${releaseApp}/Contents/MacOS/Yo Workbench`]: {
+    [`${releaseApp}/Contents/MacOS/T3 Code`]: {
       kind: "file",
       uid: 502,
       mode: 0o755,
@@ -105,7 +105,7 @@ describe("resolveMacPersonalPayload", () => {
       platform: "darwin",
       isPackaged: true,
       resourcesPath: "/Applications/T3 Code.app/Contents/Resources",
-      execPath: "/Applications/T3 Code.app/Contents/MacOS/Yo Workbench",
+      execPath: "/Applications/T3 Code.app/Contents/MacOS/T3 Code",
       homeDirectory: "/Users/yo",
       uid: 502,
       env: {},
@@ -117,7 +117,7 @@ describe("resolveMacPersonalPayload", () => {
     assert.strictEqual(
       resolved?.appAsarPath.replaceAll("\\", "/"),
       NodePath.posix.join(
-        "/Users/yo/.t3-fork/releases/b934a9d1/desktop-out/mac-arm64/Yo Workbench.app",
+        "/Users/yo/.t3-fork/releases/b934a9d1/desktop-out/mac-arm64/T3 Code.app",
         "Contents/Resources/app.asar",
       ),
     );
@@ -128,7 +128,7 @@ describe("resolveMacPersonalPayload", () => {
       platform: "darwin",
       isPackaged: true,
       resourcesPath: "/Applications/T3 Code.app/Contents/Resources",
-      execPath: "/Applications/T3 Code.app/Contents/MacOS/Yo Workbench",
+      execPath: "/Applications/T3 Code.app/Contents/MacOS/T3 Code",
       homeDirectory: "/Users/yo",
       uid: 502,
       env: {},
@@ -149,12 +149,12 @@ describe("resolveMacPersonalPayload", () => {
 
   it("falls back to embedded bundle when Electron binary size differs or opt-out env is set", () => {
     const releaseExec =
-      "/Users/yo/.t3-fork/releases/b934a9d1/desktop-out/mac-arm64/Yo Workbench.app/Contents/MacOS/Yo Workbench";
+      "/Users/yo/.t3-fork/releases/b934a9d1/desktop-out/mac-arm64/T3 Code.app/Contents/MacOS/T3 Code";
     const mismatch = resolveMacPersonalPayload({
       platform: "darwin",
       isPackaged: true,
       resourcesPath: "/Applications/T3 Code.app/Contents/Resources",
-      execPath: "/Applications/T3 Code.app/Contents/MacOS/Yo Workbench",
+      execPath: "/Applications/T3 Code.app/Contents/MacOS/T3 Code",
       homeDirectory: "/Users/yo",
       uid: 502,
       env: {},
@@ -170,7 +170,7 @@ describe("resolveMacPersonalPayload", () => {
       platform: "darwin",
       isPackaged: true,
       resourcesPath: "/Applications/T3 Code.app/Contents/Resources",
-      execPath: "/Applications/T3 Code.app/Contents/MacOS/Yo Workbench",
+      execPath: "/Applications/T3 Code.app/Contents/MacOS/T3 Code",
       homeDirectory: "/Users/yo",
       uid: 502,
       env: { [MAC_NO_PAYLOAD_DELEGATION_ENV]: "1" },

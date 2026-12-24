@@ -6,10 +6,10 @@ import { m } from "../i18n/messages.ts";
 // splash must never change Dock visibility.
 export function createMacMenuBar(iconPath: string, open: () => void) {
   const icon = Electron.nativeImage.createFromPath(iconPath);
-  if (icon.isEmpty()) throw new Error("Missing Yo Workbench menu bar icon");
+  if (icon.isEmpty()) throw new Error("Missing T3 Code menu bar icon");
   icon.setTemplateImage(true);
   const tray = new Electron.Tray(icon);
-  const appName = "Yo Workbench";
+  const appName = "T3 Code";
   // A normal Finder launch keeps the Dock icon even when the last window closes.
   const hideOnClose = Electron.app.commandLine.hasSwitch("hide-dock-on-close");
   tray.setToolTip(appName);

@@ -89,7 +89,7 @@ export function resolveMacPersonalPayload(
     }
 
     const payloadAppDir = fs.realpathSync(
-      posix.join(releaseDir, "desktop-out", "mac-arm64", "Yo Workbench.app"),
+      posix.join(releaseDir, "desktop-out", "mac-arm64", "T3 Code.app"),
     );
     if (
       payloadAppDir === installedAppDir ||

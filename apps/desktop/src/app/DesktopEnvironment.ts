@@ -108,11 +108,10 @@ export function resolveDesktopAppBranding(input: {
   readonly appVersion: string;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
-  const baseName = input.platform === "darwin" ? "Yo Workbench" : APP_BASE_NAME;
   return {
-    baseName,
+    baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: `${baseName} (${stageLabel})`,
+    displayName: `${APP_BASE_NAME} (${stageLabel})`,
   };
 }
 

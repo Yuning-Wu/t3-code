@@ -352,9 +352,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.isNull(previewChannel.publish);
         assert.isNull(release.publish);
         assert.equal(release.appId, "com.yuningwu.yoworkbench");
-        assert.equal(release.productName, "Yo Workbench");
+        assert.equal(release.productName, "T3 Code");
+        assert.equal(release.artifactName, "T3-Code-${version}-${arch}.${ext}");
         assert.deepPropertyVal(release.mac, "protocols", [
-          { name: "Yo Workbench sign-in", schemes: ["t3code-dev"] },
+          { name: "T3 Code sign-in", schemes: ["t3code-dev"] },
         ]);
       }).pipe(
         Effect.provide(

@@ -2965,11 +2965,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: platform === "mac" ? "com.yuningwu.yoworkbench" : DESKTOP_APP_ID,
-    productName: platform === "mac" ? "Yo Workbench" : resolveDesktopProductName(version),
-    artifactName:
-      platform === "mac"
-        ? "Yo-Workbench-${version}-${arch}.${ext}"
-        : "T3-Code-${version}-${arch}.${ext}",
+    productName: platform === "mac" ? "T3 Code" : resolveDesktopProductName(version),
+    artifactName: "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -3052,26 +3049,26 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
-          "Yo Workbench connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+          "T3 Code connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
         NSCalendarsUsageDescription:
-          "Commands you run in Yo Workbench may need access to your calendars.",
+          "Commands you run in T3 Code may need access to your calendars.",
         NSCalendarsFullAccessUsageDescription:
-          "Commands you run in Yo Workbench may need to read and write your calendar events.",
+          "Commands you run in T3 Code may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
-          "Commands you run in Yo Workbench may need to add events to your calendars.",
+          "Commands you run in T3 Code may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "Yo Workbench captures the active window when you use the window capture shortcut.",
+          "T3 Code captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
-          "Yo Workbench lets commands run by terminals and coding agents use the camera.",
+          "T3 Code lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:
-          "Yo Workbench lets commands run by terminals and coding agents use the microphone.",
+          "T3 Code lets commands run by terminals and coding agents use the microphone.",
         NSAppleEventsUsageDescription:
-          "Yo Workbench lets commands run by terminals and coding agents control other apps.",
+          "T3 Code lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
-          "Yo Workbench transcribes your dictation on this Mac when you choose Apple Speech.",
+          "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
       },
       // Clerk only uses the secondary redirect accepted by the upstream deployment.
-      protocols: [{ name: "Yo Workbench sign-in", schemes: ["t3code-dev"] }],
+      protocols: [{ name: "T3 Code sign-in", schemes: ["t3code-dev"] }],
       ...(signed
         ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
         : localSigner
@@ -4250,10 +4247,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     private: true,
     packageManager: rootPackageJson.packageManager,
     description:
-      "Yo Workbench is an independent fork of T3 Code, an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+      "Unofficial personal fork of T3 Code, an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
     homepage: "https://github.com/Yuning-Wu/t3-code",
-    author: "Yo Workbench contributors",
+    author: "Personal fork contributors",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
       options.platform,
