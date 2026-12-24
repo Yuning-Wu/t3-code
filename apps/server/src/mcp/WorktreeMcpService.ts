@@ -1,21 +1,16 @@
+import { CommandId, MessageId, type ProjectId, type RunId } from "@t3tools/contracts/baseSchemas";
+import type { GitCommandError, VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
+import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
+import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import {
-  CommandId,
-  type GitCommandError,
-  isRuntimeModeAbove,
-  linkOriginIsFenced,
-  type TaskFolderError,
-  MessageId,
-  type ProjectId,
-  type RunId,
   WorktreeMcpFailure,
   type WorktreeMcpContinuationStatus,
   type WorktreeMcpHandoffInput,
   type WorktreeMcpHandoffResult,
   type WorktreeMcpSetupScriptStatus,
   type WorktreeMcpStatusResult,
-  type VcsListRefsInput,
-  type VcsListRefsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeMcp";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -416,6 +411,7 @@ const make = Effect.gen(function* () {
                       continuation: {
                         messageId: ids.continuationMessageId,
                         text: input.continuationPrompt,
+                        ...(resumeRunId === null ? {} : { resumeRunId }),
                       },
                     }
                   : resumeRunId === null

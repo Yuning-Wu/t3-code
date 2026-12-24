@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { supportsClientThreadHandoff } from "@t3tools/client-runtime/handoff-request";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { createThreadHandoffEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { connectedEnvironmentIdsAtom, environmentIdentitiesAtom } from "./presentation";

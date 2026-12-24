@@ -1,6 +1,9 @@
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
-import type { OrchestrationV2AppThread, OrchestrationV2ProviderThread } from "@t3tools/contracts";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";

@@ -7,12 +7,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import {
-  ThreadId,
-  ProviderThreadId,
-  RunId,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+import { ThreadId, ProviderThreadId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -75,13 +71,13 @@ const fixture = Effect.gen(function* () {
     Effect.provideService(HostProcess.Platform, "darwin"),
   );
   const move = (cwd: string, projectName: string | null) => sync("chat", { cwd, projectName });
-  return { home, db, desktop, move, read, thread, sync };
+  return { home, path, db, desktop, move, read, thread, sync };
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Codex workspace sync", (it) => {
   it.effect("reuses exact roots, creates missing projects once and restores Recent on return", () =>
     Effect.gen(function* () {
-      const { db, move, read, thread } = yield* fixture;
+      const { db, path, move, read, thread } = yield* fixture;
       yield* move("/existing", "Different label");
       expect(thread()).toEqual({ project_id: "p", cwd: "/existing" });
       expect(read("thread-project-assignments").chat.projectId).toBe("desktop-p");
@@ -104,7 +100,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Codex workspace 
       expect(read("projectless-thread-ids")).toEqual(["other", "chat"]);
       expect(read("thread-project-assignments")).toEqual({ keep: { projectId: "x" } });
       expect(read("electron-owner-value:thread-projectless-output-directories:user").chat).toBe(
-        "/loose/outputs",
+        path.join("/loose", "outputs"),
       );
       expect(db.prepare("SELECT cwd FROM threads WHERE id='other'").get()?.cwd).toBe("/keep");
     }),

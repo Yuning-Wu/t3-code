@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2GoalCommand,
   OrchestrationV2ProviderGoal as Goal,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 export type AcpGoalAction =
   | { readonly kind: "local"; readonly goal: Goal | null; readonly reply: string }
