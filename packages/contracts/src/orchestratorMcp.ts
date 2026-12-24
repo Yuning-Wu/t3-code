@@ -198,28 +198,31 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   target: Schema.optional(
     Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),
   ),
+  fallbackToParent: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "Only if authorized. Use yours if another local providerInstanceId/model is unavailable at launch.",
+  }),
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' (default) uses parent checkout. 'worktree' starts at parent HEAD without local edits.",
     }),
   ),
   mode: Schema.optional(
     Schema.Literals(["async", "wait"]).annotate({
-      description:
-        "Default 'async'. 'wait' only if this turn needs the result. A question or approval ends the wait.",
+      description: "Default async. Wait only if needed now. Questions and approvals end it.",
     }),
   ),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
-    description: "Mode 'wait' only. At most 45 s. A timeout does not cancel the child.",
+    description: "'wait' only. Max 45 s. Child continues on timeout.",
   }),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   runtimeMode: Schema.optional(
     OrchestratorMcpRuntimeMode.annotate({
       description:
-        "Omit unless the user asks for a supervised child. Narrow modes pause for human approval, not read-only. Above yours is rejected.",
+        "Only for requested supervision. Narrow modes may pause for approval. Cannot exceed yours.",
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),

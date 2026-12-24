@@ -1950,6 +1950,9 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(threadManagementFailure));
 
+  const targetUnavailable = (error: OrchestratorMcpFailure) =>
+    error.code === "provider_unavailable" || error.code === "model_unavailable";
+
   const resolveTargetRechecking = (
     input: Parameters<typeof resolveTarget>[0] & { readonly cwd: string | undefined },
   ) => {
@@ -1964,19 +1967,17 @@ const make = Effect.gen(function* () {
     });
     if (instanceId === undefined) return resolved;
     return resolved.pipe(
-      Effect.catchIf(
-        (error) => error.code === "provider_unavailable" || error.code === "model_unavailable",
-        () =>
-          (input.cwd === undefined
-            ? providerRegistry.refreshInstance(instanceId)
-            : providerRegistry
-                .refreshInstance(instanceId)
-                .pipe(Effect.andThen(scanWorkspace(instanceId, input.cwd)))
-          ).pipe(
-            Effect.flatMap((providers) =>
-              resolveTarget({ ...input, providers: withWorkspaceModels(providers, input.cwd) }),
-            ),
+      Effect.catchIf(targetUnavailable, () =>
+        (input.cwd === undefined
+          ? providerRegistry.refreshInstance(instanceId)
+          : providerRegistry
+              .refreshInstance(instanceId)
+              .pipe(Effect.andThen(scanWorkspace(instanceId, input.cwd)))
+        ).pipe(
+          Effect.flatMap((providers) =>
+            resolveTarget({ ...input, providers: withWorkspaceModels(providers, input.cwd) }),
           ),
+        ),
       ),
     );
   };
@@ -3371,6 +3372,15 @@ const make = Effect.gen(function* () {
         input.target === undefined
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
+      if (
+        input.fallbackToParent &&
+        (environmentId !== undefined || !input.target?.providerInstanceId)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "fallbackToParent requires a local target.providerInstanceId.",
+        );
+      }
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
@@ -3415,14 +3425,29 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
+      const resolution = {
         parent,
-        target: input.target,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-      });
+      };
+      const preferred = resolveTargetRechecking({ ...resolution, target: input.target });
+      const canFallback =
+        input.fallbackToParent && input.target?.providerInstanceId !== parentRun.providerInstanceId;
+      const target = yield* canFallback
+        ? preferred.pipe(
+            Effect.catchIf(targetUnavailable, () =>
+              resolveTargetRechecking({
+                ...resolution,
+                target: {
+                  providerInstanceId: parentRun.providerInstanceId,
+                  model: parentRun.modelSelection.model,
+                },
+              }),
+            ),
+          )
+        : preferred;
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,

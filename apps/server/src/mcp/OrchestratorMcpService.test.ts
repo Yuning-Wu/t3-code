@@ -2490,17 +2490,27 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     );
   });
 
-  it.effect.each(["already advertised", "newly advertised", "still unavailable"] as const)(
-    "rechecks a delegated model that is %s",
+  it.effect.each(["listed", "refreshed", "locked", "fallback", "offline"] as const)(
+    "resolves a delegated model after a catalog check (%s)",
     (availability) =>
       Effect.gen(function* () {
         const museInstanceId = ProviderInstanceId.make("muse");
         const model = "muse-wonder-1.0";
+        const useParent = availability === "fallback" || availability === "offline";
+        const selected = useParent
+          ? { instanceId: codexInstanceId, model: "gpt-5.4" }
+          : { instanceId: museInstanceId, model };
+        const codex = providerSnapshot({
+          instanceId: codexInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          model: "gpt-5.4",
+        });
         const provider = (advertisedModel: string) =>
           providerSnapshot({
             instanceId: museInstanceId,
             driver: ProviderDriverKind.make("muse"),
             model: advertisedModel,
+            enabled: availability !== "offline",
           });
         const commands: Array<OrchestrationV2ServerCommand> = [];
         const refreshedInstances: Array<ProviderInstanceId> = [];
@@ -2508,9 +2518,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           id: taskId,
           threadId: parentThreadId,
           childThreadId,
-          providerInstanceId: museInstanceId,
-          driver: ProviderDriverKind.make("muse"),
-          model,
+          providerInstanceId: selected.instanceId,
+          driver: ProviderDriverKind.make(useParent ? "codex" : "muse"),
+          model: selected.model,
           status: "running",
         });
         yield* Effect.gen(function* () {
@@ -2518,32 +2528,26 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const delegation = service.delegateTask(scope, {
             task: "Review the change.",
             target: { providerInstanceId: museInstanceId, model },
+            ...(availability === "locked" ? {} : { fallbackToParent: true }),
             mode: "async",
             clientRequestId: availability,
           });
-          if (availability === "still unavailable") {
+          if (availability === "locked") {
             const error = yield* delegation.pipe(Effect.flip);
             assert.equal(error.code, "model_unavailable");
             assert.deepEqual(commands, []);
           } else {
             const result = yield* delegation;
-            assert.equal(result.model, model);
+            assert.equal(result.model, selected.model);
+            assert.equal(result.providerInstanceId, selected.instanceId);
             assert.equal(commands.length, 1);
-            assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
-              instanceId: museInstanceId,
-              model,
-            });
+            assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, selected);
           }
-          assert.deepEqual(
-            refreshedInstances,
-            availability === "already advertised" ? [] : [museInstanceId],
-          );
+          assert.deepEqual(refreshedInstances, availability === "listed" ? [] : [museInstanceId]);
         }).pipe(
           Effect.provide(
             layerOrchestratorMcp({
-              providers: [
-                provider(availability === "already advertised" ? model : "muse-spark-1.3"),
-              ],
+              providers: [codex, provider(availability === "listed" ? model : "muse-spark-1.3")],
               wrapProviderRegistry: (real) =>
                 ProviderRegistry.ProviderRegistry.of({
                   ...real,
@@ -2551,11 +2555,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     Effect.sync(() => {
                       refreshedInstances.push(instanceId);
                       return [
-                        provider(availability === "still unavailable" ? "muse-spark-1.3" : model),
+                        codex,
+                        provider(availability === "refreshed" ? model : "muse-spark-1.3"),
                       ];
                     }),
                 }),
-              adapterInstanceIds: [museInstanceId],
+              adapterInstanceIds: [museInstanceId, codexInstanceId],
               wrapThreads: (real) =>
                 ThreadManagementService.ThreadManagementService.of({
                   ...real,
@@ -2568,8 +2573,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                             ...childProjection,
                             thread: {
                               ...childProjection.thread,
-                              providerInstanceId: museInstanceId,
-                              modelSelection: { instanceId: museInstanceId, model },
+                              providerInstanceId: selected.instanceId,
+                              modelSelection: selected,
                             },
                           },
                     ),
