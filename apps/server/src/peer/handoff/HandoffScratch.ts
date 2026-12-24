@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 import * as PathFilter from "effect/PathFilter";
 import * as Tar from "tar";
 
+import { isScratchContainer } from "../../project/ManagedProjectFolders.ts";
 import { MAX_HANDOFF_BUNDLE_BYTES } from "./HandoffGit.ts";
 
 const MAX_ENTRIES = 10_000;
@@ -27,21 +28,47 @@ const unsupported = new ThreadHandoffError({
   message: "A No project move cannot include links or special files.",
 });
 
+const scratchFolderSteps = (
+  root: string,
+  folder: string,
+  path: Path.Path,
+): ReadonlyArray<string> | null => {
+  const resolvedRoot = path.resolve(root);
+  const resolvedFolder = path.resolve(folder);
+  const name = path.basename(resolvedFolder);
+  if (!name || isScratchContainer(name)) return null;
+  if (path.dirname(resolvedFolder) === resolvedRoot) {
+    return [resolvedFolder];
+  }
+  const documentsDir = path.join(resolvedRoot, "Documents");
+  const codexDir = path.join(documentsDir, "Codex");
+  if (path.dirname(resolvedFolder) === codexDir) {
+    return [documentsDir, codexDir, resolvedFolder];
+  }
+  return null;
+};
+
 export const pack = Effect.fn("HandoffScratch.pack")(
   function* (root: string, folder: string | null, outDir: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     // Never walk the shared scratch root, a replacement symlink, or an unrelated workspace.
-    if (
-      folder === null ||
-      path.dirname(path.resolve(folder)) !== path.resolve(root) ||
-      (yield* fs.lstat(folder)).type !== "Directory"
-    ) {
+    const steps = folder === null ? null : scratchFolderSteps(root, folder, path);
+    if (steps === null) {
       return yield* new ThreadHandoffError({
         reason: "refused",
         message: "This thread needs its own No project folder to move.",
       });
     }
+    for (const step of steps) {
+      if ((yield* fs.lstat(step)).type !== "Directory") {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "This thread needs its own No project folder to move.",
+        });
+      }
+    }
+    const verifiedFolder = steps[steps.length - 1]!;
 
     // Include the root for an empty folder. Prefix each name so tar treats a leading @ literally.
     const paths = ["./"];
@@ -49,10 +76,10 @@ export const pack = Effect.fn("HandoffScratch.pack")(
     const pending = [{ dir: "", rules: PathFilter.empty }];
     while (pending.length) {
       const { dir, rules } = pending.pop()!;
-      const entries = yield* fs.readDirectoryEntries(path.join(folder, dir));
+      const entries = yield* fs.readDirectoryEntries(path.join(verifiedFolder, dir));
       let ignored = rules;
       if (entries.some((entry) => entry.name === ".gitignore" && entry.type === "File")) {
-        const file = path.join(folder, dir, ".gitignore");
+        const file = path.join(verifiedFolder, dir, ".gitignore");
         if (Number((yield* fs.lstat(file)).size) > MAX_HANDOFF_BUNDLE_BYTES) return yield* tooLarge;
         ignored = PathFilter.concat(
           rules,
@@ -77,7 +104,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
         }
         if (!directory && type !== "File") return yield* unsupported;
         if (directory) pending.push({ dir: relative, rules: ignored });
-        else bytes += Number((yield* fs.lstat(path.join(folder, relative))).size);
+        else bytes += Number((yield* fs.lstat(path.join(verifiedFolder, relative))).size);
         if (bytes > MAX_HANDOFF_BUNDLE_BYTES || paths.length > MAX_ENTRIES) return yield* tooLarge;
         paths.push(`./${relative}`);
       }
@@ -88,7 +115,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
       try: () =>
         Tar.create(
           {
-            cwd: folder,
+            cwd: verifiedFolder,
             file: bundlePath,
             noDirRecurse: true,
             portable: true,

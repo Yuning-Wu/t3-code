@@ -895,7 +895,7 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-handoff-" });
       const scratch = path.join(root, "laptop-state", "scratch");
-      const folder = path.join(scratch, "login");
+      const folder = path.join(scratch, "Documents", "Codex", "2026-12-24-login");
       yield* fs.makeDirectory(path.join(folder, "results"), { recursive: true });
       yield* fs.writeFileString(path.join(folder, "results", "notes.md"), "# findings");
       yield* fs.writeFileString(path.join(folder, ".gitignore"), "private.txt");
