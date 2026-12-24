@@ -90,7 +90,9 @@ import * as DesktopWslServerTree from "./wsl/DesktopWslServerTree.ts";
 
 if (process.argv.includes("--version")) {
   try {
-    NodeFS.writeSync(process.stdout.fd, `${Electron.app.getVersion()}\n`);
+    const reportedVersion =
+      process.env.T3CODE_MAC_PAYLOAD_VERSION?.trim() || Electron.app.getVersion();
+    NodeFS.writeSync(process.stdout.fd, `${reportedVersion}\n`);
   } catch (error) {
     if (!(error instanceof Error) || !("code" in error) || error.code !== "EPIPE") throw error;
   }

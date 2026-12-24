@@ -105,6 +105,31 @@ export function toSystemLocaleTag(identifier: string, hourCycle?: "h12" | "h23")
   }
 }
 
+export function resolvePackagedMacPayloadOverrides(input: {
+  readonly platform: NodeJS.Platform;
+  readonly isPackaged: boolean;
+  readonly env: Record<string, string | undefined>;
+}): {
+  readonly appVersion?: string;
+  readonly appPath?: string;
+  readonly resourcesPath?: string;
+} {
+  if (input.platform !== "darwin" || !input.isPackaged) {
+    return {};
+  }
+  const appPath = input.env.T3CODE_MAC_PAYLOAD_APP_ASAR?.trim();
+  const resourcesPath = input.env.T3CODE_MAC_PAYLOAD_RESOURCES?.trim();
+  if (!appPath || !resourcesPath) {
+    return {};
+  }
+  const appVersion = input.env.T3CODE_MAC_PAYLOAD_VERSION?.trim();
+  return {
+    appPath,
+    resourcesPath,
+    ...(appVersion ? { appVersion } : {}),
+  };
+}
+
 /** @public */
 export const make = ElectronApp.of({
   metadata: Effect.gen(function* () {
@@ -125,11 +150,18 @@ export const make = ElectronApp.of({
         }),
     });
 
-    return {
-      appVersion,
-      appPath,
+    const overrides = resolvePackagedMacPayloadOverrides({
+      // oxlint-disable-next-line t3code/no-global-process-runtime -- Mirrors process.resourcesPath without changing ElectronApp.metadata service requirements.
+      platform: process.platform,
       isPackaged: Electron.app.isPackaged,
-      resourcesPath: process.resourcesPath,
+      env: process.env,
+    });
+
+    return {
+      appVersion: overrides.appVersion ?? appVersion,
+      appPath: overrides.appPath ?? appPath,
+      isPackaged: Electron.app.isPackaged,
+      resourcesPath: overrides.resourcesPath ?? process.resourcesPath,
       runningUnderArm64Translation: Electron.app.runningUnderARM64Translation === true,
     };
   }),
