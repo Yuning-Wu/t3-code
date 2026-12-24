@@ -3861,17 +3861,8 @@ export const OrchestrationV2Command = Schema.Union([
     worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     expectedWorktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     expectedBranch: Schema.optional(Schema.NullOr(GitRefName)),
-    /** Queue the next run in the same commit as the workspace change. */
-    continuation: Schema.optional(
-      Schema.Union([
-        Schema.Struct({
-          messageId: MessageId,
-          text: Schema.String,
-          resumeRunId: Schema.optionalKey(RunId),
-        }),
-        Schema.Struct({ messageId: MessageId, resumeRunId: RunId }),
-      ]),
-    ),
+    /** Resume this run's task in the same commit as the workspace change. */
+    continuation: Schema.optional(Schema.Struct({ messageId: MessageId, resumeRunId: RunId })),
     /** Keep live provider sessions attached across a worktree change (honored only in Full access). */
     keepSession: Schema.optional(Schema.Boolean),
     /** Reject if another active run has taken over the thread. */

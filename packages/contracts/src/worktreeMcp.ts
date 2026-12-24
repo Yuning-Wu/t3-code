@@ -21,12 +21,6 @@ export const WorktreeMcpHandoffInput = Schema.Struct({
       description: "Default true.",
     }),
   ),
-  continuationPrompt: Schema.optional(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
-      description:
-        "Next-turn prompt when sandboxed modes restart. Ignored when staying live in place.",
-    }),
-  ),
 });
 export type WorktreeMcpHandoffInput = typeof WorktreeMcpHandoffInput.Type;
 

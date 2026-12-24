@@ -1028,19 +1028,15 @@ function metadataUpdateContinuation(
     attachments: [],
     dispatchMode: { type: "queue_after_active" },
     createdBy: "agent",
-    ...("text" in continuation
-      ? { text: continuation.text, creationSource: "mcp" as const }
-      : {
-          text: "Handoff succeeded. You're in the new worktree. If work remains, continue here. Otherwise, confirm the move and stop.",
-          creationSource: "server" as const,
-          senderThreadId: command.threadId,
-          notification: {
-            source: { kind: "system" as const },
-            outcome: "updated" as const,
-            summary: "Resumed thread",
-            sourceRunId: continuation.resumeRunId,
-          },
-        }),
+    text: "Handoff succeeded. You're in the new worktree. If work remains, continue here. Otherwise, confirm the move and stop.",
+    creationSource: "server",
+    senderThreadId: command.threadId,
+    notification: {
+      source: { kind: "system" },
+      outcome: "updated",
+      summary: "Resumed thread",
+      sourceRunId: continuation.resumeRunId,
+    },
   };
 }
 
@@ -19464,16 +19460,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: "Another run took over the thread during the worktree handoff.",
             });
           }
-          if (command.continuation?.resumeRunId !== undefined) {
+          if (command.continuation !== undefined) {
             const stopped = yield* stopReachedRun(
               command,
               command.threadId,
               command.continuation.resumeRunId,
             );
-            if ("text" in command.continuation) {
-              // An explicit prompt still runs when its caller ended without a Stop.
-              if (stopped) continuation = undefined;
-            } else if (stopped || run?.status !== "running" || run.providerThreadId === null) {
+            if (stopped || run?.status !== "running" || run.providerThreadId === null) {
               continuation = undefined;
             } else if (continuation !== undefined) {
               continuation = {
