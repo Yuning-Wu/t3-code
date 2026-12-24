@@ -572,6 +572,7 @@ export const PullRequestMergeQueueEntry = Schema.Struct({
 export type PullRequestMergeQueueEntry = typeof PullRequestMergeQueueEntry.Type;
 
 export const PullRequestSummary = Schema.Struct({
+  releaseReady: Schema.optional(Schema.Boolean),
   provider: SourceControlProviderKind,
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,

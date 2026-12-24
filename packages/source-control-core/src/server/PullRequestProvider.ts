@@ -118,6 +118,7 @@ export interface ProviderChangeRequest {
 }
 
 export interface ProviderChangeRequestSummary {
+  readonly releaseReady?: boolean;
   readonly number: number;
   readonly title: string;
   readonly url: string;

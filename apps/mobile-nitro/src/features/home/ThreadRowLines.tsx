@@ -179,7 +179,32 @@ export function HighlightedTitle(props: {
 }
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 
+export function ThreadPrIcon({
+  name,
+  color,
+  opacity,
+  deployed,
+}: {
+  readonly name: string;
+  readonly color: string;
+  readonly opacity: number;
+  readonly deployed: boolean;
+}) {
+  const icon = <Icon name={name} size={12} color={color} opacity={opacity} />;
+  if (!deployed) return icon;
+  return (
+    <View layout={{ width: 12, height: 12 }}>
+      {icon}
+      <View layout={{ position: "absolute", right: 0, top: -1 }}>
+        <Icon name="checkmark" size={6} color={color} opacity={opacity} />
+      </View>
+    </View>
+  );
+}
+
 export interface ThreadRowPrDisplay {
+  readonly deployed?: boolean;
+  readonly alertColor?: string;
   readonly icon: string;
   readonly label: string;
   readonly color: string;
@@ -384,7 +409,15 @@ export function renderThreadRowToken(
       const pr = content.pr;
       const badge = (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name={pr.icon} size={12} color={pr.color} opacity={opacity} />
+          {pr.alertColor ? (
+            <Icon name="circle.fill" size={6} color={pr.alertColor} opacity={opacity} />
+          ) : null}
+          <ThreadPrIcon
+            name={pr.icon}
+            color={pr.color}
+            opacity={opacity}
+            deployed={pr.deployed === true}
+          />
           <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={pr.color} style={dimStyle}>
             {pr.label}
           </Text>

@@ -39,6 +39,8 @@ import {
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
+  deliveryLabel,
+  type ThreadDelivery,
   isThreadPullRequestDismissed,
   openFirstPullRequestListLines,
   type PullRequestListLine,
@@ -266,8 +268,12 @@ function linkedPullRequestSnapshotStatus(
   };
 }
 
+type ThreadLinkIconProps = { className?: string; "aria-hidden"?: boolean };
+
 export interface ThreadPullRequestBadgePresentation {
-  readonly Icon: PullRequestGlyphIcon;
+  readonly Icon: ComponentType<ThreadLinkIconProps>;
+  readonly attention?: boolean;
+  readonly delivery?: boolean;
   readonly toneClassName: string;
   readonly label: string;
   readonly text: string | number;
@@ -542,8 +548,24 @@ function resolveThreadPullRequestBadgePresentation(
   };
 }
 
+function DeployedMergeIcon(props: ThreadLinkIconProps) {
+  return (
+    <PullRequestGlyph.merged {...props}>
+      <path strokeWidth={2.8} d="m12 6 3.2 3.2L21.5 2.8" />
+    </PullRequestGlyph.merged>
+  );
+}
+
+const deliveryStyles = {
+  testing: { Icon: PullRequestGlyph.merged, toneClassName: "text-info-foreground" },
+  pending: { Icon: PullRequestGlyph.pullRequest, toneClassName: "text-warning-foreground" },
+  deployed: { Icon: DeployedMergeIcon, toneClassName: "text-success-foreground" },
+  attention: { Icon: PullRequestGlyph.pullRequest, toneClassName: "text-error-foreground" },
+};
+
 export function ThreadPullRequestBadgeControl({
   render,
+  delivery,
   badge,
   environmentId,
   projectId,
@@ -557,6 +579,7 @@ export function ThreadPullRequestBadgeControl({
 }: {
   render: ReactElement<{ render?: useRender.RenderProp }>;
   badge: ThreadPullRequestBadge | null;
+  delivery?: ThreadDelivery | undefined;
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
   pullRequests: ReadonlyArray<ThreadPullRequestLink>;
@@ -568,15 +591,24 @@ export function ThreadPullRequestBadgeControl({
   side?: ThreadLinkBadgeSide | undefined;
 }) {
   const m = useMessages();
-  const presentation = resolveThreadPullRequestBadgePresentation({ badge, number, url, status }, m);
+  const presentation = delivery
+    ? {
+        ...deliveryStyles[delivery.stage ?? "attention"],
+        delivery: true,
+        attention: delivery.attention && delivery.stage !== null,
+        label: deliveryLabel(delivery, m),
+        text: delivery.link.number,
+        more: visibleThreadPullRequests(pullRequests).length - 1,
+      }
+    : resolveThreadPullRequestBadgePresentation({ badge, number, url, status }, m);
   if (presentation === null) return null;
   return (
     <PullRequestBadge
       render={render}
       presentation={presentation}
       opensList={badge !== null && (badge.kind === "stack" || badge.others > 0)}
-      url={url}
-      number={number}
+      url={delivery?.link.url ?? url}
+      number={delivery?.link.number ?? number}
       status={status}
       environmentId={environmentId}
       projectId={projectId}
@@ -646,8 +678,14 @@ function PullRequestBadge({
       Icon={presentation.Icon}
       toneClassName={presentation.toneClassName}
       text={presentation.text}
+      attention={presentation.attention}
       side={side}
     >
+      {presentation.delivery ? (
+        <div className={cn("mb-1 font-medium", presentation.toneClassName)}>
+          {presentation.label}
+        </div>
+      ) : null}
       {pullRequests.some((link) => link.source !== "stack-dismissed") ? (
         <ThreadPullRequestsMiniList
           environmentId={environmentId}
@@ -678,14 +716,16 @@ function ThreadLinkBadge({
   Icon,
   toneClassName,
   text,
+  attention,
   capText = true,
   side = "top",
   children,
 }: {
   control: ReactElement;
-  Icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+  Icon: ComponentType<ThreadLinkIconProps>;
   toneClassName: string;
   text: string | number;
+  attention?: boolean | undefined;
   /** Issue keys show in full; they are what tells neighbouring issues apart. */
   capText?: boolean | undefined;
   side?: ThreadLinkBadgeSide | undefined;
@@ -708,6 +748,9 @@ function ThreadLinkBadge({
       }
     >
       <span className={cn("contents font-normal text-xs tabular-nums", toneClassName)}>
+        {attention ? (
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-error" />
+        ) : null}
         <Icon aria-hidden className="size-3 shrink-0" />
         <span className={cn("truncate", capText && "max-w-16")}>{text}</span>
       </span>

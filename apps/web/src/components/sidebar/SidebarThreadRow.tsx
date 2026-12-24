@@ -1450,10 +1450,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     if (!props.isRouteThread) onThreadActivate(threadRef);
   };
   const prBadge =
-    prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
+    prBadgeShape?.delivery !== null && (prBadgeShape?.kind === "stack" || pr || currentLinkedPr) ? (
       <ThreadPullRequestBadgeControl
         render={<InlineButton />}
         badge={prBadgeShape}
+        delivery={prBadgeShape?.delivery}
         environmentId={thread.environmentId}
         projectId={thread.projectId}
         pullRequests={thread.pullRequests}

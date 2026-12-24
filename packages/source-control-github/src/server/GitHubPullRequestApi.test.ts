@@ -1040,6 +1040,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
         baseRefName: "main",
         headRefName: `feat/${number}`,
+        labels: { nodes: number === 7 ? [{ name: "ready-to-release" }] : [] },
         state: "OPEN",
         isDraft: false,
         mergeable: "MERGEABLE",
@@ -1114,6 +1115,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
           mergeability: "mergeable",
         },
       );
+      assert.strictEqual(seven?.releaseReady, true);
+      assert.strictEqual(eight?.releaseReady, false);
       assert.strictEqual(eight?.headBranch, "feat/8");
       assert.deepStrictEqual(
         [seven?.stack, eight?.stack],
@@ -1240,6 +1243,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       author: null,
                       baseRefName: "main",
                       headRefName: "feat/eight",
+                      labels: { nodes: [] },
                       state: "OPEN",
                       isDraft: false,
                       mergeable: "MERGEABLE",

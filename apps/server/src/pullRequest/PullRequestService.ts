@@ -2390,6 +2390,11 @@ const make = Effect.gen(function* () {
     ...(changeRequest.reviewDecision === undefined
       ? {}
       : { reviewDecision: changeRequest.reviewDecision }),
+    ...("labels" in changeRequest
+      ? { releaseReady: changeRequest.labels.some((label) => label.name === "ready-to-release") }
+      : changeRequest.releaseReady === undefined
+        ? {}
+        : { releaseReady: changeRequest.releaseReady }),
     ...(changeRequest.checksState === undefined ? {} : { checksState: changeRequest.checksState }),
     ...(changeRequest.mergeability === undefined
       ? {}
@@ -4197,6 +4202,7 @@ const make = Effect.gen(function* () {
   ): PullRequestSummary => ({
     // Detail does not carry review/check summaries. Keep the last summary observation.
     ...previous,
+    releaseReady: detail.labels.some((label) => label.name === "ready-to-release"),
     provider: detail.provider,
     projectId: detail.projectId,
     repository: detail.repository,

@@ -1,3 +1,8 @@
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
@@ -360,8 +365,15 @@ function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): s
     : null;
 }
 
+// One small local read per sweep, including for merged links whose host sync has stopped.
+// No notification contents or credentials leave the server.
+const deliveryLedger = Schema.Record(
+  Schema.String,
+  Schema.Record(Schema.String, Schema.Literals(["tracked", "failed", "deployed"])),
+);
 function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
   return {
+    ...(summary.releaseReady ? { releaseReady: true } : {}),
     state: summary.state,
     title: summary.title,
     headBranch: summary.headBranch,
@@ -411,6 +423,8 @@ function avatarIdentity(avatarUrl: string | null | undefined): string | null {
 
 function snapshotFieldsEqual(left: SnapshotFields, right: SnapshotFields): boolean {
   return (
+    left.delivery === right.delivery &&
+    left.releaseReady === right.releaseReady &&
     left.state === right.state &&
     left.title === right.title &&
     left.headBranch === right.headBranch &&
@@ -510,6 +524,20 @@ export class PullRequestSyncReactor extends Context.Service<
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const ledgerPath = path.join(
+    yield* HostProcess.HomeDirectory,
+    ".agent-skills",
+    "state",
+    "lark",
+    "release-reviews",
+    "delivery.json",
+  );
+  const loadDelivery = fs.readFileString(ledgerPath).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(deliveryLedger))),
+    Effect.orElseSucceed(() => null),
+  );
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
@@ -569,6 +597,16 @@ export const make = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(now);
     const nowIso = DateTime.formatIso(now);
 
+    const releases = threads.length ? yield* loadDelivery : null;
+    const deliveryFor = (link: ThreadPullRequestLink) => {
+      const key = normalizeThreadPullRequestKey(link);
+      const repo = releases?.[`${key.host}/${key.repository}`.toLowerCase()];
+      return (
+        repo?.[String(link.number)] ??
+        link.snapshot?.delivery ??
+        (repo && link.snapshot?.baseBranch !== "dev" ? "tracked" : undefined)
+      );
+    };
     const groups = new Map<string, Array<LinkEntry>>();
     for (const thread of threads) {
       for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
@@ -691,7 +729,8 @@ export const make = Effect.gen(function* () {
         ),
       );
       missing.delete(key);
-      const fields = snapshotFieldsOf(summary);
+      const delivery = deliveryFor(first.link);
+      const fields = { ...snapshotFieldsOf(summary), ...(delivery ? { delivery } : {}) };
       const needsStack =
         refreshRequested ||
         retryStacks.has(key) ||
@@ -832,6 +871,29 @@ export const make = Effect.gen(function* () {
             : Effect.void,
         ),
       );
+    if (scope === "all" && releases) {
+      // Only local evidence changed. Keep the saved host state, including stack and watch.
+      for (const [key, entries] of groups) {
+        if (isDue(key, entries, nowMs)) continue;
+        for (const { thread, link } of entries) {
+          const delivery = deliveryFor(link);
+          if (!delivery || !link.snapshot || delivery === link.snapshot.delivery) continue;
+          const uuid = yield* random.uuidV4();
+          yield* engine
+            .dispatch({
+              type: "thread.pull-request-link.sync",
+              commandId: CommandId.make(`server:delivery:${uuid}`),
+              threadId: thread.id,
+              ...normalizeThreadPullRequestKey(link),
+              snapshot: { ...link.snapshot, delivery, syncedAt: nowIso },
+              stack: link.stack,
+            })
+            .pipe(
+              Effect.catchCause(logSkipped("delivery refresh skipped", { threadId: thread.id })),
+            );
+        }
+      }
+    }
     const groupsByHost = Map.groupBy(
       Array.from(groups).filter(([key]) => scope === "all" || requested.has(key)),
       ([, entries]) => pauseKeyOf(entries[0]!),
@@ -1063,4 +1125,6 @@ export const make = Effect.gen(function* () {
   return { start, drain: worker.drain, requestSync } satisfies PullRequestSyncReactor["Service"];
 });
 
-export const layer = Layer.effect(PullRequestSyncReactor, make);
+export const layer = Layer.effect(PullRequestSyncReactor, make).pipe(
+  Layer.provide([NodeFileSystem.layer, NodePath.layer]),
+);

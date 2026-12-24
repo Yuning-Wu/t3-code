@@ -16,6 +16,7 @@ import {
   pullRequestListLines,
   selectInlineLinkedPullRequests,
   threadPullRequestSearchTerms,
+  resolveThreadDelivery,
   resolveThreadCurrentPullRequest,
   resolveThreadPullRequestChains,
   resolveThreadPullRequestBadge,
@@ -67,6 +68,55 @@ function link(
     ...input,
   };
 }
+
+describe("thread delivery", () => {
+  const dev = link(4188, { snapshot: snapshot({ baseBranch: "dev", state: "merged" }) });
+  const main = (fields: Partial<ThreadPullRequestSnapshot>) =>
+    link(4220, { snapshot: snapshot({ delivery: "tracked", ...fields }) });
+  it("keeps development quiet, including closed attempts and drafts", () => {
+    expect(
+      resolveThreadDelivery([link(1, { snapshot: snapshot({ baseBranch: "dev" }) })]),
+    ).toBeNull();
+    expect(resolveThreadDelivery([main({ state: "closed" })])).toBeNull();
+    expect(resolveThreadDelivery([main({ releaseReady: true, isDraft: true })])).toBeNull();
+    expect(resolveThreadDelivery([dev])).toEqual({ link: dev, stage: "testing", attention: false });
+    expect(resolveThreadDelivery([main({}), dev])?.stage).toBe("testing");
+  });
+  it("requires a production receipt, even after merge", () => {
+    expect(resolveThreadDelivery([main({ releaseReady: true })])?.stage).toBe("pending");
+    expect(resolveThreadDelivery([main({ state: "merged" })])?.stage).toBe("pending");
+    const delivered = main({ state: "merged", delivery: "deployed", checksState: "failing" });
+    const old = link(4190, { snapshot: snapshot({ state: "closed" }) });
+    expect(resolveThreadDelivery([old, delivered, dev])).toEqual({
+      link: delivered,
+      stage: "deployed",
+      attention: false,
+    });
+    expect(resolveThreadDelivery([delivered, link(4221, { snapshot: dev.snapshot })])?.stage).toBe(
+      "testing",
+    );
+  });
+  it("only flags the current failure and clears on recovery", () => {
+    expect(resolveThreadDelivery([main({ checksState: "failing" })])).toMatchObject({
+      stage: null,
+      attention: true,
+    });
+    expect(resolveThreadDelivery([main({ mergeability: "conflicting" }), dev])).toMatchObject({
+      stage: "testing",
+      attention: true,
+    });
+    expect(resolveThreadDelivery([main({ state: "merged", delivery: "failed" })])).toMatchObject({
+      stage: "pending",
+      attention: true,
+    });
+    expect(resolveThreadDelivery([main({ checksState: "passing" }), dev])?.attention).toBe(false);
+  });
+  it("keeps unrelated repositories, mixed links and stacks on the native badge", () => {
+    expect(resolveThreadDelivery([link(1, { snapshot: snapshot() })])).toBeUndefined();
+    expect(resolveThreadDelivery([dev, link(2, { repository: "other/repo" })])).toBeUndefined();
+    expect(resolveThreadDelivery([dev, link(2, { source: "stack" })])).toBeUndefined();
+  });
+});
 
 describe("applyThreadPullRequestLinkUpdate", () => {
   it("folds a TanStack Source companion link into its pull request", () => {

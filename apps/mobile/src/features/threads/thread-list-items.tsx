@@ -172,6 +172,7 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+import { deliverySymbol } from "@t3tools/client-runtime/thread-pull-requests";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
@@ -3091,25 +3092,49 @@ export function threadRowItemNode(
       if (!pr) return null;
       const badge = (
         <>
-          <SymbolView
-            name={
-              pr.kind === "stack"
-                ? PullRequestGlyph.stack
-                : pr.state === null
-                  ? PullRequestGlyph.pullRequest
-                  : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }, m).icon
-            }
-            size={12}
-            tintColorClassName={
-              pr.state === null || pr.isDraft
-                ? tone.mutedIcon
-                : pr.state === "open"
-                  ? "accent-adaptive-emerald-600-400"
-                  : pr.state === "closed"
-                    ? "accent-adaptive-rose-600-400"
-                    : "accent-adaptive-violet-600-400"
-            }
-          />
+          {pr.delivery?.attention && pr.delivery.stage ? (
+            <View className="size-1.5 rounded-full bg-adaptive-rose-600-400" />
+          ) : null}
+          <View className="relative size-3">
+            <SymbolView
+              name={
+                pr.delivery
+                  ? deliverySymbol(pr.delivery.stage)
+                  : pr.kind === "stack"
+                    ? PullRequestGlyph.stack
+                    : pr.state === null
+                      ? PullRequestGlyph.pullRequest
+                      : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }, m).icon
+              }
+              size={12}
+              tintColorClassName={
+                pr.delivery
+                  ? pr.delivery.stage === "testing"
+                    ? "accent-adaptive-sky-600-400"
+                    : pr.delivery.stage === "pending"
+                      ? "accent-adaptive-amber-700-300"
+                      : pr.delivery.stage === "deployed"
+                        ? "accent-adaptive-emerald-600-400"
+                        : "accent-adaptive-rose-600-400"
+                  : pr.state === null || pr.isDraft
+                    ? tone.mutedIcon
+                    : pr.state === "open"
+                      ? "accent-adaptive-emerald-600-400"
+                      : pr.state === "closed"
+                        ? "accent-adaptive-rose-600-400"
+                        : "accent-adaptive-violet-600-400"
+              }
+            />
+            {pr.delivery?.stage === "deployed" ? (
+              <View className="absolute right-0 -top-px">
+                <SymbolView
+                  name="checkmark"
+                  size={6}
+                  tintColorClassName="accent-adaptive-emerald-600-400"
+                />
+              </View>
+            ) : null}
+          </View>
           <Text
             accessibilityLabel={pr.accessibilityLabel}
             className={cn("font-mono text-xs", pr.textClassName)}

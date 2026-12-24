@@ -3,6 +3,20 @@ import { GraphQL, GraphQLGroup } from "effect/graphql"
 import * as Schema from "effect/Schema"
 import * as Shared from "../../schema/github.graphql.ts"
 
+/** A label for categorizing Issues, Pull Requests, Milestones, or Discussions with a given Repository. */
+export const Label = Schema.Struct({
+  /** Identifies the label name. */
+  name: Schema.String
+})
+export interface Label extends Schema.Struct.Type<typeof Label.fields> {}
+
+/** The connection type for Label. */
+export const LabelConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Label)))
+})
+export interface LabelConnection extends Schema.Struct.Type<typeof LabelConnection.fields> {}
+
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
 export const User = Schema.Struct({
   __typename: Schema.Literal("User"),
@@ -89,6 +103,8 @@ export const PullRequestSummaryFieldsBase = Schema.Struct({
   headRefName: Schema.String,
   /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
   baseRefName: Schema.String,
+  /** A list of labels associated with the object. */
+  labels: Schema.NullOr(LabelConnection),
   /** The actor who authored the comment. */
   author: Schema.NullOr(Schema.Union([
     User,
@@ -292,7 +308,7 @@ export const PullRequestSummary = GraphQL.query("PullRequestSummary", {
     ],
     fragments: [
       { name: "PullRequestSummaryFields", body: ["on PullRequest{...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{state isMinimized author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state isMinimized}}}"] },
-      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
+      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName labels(first:30){nodes{name}}author{__typename login avatarUrl...on User{name}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
     ]
   },
   variables: {
@@ -369,7 +385,7 @@ export const PullRequestSummaryLegacy = GraphQL.query("PullRequestSummaryLegacy"
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}}}"] }
     ],
     fragments: [
-      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
+      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName labels(first:30){nodes{name}}author{__typename login avatarUrl...on User{name}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
     ]
   },
   variables: {
@@ -435,7 +451,7 @@ export const PullRequestSummaryWithStacks = GraphQL.query("PullRequestSummaryWit
     ],
     fragments: [
       { name: "PullRequestSummaryFields", body: ["on PullRequest{...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{state isMinimized author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state isMinimized}}}"] },
-      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
+      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName labels(first:30){nodes{name}}author{__typename login avatarUrl...on User{name}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
     ]
   },
   variables: {

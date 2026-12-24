@@ -105,6 +105,7 @@ import {
   HighlightedTitle,
   renderThreadRowToken,
   searchTitleParts,
+  ThreadPrIcon,
   ThreadRowLines,
   type ThreadRowItemContent,
   TITLE_TEXT_LAYOUT,
@@ -885,8 +886,12 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             ? null
             : {
                 icon: pr.icon,
+                deployed: pr.delivery?.stage === "deployed",
                 label: pr.label,
                 color: prColor(theme, pr),
+                ...(pr.delivery?.attention && pr.delivery.stage
+                  ? { alertColor: theme.closed }
+                  : {}),
                 ...(live ? { onPress: () => live.onOpenPullRequest(pr) } : {}),
               },
         environmentLabel: context.environmentLabel,
@@ -1173,12 +1178,17 @@ function defaultThreadCard(
           }}
           layout={pr === null ? COLLAPSED_LAYOUT : PR_PRESSABLE_LAYOUT}
         >
-          <Icon
-            name={pr === null ? "" : pr.icon}
-            size={pr === null ? 0 : 12}
-            color={pr === null ? theme.muted : prColor(theme, pr)}
-            opacity={fadeOpacity}
-          />
+          {pr?.delivery?.attention && pr.delivery.stage ? (
+            <Icon name="circle.fill" size={6} color={theme.closed} opacity={fadeOpacity} />
+          ) : null}
+          {pr === null ? null : (
+            <ThreadPrIcon
+              name={pr.icon}
+              deployed={pr.delivery?.stage === "deployed"}
+              color={prColor(theme, pr)}
+              opacity={fadeOpacity}
+            />
+          )}
           <Text
             fontSize={13}
             color={pr === null ? theme.muted : prColor(theme, pr)}
@@ -1991,6 +2001,18 @@ const SWIPE_BUTTONS = {
 } as const;
 
 function prColor(theme: Theme, pr: NonNullable<ReturnType<typeof threadPrBadge>>) {
+  if (pr.delivery) {
+    switch (pr.delivery.stage) {
+      case "testing":
+        return theme.working;
+      case "pending":
+        return theme.draft;
+      case "deployed":
+        return theme.done;
+      case null:
+        return theme.closed;
+    }
+  }
   if (pr.state === null || pr.isDraft) return theme.muted;
   return pr.state === "open" ? theme.online : pr.state === "closed" ? theme.closed : theme.merged;
 }

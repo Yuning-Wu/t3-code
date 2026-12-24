@@ -48,6 +48,26 @@ describe("resolveThreadPrSource compatibility", () => {
   };
   const branchRef = { ...legacyRef, number: 2, url: "https://github.com/t3tools/t3code/pull/2" };
 
+  it("hides the development branch fallback and only shows the last release number", () => {
+    const dev = linkedPr(3, { snapshot: { ...linkedPr(3).snapshot!, baseBranch: "dev" } });
+    const thread = {
+      pullRequests: [dev],
+      linkedPullRequest: legacyRef,
+      branchPullRequest: branchRef,
+    };
+    expect(resolveThreadPrSource(thread, true)).toEqual({
+      linkedPresentation: null,
+      pullRequestRef: null,
+    });
+    const live = linkedPr(4, {
+      snapshot: { ...linkedPr(4).snapshot!, state: "merged", delivery: "deployed" },
+    });
+    expect(resolveThreadPrSource({ ...thread, pullRequests: [dev, live] }, true)).toMatchObject({
+      linkedPresentation: { label: "4", accessibilityLabel: "Deployed #4", others: 1 },
+      pullRequestRef: null,
+    });
+  });
+
   it("uses snapshots without polling once the server config loads", () => {
     expect(
       resolveThreadPrSource(

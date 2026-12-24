@@ -39,6 +39,8 @@ export const ThreadPullRequestLinkSource = Schema.Literals([
 export type ThreadPullRequestLinkSource = typeof ThreadPullRequestLinkSource.Type;
 
 export const ThreadPullRequestSnapshot = Schema.Struct({
+  releaseReady: Schema.optional(Schema.Boolean),
+  delivery: Schema.optional(Schema.Literals(["tracked", "deployed", "failed"])),
   state: PullRequestState,
   title: TrimmedNonEmptyString,
   headBranch: GitRefName,

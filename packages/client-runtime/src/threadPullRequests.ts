@@ -1,5 +1,7 @@
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { msg, type M } from "gt-i18n";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import {
   makeThreadPullRequests,
@@ -34,6 +36,87 @@ export const {
   isThreadPullRequestDismissed,
   applyThreadPullRequestLinkUpdate,
 } = makeThreadPullRequests(sourceControlClients);
+
+export interface ThreadDelivery {
+  readonly link: ThreadPullRequestLink;
+  readonly stage: "testing" | "pending" | "deployed" | null;
+  readonly attention: boolean;
+}
+
+const deliveryLabels = {
+  testing: msg("Ready for testing"),
+  pending: msg("Awaiting release"),
+  deployed: msg("Deployed"),
+  attention: msg("Needs attention"),
+};
+
+export function deliveryLabel({ link, stage, attention }: ThreadDelivery, resolve: M) {
+  const title = resolve(deliveryLabels[stage ?? "attention"]);
+  return [title, stage && attention ? resolve(deliveryLabels.attention) : "", `#${link.number}`]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function deliverySymbol(stage: ThreadDelivery["stage"]) {
+  switch (stage) {
+    case "pending":
+    case null:
+      return "arrow.triangle.pull";
+    case "testing":
+    case "deployed":
+      return "arrow.triangle.merge";
+  }
+}
+
+/** Undefined keeps the standard PR badge. Null leaves work in progress unmarked.
+ * PR numbers order successive rounds within one repository, even if an old PR gets edited. */
+export function resolveThreadDelivery(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+): ThreadDelivery | null | undefined {
+  const visible = visibleThreadPullRequests(links);
+  const first = visible[0];
+  if (!first) return undefined;
+  let current: ThreadPullRequestLink | undefined;
+  let tracked = false;
+  let tested = 0;
+  let lastRelease = 0;
+  for (const link of visible) {
+    const s = link.snapshot;
+    if (
+      link.host !== first.host ||
+      link.repository.toLowerCase() !== first.repository.toLowerCase() ||
+      link.stack ||
+      link.source === "stack"
+    )
+      return undefined;
+    if (!s) continue;
+    if (s.baseBranch !== "dev" && s.baseBranch !== "main") {
+      if (s.state === "open") return undefined;
+      continue;
+    }
+    if (s.baseBranch === "dev" || s.delivery || s.releaseReady) tracked = true;
+    if (s.state === "closed") continue;
+    if (s.state === "merged") {
+      if (s.baseBranch === "dev") tested = Math.max(tested, link.number);
+      else lastRelease = Math.max(lastRelease, link.number);
+    }
+    if (!current || link.number > current.number) current = link;
+  }
+  if (!tracked) return undefined;
+  const s = current?.snapshot;
+  if (!current || !s) return null;
+  const attention =
+    s.delivery === "failed" ||
+    (s.state === "open" && (s.checksState === "failing" || s.mergeability === "conflicting"));
+  if (s.baseBranch === "main" && (s.state === "merged" || (s.releaseReady && !s.isDraft))) {
+    const deployed = s.state === "merged" && s.delivery === "deployed";
+    return { link: current, stage: deployed ? "deployed" : "pending", attention };
+  }
+  if (tested > lastRelease && (s.baseBranch === "main" || s.state === "merged")) {
+    return { link: current, stage: "testing", attention };
+  }
+  return attention ? { link: current, stage: null, attention } : null;
+}
 
 type ProjectThread = Parameters<typeof threadPullRequestsOf>[0] & { readonly projectId: string };
 

@@ -1104,6 +1104,7 @@ export function pullRequestLookup(changeRequest: {
 }
 
 export interface GitHubPullRequestSummary {
+  readonly releaseReady: boolean;
   readonly number: number;
   readonly title: string;
   readonly url: string;
@@ -1129,6 +1130,7 @@ export function toPullRequestSummary(
   pr: PullRequestSummaryFieldsBase & VerdictReviewFields & Parameters<typeof toStackMembership>[0],
 ): GitHubPullRequestSummary {
   return {
+    releaseReady: nodesOf(pr.labels).some((label) => label.name === "ready-to-release"),
     number: pr.number,
     title: pr.title,
     url: pr.url,

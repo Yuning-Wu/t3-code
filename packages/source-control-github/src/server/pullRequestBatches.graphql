@@ -17,6 +17,11 @@ fragment PullRequestSummaryFieldsBase on PullRequest {
   closedAt
   headRefName
   baseRefName
+  labels(first: 30) {
+    nodes {
+      name
+    }
+  }
   author {
     login
     avatarUrl

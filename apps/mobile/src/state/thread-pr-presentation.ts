@@ -12,6 +12,9 @@ import {
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 
 import {
+  deliveryLabel,
+  resolveThreadDelivery,
+  type ThreadDelivery,
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
@@ -24,6 +27,7 @@ import type { MessageResolver } from "../i18n/messages";
 export type ThreadPr = NonNullable<VcsStatusResult["pr"]>;
 
 export interface ThreadPrPresentation {
+  readonly delivery?: ThreadDelivery;
   readonly number: number;
   readonly state: ThreadPr["state"] | null;
   readonly kind: "pull-request" | "stack";
@@ -110,12 +114,37 @@ export function presentThreadLinkedPullRequests(
   links: ReadonlyArray<ThreadPullRequestLink>,
   resolve: MessageResolver = mSource,
 ): ThreadPrPresentation | null {
-  const link = resolveThreadCurrentPullRequestLink(links);
+  const delivery = resolveThreadDelivery(links);
+  if (delivery === null) return null;
+  const link = delivery?.link ?? resolveThreadCurrentPullRequestLink(links);
   const badge = resolveThreadPullRequestBadge(links);
   if (link === null || badge === null) return null;
   const { changeRequest } =
     sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined);
   const snapshot = link.snapshot;
+  if (delivery) {
+    return {
+      delivery,
+      kind: "pull-request",
+      others: badge.kind === "stack" ? badge.layers - 1 : badge.others,
+      number: link.number,
+      state: snapshot?.state ?? null,
+      isDraft: snapshot?.isDraft ?? false,
+      updatedAt: snapshot?.updatedAt ?? null,
+      url: link.url,
+      changeRequest,
+      label: String(link.number),
+      accessibilityLabel: deliveryLabel(delivery, resolve),
+      textClassName:
+        delivery.stage === "testing"
+          ? "text-adaptive-sky-600-400"
+          : delivery.stage === "pending"
+            ? "text-adaptive-amber-700-300"
+            : delivery.stage === "deployed"
+              ? "text-adaptive-emerald-600-400"
+              : "text-adaptive-rose-600-400",
+    };
+  }
   const linkedCount = badge.kind === "pull-request" && badge.others > 0 ? badge.others + 1 : null;
   const isMultiple = badge.kind === "stack" || linkedCount !== null;
   const state = isMultiple
@@ -357,10 +386,11 @@ export function resolveThreadPrSource(
   resolve: MessageResolver = mSource,
 ) {
   const linkedPresentation = supportsSnapshots
-    ? presentThreadLinkedPullRequests(thread.pullRequests, resolve)
+    ? presentThreadLinkedPullRequests(thread.pullRequests ?? [], resolve)
     : null;
   const pullRequestRef =
-    linkedPresentation !== null
+    linkedPresentation !== null ||
+    (supportsSnapshots && resolveThreadDelivery(thread.pullRequests ?? []) === null)
       ? null
       : ((supportsSnapshots
           ? thread.branchPullRequest

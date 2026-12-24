@@ -1,3 +1,5 @@
+import * as NodePath from "@effect/platform-node/NodePath";
+import * as FileSystem from "effect/FileSystem";
 import {
   EventId,
   MessageId,
@@ -134,6 +136,7 @@ function makeSummary(
 }
 
 interface HarnessOptions {
+  readonly delivery?: Record<string, Record<string, "deployed" | "failed" | "tracked">>;
   readonly invalidate?: PullRequestService.PullRequestService["Service"]["invalidate"];
   readonly batchesReads?: (input: PullRequestRef) => boolean;
   readonly threads: ReadonlyArray<OrchestrationV2AppThread>;
@@ -278,7 +281,16 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
   );
 
   const seededReactor = Layer.effectDiscard(seedThreads(options.threads)).pipe(
-    Layer.provideMerge(PullRequestSyncReactor.layer),
+    Layer.provideMerge(
+      Layer.effect(PullRequestSyncReactor.PullRequestSyncReactor, PullRequestSyncReactor.make).pipe(
+        Layer.provide([
+          NodePath.layer,
+          FileSystem.layerNoop({
+            readFileString: () => Effect.succeed(JSON.stringify(options.delivery ?? null)),
+          }),
+        ]),
+      ),
+    ),
     Layer.provideMerge(layerDependencies),
   );
 
@@ -400,6 +412,29 @@ const mergingThreads = () => [
 ];
 
 describe("PullRequestSyncReactor", () => {
+  it.effect("updates terminal links from release receipts without reopening host sync", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeHarness({
+        threads: [
+          makeSyncThread("released", {
+            pullRequests: [
+              makeLink(42, { state: "merged", mergedAt: NOW }),
+              makeLink(43, { state: "merged", mergedAt: NOW, delivery: "tracked" }),
+            ],
+          }),
+        ],
+        delivery: { "github.com/owner/repository": { "42": "deployed" } },
+      });
+      yield* Effect.gen(function* () {
+        yield* startAndSweep(fixture);
+        assert.deepStrictEqual(yield* Ref.get(fixture.summaryCalls), []);
+        const commands = yield* Ref.get(fixture.syncCommands);
+        assert.strictEqual(commands.length, 1);
+        assert.strictEqual(commands[0]?.number, 42);
+        assert.strictEqual(commands[0]?.snapshot.delivery, "deployed");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
   it.effect("snapshots an unsynced link once and writes it to the thread", () =>
     Effect.gen(function* () {
       const fixture = yield* makeHarness({

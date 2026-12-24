@@ -1,5 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  deliverySymbol,
+  resolveThreadDelivery,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
@@ -15,7 +17,9 @@ type BadgeThread = Pick<EnvironmentThreadShell, "environmentId" | "pullRequests"
  * Branch pull requests the server has not linked are not looked up.
  */
 function presentThreadPrBadge(pullRequests: BadgeThread["pullRequests"]) {
-  const link = resolveThreadCurrentPullRequestLink(pullRequests);
+  const delivery = resolveThreadDelivery(pullRequests ?? []);
+  if (delivery === null) return null;
+  const link = delivery?.link ?? resolveThreadCurrentPullRequestLink(pullRequests);
   const badge = resolveThreadPullRequestBadge(pullRequests);
   if (link === null || badge === null) return null;
   const linkedCount = badge.kind === "pull-request" && badge.others > 0 ? badge.others + 1 : null;
@@ -29,6 +33,7 @@ function presentThreadPrBadge(pullRequests: BadgeThread["pullRequests"]) {
     ? badge.state === "draft"
     : link.snapshot?.isDraft === true && state === "open";
   return {
+    delivery,
     host: link.host,
     repository: link.repository,
     number: link.number,
@@ -37,14 +42,16 @@ function presentThreadPrBadge(pullRequests: BadgeThread["pullRequests"]) {
     isDraft,
     /** A stack or several linked pull requests open the thread's list, like apps/mobile's. */
     opensList: multiple,
-    label:
-      badge.kind === "stack"
+    label: delivery
+      ? String(link.number)
+      : badge.kind === "stack"
         ? String(badge.layers)
         : linkedCount !== null
           ? `+${linkedCount}`
           : String(link.number),
-    icon:
-      badge.kind === "stack"
+    icon: delivery
+      ? deliverySymbol(delivery.stage)
+      : badge.kind === "stack"
         ? "square.3.layers.3d"
         : state === null
           ? "arrow.triangle.pull"

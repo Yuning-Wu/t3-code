@@ -40,6 +40,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
+  resolveThreadDelivery,
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
@@ -909,13 +910,25 @@ const threadPullRequestBadges = Atom.family((key: string) => {
     ProjectId,
     ReadonlyArray<ThreadPullRequestLink>,
   ];
-  return Atom.make((get) =>
-    resolveThreadPullRequestBadge(
-      links,
-      (link) =>
-        get(linkedThreadPullRequestSummaryAtom(environmentId, projectId, link)) ?? link.snapshot,
-    ),
-  ).pipe(Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)));
+  return Atom.make((get) => {
+    const current = links.map((link) => {
+      const summary = get(linkedThreadPullRequestSummaryAtom(environmentId, projectId, link));
+      if (!summary) return link;
+      const saved = threadPullRequestLinkToSummary(link, projectId);
+      if (saved && comparePullRequestSummaries(saved, summary) < 0) return link;
+      return {
+        ...link,
+        snapshot: {
+          ...link.snapshot,
+          ...summary,
+          isDraft: summary.isDraft ?? link.snapshot?.isDraft ?? false,
+          syncedAt: link.snapshot?.syncedAt ?? link.linkedAt,
+        },
+      };
+    });
+    const badge = resolveThreadPullRequestBadge(current);
+    return badge && { ...badge, delivery: resolveThreadDelivery(current) };
+  }).pipe(Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)));
 });
 
 export function useSharedThreadPullRequestBadge(
