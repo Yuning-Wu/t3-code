@@ -1567,6 +1567,7 @@ function failureResetAt(
 }
 
 interface ActiveCodexTurnContext extends CodexSteerState {
+  mcpApprovalCount?: number;
   promptPending?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
@@ -7765,10 +7766,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return acceptance;
             }
 
-            const nativeRequestId =
-              payload.mode === "url"
-                ? payload.elicitationId
-                : `mcp-elicitation:${payload.serverName}`;
             const described = describeMcpElicitation(payload);
             const tool = persistableCodexMcpTool(payload);
             const server = payload.serverName;
@@ -7797,6 +7794,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               if (remembered) return acceptance;
             }
+            // Form requests have no native id. Reusing the server name gives consecutive
+            // approvals the same timeline position and makes a new card look stuck.
+            const { owner } = rootCodexTurn(context);
+            const sequence = (owner.mcpApprovalCount ?? 0) + 1;
+            owner.mcpApprovalCount = sequence;
+            const nativeRequestId =
+              payload.mode === "url"
+                ? payload.elicitationId
+                : `mcp-elicitation:${payload.serverName}:${sequence}`;
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,
@@ -7805,7 +7811,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               prompt: payload.message,
               // T3 Code asking is the app itself, so there is no other app to name.
               ...(ownRequest === undefined
-                ? { appName: described.appName }
+                ? {
+                    appName:
+                      sequence === 1 ? described.appName : `${described.appName} · #${sequence}`,
+                  }
                 : { pushHooks: ownRequest.pushHooks }),
               options: described.options.flatMap((option) =>
                 option.decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(server)

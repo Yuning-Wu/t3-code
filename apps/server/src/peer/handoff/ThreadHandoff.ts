@@ -213,6 +213,7 @@ export class ThreadHandoff extends Context.Service<
     readonly start_: () => Effect.Effect<void, never, Scope.Scope>;
     /** Settles one thread's move now: what the follower does when its turn ends. */
     readonly settle: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly reconcileArchives: () => Effect.Effect<void>;
   }
 >()("t3/peer/handoff/ThreadHandoff") {}
 
@@ -2020,9 +2021,82 @@ const make = Effect.gen(function* () {
     Effect.ignoreCause({ log: true }),
   );
 
+  // Absence from a snapshot is not proof of archival: the destination may be offline or
+  // paging older threads. Keep the redirect until that exact import confirms its archive.
+  const reconcileCopy = Effect.fn("ThreadHandoff.reconcileCopy")(function* (threadId: ThreadId) {
+    const { thread } = yield* threads.getThreadRecords(threadId, []);
+    const move = thread.handoff;
+    if (move?.state !== "departed" || thread.archivedAt !== null || thread.deletedAt !== null)
+      return;
+    const commandId = CommandId.make(`command:handoff:${threadId}:${move.handoffId}:archive`);
+    // A manually restored copy must stay restored.
+    if (Option.isSome(yield* receipts.getByCommandId(commandId))) return;
+    const expected = yield* importedThreadId(crypto, {
+      environmentId: hereId,
+      threadId,
+      handoffId: move.handoffId,
+    });
+    if (move.threadId !== expected) return;
+    const { thread: target } = yield* forwarding.readThread(scopeFor(thread), move.environmentId, {
+      threadId: expected,
+      beforePosition: 0,
+      limit: 1,
+      runLimit: 1,
+      maxCharsPerItem: 1,
+    });
+    if (
+      target.threadId !== expected ||
+      !target.archived ||
+      target.activeRunId != null ||
+      target.pendingRequestCount > 0 ||
+      (target.pendingBackgroundTasks?.length ?? 0) > 0 ||
+      target.movedTo
+    )
+      return;
+    const copy = yield* threads.getThreadShell(threadId);
+    if (
+      copy?.handoff?.state !== "departed" ||
+      copy.handoff.handoffId !== move.handoffId ||
+      !DateTime.Equivalence(copy.updatedAt, thread.updatedAt) ||
+      copy.archivedAt !== null ||
+      copy.activeRunId !== null ||
+      copy.handoffBlocked ||
+      copy.pendingRuntimeRequest !== null ||
+      (copy.pendingBackgroundTasks?.length ?? 0) > 0
+    )
+      return;
+    // A normal archive cascades to side chats, which did not move with the parent.
+    const { contextTransfers } = yield* threads.getThreadRecords(threadId, ["contextTransfers"]);
+    for (const transfer of contextTransfers) {
+      if (transfer.type !== "fork" || transfer.sourceThreadId !== threadId) continue;
+      const child = yield* projections.findThread(transfer.targetThreadId);
+      if (child?.lineage.sideChat && child.archivedAt === null && child.deletedAt === null) return;
+    }
+    yield* threads.dispatch({ type: "thread.archive", threadId, commandId });
+  });
+
+  const reconcileArchives = Effect.fn("ThreadHandoff.reconcileArchives")(
+    function* () {
+      const ids = yield* projections.listDepartedThreadIds();
+      yield* Effect.forEach(
+        ids,
+        (id) => reconcileCopy(id).pipe(Effect.timeout("15 seconds"), Effect.ignore),
+        {
+          concurrency: 2,
+          discard: true,
+        },
+      );
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
   const start_: ThreadHandoff["Service"]["start_"] = () =>
     forkParked(
       Effect.gen(function* () {
+        yield* Stream.tick("30 minutes").pipe(
+          Stream.runForEach(reconcileArchives),
+          Effect.forkIn(handoffs),
+        );
         const snapshot = yield* projections.getPendingHandoffSnapshot().pipe(Effect.option);
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
         yield* Effect.forEach(
@@ -2059,6 +2133,7 @@ const make = Effect.gen(function* () {
     );
 
   return ThreadHandoff.of({
+    reconcileArchives,
     options,
     propose,
     start,

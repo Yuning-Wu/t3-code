@@ -205,6 +205,26 @@ describe("linkThroughRoutes", () => {
 });
 
 describe("resolveClientHandoffOptions", () => {
+  it("does not offer a supervised shortcut while the destination session is loading", () => {
+    const option = {
+      environmentId: id("home"),
+      label: "Home",
+      access: "approval-required" as const,
+      projectId: null,
+      reason: null,
+    };
+    const resolve = (canOperate: boolean | "pending") =>
+      resolveClientHandoffOptions({
+        sourceEnvironmentId: id("agent"),
+        sourceSupportsClientHandoff: true,
+        data: { scratch: true, options: [option] },
+        destinations: [{ ...option, canOperate, supportsClientHandoff: true, projects: [] }],
+      });
+    expect(resolve("pending")).toEqual([]);
+    expect(resolve(true)).toMatchObject([{ viaClient: true, environmentId: id("home") }]);
+    expect(resolve(false)).toEqual([option]);
+  });
+
   const repoKey = "github.com/acme/handoff-app";
   const destProject = {
     id: ProjectId.make("project:thinkbook"),

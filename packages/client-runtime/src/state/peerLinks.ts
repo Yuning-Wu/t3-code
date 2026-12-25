@@ -1,3 +1,4 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -51,6 +52,7 @@ import {
 import { request, subscribe } from "../rpc/client.ts";
 import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
+import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
 import {
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
@@ -226,6 +228,7 @@ const isApplicationHandoffFailure = (
 export function createThreadHandoffEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const sessions = createEnvironmentSessionAtoms(runtime);
   const sameThread = {
     mode: "singleFlight" as const,
     key: (target: {
@@ -466,10 +469,9 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
         > => {
           const base = get(baseAtom);
           if (!AsyncResult.isSuccess(base)) return base;
-          const sourceSupports = supportsClientThreadHandoff(
-            get(deps.serverConfigAtom(target.environmentId)),
-          );
-          if (!sourceSupports) return base;
+          const source = get(deps.serverConfigAtom(target.environmentId));
+          if (source === null) return AsyncResult.initial(true);
+          if (!supportsClientThreadHandoff(source)) return base;
           const connected = new Set(get(deps.connectedEnvironmentIdsAtom));
           const labels = new Map(
             get(deps.identitiesAtom).map((item) => [item.environmentId, item.label] as const),
@@ -482,15 +484,26 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
             if (list) list.push(project);
             else projectsByEnv.set(project.environmentId, [project]);
           }
-          const destinations = [...connected].map((environmentId) => ({
-            environmentId,
-            label: labels.get(environmentId) ?? environmentId,
-            supportsClientHandoff: supportsClientThreadHandoff(
-              get(deps.serverConfigAtom(environmentId)),
-            ),
-            canOperate: get(importThread.permissionAtom(environmentId)),
-            projects: projectsByEnv.get(environmentId) ?? [],
-          }));
+          const destinations = [...connected].map((environmentId) => {
+            const config = get(deps.serverConfigAtom(environmentId));
+            const supports = supportsClientThreadHandoff(config);
+            const allowed = get(importThread.permissionAtom(environmentId));
+            const pending =
+              config === null ||
+              (supports &&
+                !allowed &&
+                !sessionDeniesScope(
+                  get(sessions.sessionStateAtom(environmentId)),
+                  AuthOrchestrationOperateScope,
+                ));
+            return {
+              environmentId,
+              label: labels.get(environmentId) ?? environmentId,
+              supportsClientHandoff: supports,
+              canOperate: pending ? ("pending" as const) : allowed,
+              projects: projectsByEnv.get(environmentId) ?? [],
+            };
+          });
           return AsyncResult.success(
             {
               ...base.value,

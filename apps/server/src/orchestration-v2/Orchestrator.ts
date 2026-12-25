@@ -8164,13 +8164,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const attachmentsNeedRestart =
       input.attachments.length > 0 &&
       session.providerSession.capabilities.turns.activeSteeringAcceptsAttachments === false;
+    const currentAttempt = input.projection.attempts.find(
+      (candidate) => candidate.id === targetRun.activeAttemptId,
+    );
+    // Steering carries text, not a new sandbox. A user redirect after changing mode
+    // must retire the blocked turn, not silently approve its outstanding action.
+    const restartForApproval =
+      input.createdBy === "user" &&
+      (input.creationSource === "web" || input.creationSource === "mobile") &&
+      input.scheduledTaskId === undefined &&
+      currentAttempt?.startedModes !== undefined &&
+      currentAttempt.startedModes.runtimeMode !== input.projection.thread.runtimeMode &&
+      session.providerSession.capabilities.turns.supportsInterrupt &&
+      session.providerSession.capabilities.turns.supportsSteeringByInterruptRestart &&
+      input.projection.runtimeRequests.some(
+        (request) =>
+          request.providerTurnId === providerTurn.id &&
+          request.status === "pending" &&
+          request.responseCapability.type === "live" &&
+          request.kind !== "user_input" &&
+          request.kind !== "auth_refresh" &&
+          request.kind !== "dynamic_tool_call",
+      );
     const steeringPolicy = yield* mapDispatchError(input.command)(
       commandPolicy.decideSteeringExecution({
         commandId: input.command.commandId,
         threadId: input.command.threadId,
         providerInstanceId: targetRun.providerInstanceId,
         capabilities: session.providerSession.capabilities,
-        forceRestart: input.forceRestart || selectionMustApplyNow || attachmentsNeedRestart,
+        forceRestart:
+          input.forceRestart ||
+          selectionMustApplyNow ||
+          attachmentsNeedRestart ||
+          restartForApproval,
       }),
     );
 
@@ -8260,9 +8286,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
-    const currentAttempt = input.projection.attempts.find(
-      (candidate) => candidate.id === targetRun.activeAttemptId,
-    );
     const currentRootNode = input.projection.nodes.find((candidate) => candidate.id === rootNodeId);
     const attemptOrdinal =
       Math.max(

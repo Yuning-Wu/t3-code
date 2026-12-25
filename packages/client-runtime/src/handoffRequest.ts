@@ -28,7 +28,7 @@ export interface ClientHandoffDestination {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly supportsClientHandoff: boolean;
-  readonly canOperate: boolean;
+  readonly canOperate: boolean | "pending";
   readonly projects: ReadonlyArray<ClientHandoffDestinationProject>;
 }
 
@@ -108,7 +108,12 @@ export function resolveClientHandoffOptions(input: {
     return input.data.options;
   }
   const eligibleById = new Map<EnvironmentId, ClientHandoffDestination>();
+  const pending = new Set<EnvironmentId>();
   for (const destination of input.destinations) {
+    if (destination.canOperate === "pending") {
+      pending.add(destination.environmentId);
+      continue;
+    }
     if (
       destination.environmentId !== input.sourceEnvironmentId &&
       destination.supportsClientHandoff &&
@@ -125,6 +130,9 @@ export function resolveClientHandoffOptions(input: {
     const fullAccessHealthy =
       option.access === "full-access" &&
       (option.reason === null || option.projectSelectionRequired === true);
+    // A reconnect is not a denial. Offering the narrower link for even one render
+    // lets a confirmation start the destination's first turn under the wrong mode.
+    if (!fullAccessHealthy && pending.has(option.environmentId)) continue;
     if (direct !== undefined && !fullAccessHealthy) {
       resolved.push(buildClientDestinationOption(direct, input.data));
     } else {

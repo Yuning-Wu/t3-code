@@ -731,6 +731,30 @@ it.live.each([
           })
           .pipe(Effect.flip);
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
+        if (lost === 0) {
+          yield* a.handoff.reconcileArchives();
+          expect(
+            (yield* a.orchestrator.getThreadProjection(threadId)).thread.archivedAt,
+          ).toBeNull();
+          yield* b.orchestrator.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("command:archive:destination"),
+            threadId: moved.threadId,
+          });
+          yield* a.handoff.reconcileArchives();
+          const archived = (yield* a.orchestrator.getThreadProjection(threadId)).thread;
+          expect(archived.archivedAt).not.toBeNull();
+          expect(archived.handoff).toEqual(moved);
+          yield* a.orchestrator.dispatch({
+            type: "thread.unarchive",
+            commandId: CommandId.make("command:restore:source"),
+            threadId,
+          });
+          yield* a.handoff.reconcileArchives();
+          expect(
+            (yield* a.orchestrator.getThreadProjection(threadId)).thread.archivedAt,
+          ).toBeNull();
+        }
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );
@@ -2076,6 +2100,7 @@ it.live(
         const settledOnBox = yield* idle(b.orchestrator, imported.threadId);
         expect(settledOnBox.thread.linkOrigin).toBeUndefined();
         expect(settledOnBox.thread.runtimeMode).toBe("full-access");
+        expect(settledOnBox.attempts[0]?.startedModes?.runtimeMode).toBe("full-access");
         expect(
           settledOnBox.messages.some((message) => message.text.includes("CLIENT_RELAY_CONTINUE")),
         ).toBe(true);

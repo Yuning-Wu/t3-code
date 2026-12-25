@@ -1122,15 +1122,18 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
-                yield* controller.sendServerRequest("mcpServer/elicitation/request", {
-                  threadId,
-                  turnId,
-                  serverName,
-                  mode: "form",
-                  message: `Allow the ${serverName} MCP server to run tool "delegate_task"?`,
-                  _meta: { persist: ["session", "always"] },
-                  requestedSchema: { type: "object", properties: {} },
-                });
+                const ask = () =>
+                  controller.sendServerRequest("mcpServer/elicitation/request", {
+                    threadId,
+                    turnId,
+                    serverName,
+                    mode: "form",
+                    message: `Allow the ${serverName} MCP server to run tool "delegate_task"?`,
+                    _meta: { persist: ["session", "always"] },
+                    requestedSchema: { type: "object", properties: {} },
+                  });
+                yield* ask();
+                yield* ask();
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
               }),
           },
@@ -1147,6 +1150,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         assert.include(decisions, "acceptForSession");
         assert.equal(decisions.includes("acceptAlways"), offersAlways);
         yield* turn.respond({ requestId: request.id, decision: "cancel" });
+        const next = yield* turn.awaitRequest((candidate) => candidate.id !== request.id);
+        const repeated = harness.turnItems().findLast((entry) => entry.type === "approval_request");
+        assert.deepInclude(repeated, { requestId: next.id, appName: `${serverName} · #2` });
+        assert.isAbove(repeated!.ordinal, item!.ordinal);
+        yield* turn.respond({ requestId: next.id, decision: "decline" });
         yield* turn.awaitTerminal();
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

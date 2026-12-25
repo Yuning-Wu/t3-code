@@ -10,6 +10,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
@@ -86,6 +87,7 @@ const now = DateTime.makeUnsafe("2026-11-11T20:00:00.000Z");
 const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
   scope: string,
   openSession = false,
+  runtimeMode: "approval-required" | "full-access" = "full-access",
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -104,7 +106,7 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
     projectId,
     title: scope,
     modelSelection,
-    runtimeMode: "full-access",
+    runtimeMode,
     interactionMode: "default",
     branch: null,
     worktreePath: null,
@@ -118,7 +120,7 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
       modelSelection,
       runtimePolicy: {
         cwd: process.cwd(),
-        runtimeMode: "full-access",
+        runtimeMode,
         interactionMode: "default",
       },
     });
@@ -224,6 +226,7 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
       providerThreadId: seededProviderThreadId,
       providerTurnId: seededTurnId,
       reason: "initial",
+      startedModes: { runtimeMode, interactionMode: "default" },
       status: "running",
       startedAt: now,
       completedAt: null,
@@ -276,6 +279,7 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
     runId: seededRunId,
     rootNodeId: seededRoot,
     turnId: seededTurnId,
+    sessionId: seededSessionId,
     record,
     readCard,
   };
@@ -497,5 +501,52 @@ it.effect(
         (yield* orchestrator.getThreadShell(interrupted.threadId))?.pendingRuntimeRequest,
       );
       yield* orchestrator.awaitActiveSteerDelivery(interrupted.threadId);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "a user redirect changes the sandbox of a blocked turn without approving the old request",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const seeded = yield* seedRunningTurn("approval-mode-change", true, "approval-required");
+      yield* projections.apply({
+        id: EventId.make("request:mode-change"),
+        type: "runtime-request.updated",
+        threadId: seeded.threadId,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make("request:mode-change"),
+          nodeId: seeded.rootNodeId,
+          providerTurnId: seeded.turnId,
+          nativeRequestRef: null,
+          kind: "mcp-elicitation",
+          status: "pending",
+          responseCapability: { type: "live", providerSessionId: seeded.sessionId },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("set:mode-change"),
+        threadId: seeded.threadId,
+        runtimeMode: "full-access",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("steer:mode-change"),
+        threadId: seeded.threadId,
+        messageId: MessageId.make("message:mode-change"),
+        text: "Continue with the new permission.",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: seeded.runId },
+        createdBy: "user",
+        creationSource: "mobile",
+      });
+      const result = yield* orchestrator.getThreadProjection(seeded.threadId);
+      assert.equal(result.attempts.at(-1)?.reason, "steering_restart");
+      assert.isUndefined(result.runtimeRequests[0]?.decision);
     }).pipe(Effect.provide(layerTest)),
 );
