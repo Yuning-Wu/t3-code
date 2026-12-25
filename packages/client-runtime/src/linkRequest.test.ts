@@ -188,7 +188,13 @@ describe("linkableMachines", () => {
       linkableMachines({
         environments: [here, vps, mini],
         threadEnvironmentId: here.environmentId,
-        links: [{ environmentId: mini.environmentId, status: "unreachable" }],
+        links: [
+          {
+            environmentId: mini.environmentId,
+            status: "unreachable",
+            urls: ["https://stale.example"],
+          },
+        ],
         connect: new Map(),
       }),
     ).toEqual([
@@ -213,6 +219,26 @@ describe("linkableMachines", () => {
         urls: [],
       },
     ]);
+  });
+
+  it("renews through the source’s working relay when discovery has only local routes", () => {
+    const box = presentation("environment-box", "Box", {
+      reported: ["http://192.168.1.2:3773", "https://box.ts.net"],
+    });
+    const relay = "https://box.relay.example";
+    const [listed] = linkableMachines({
+      environments: [box],
+      threadEnvironmentId: EnvironmentId.make("environment-server"),
+      links: [
+        {
+          environmentId: box.environmentId,
+          status: "reachable",
+          urls: [relay, "http://localhost:3773", "https://box.ts.net"],
+        },
+      ],
+      connect: new Map(),
+    });
+    expect(listed?.urls).toEqual([relay, "https://box.ts.net", "http://192.168.1.2:3773"]);
   });
 
   it("reaches a machine saved only over T3 Connect at its Connect address", () => {
@@ -242,7 +268,13 @@ describe("linkableMachines", () => {
     const listed = linkableMachines({
       environments: [here, vps],
       threadEnvironmentId: here.environmentId,
-      links: [{ environmentId: EnvironmentId.make("environment-old"), status: "reachable" }],
+      links: [
+        {
+          environmentId: EnvironmentId.make("environment-old"),
+          status: "reachable",
+          urls: ["https://old.example"],
+        },
+      ],
       connect: new Map([
         // This environment and saved machines are listed once, as saved.
         [here.environmentId, discovered(here.environmentId, "Here")],
@@ -266,7 +298,11 @@ describe("linkableMachines", () => {
       saved: null,
       urls: ["https://environment-mini.t3.example"],
     });
-    expect(listed[2]).toMatchObject({ machine: "server", linked: true });
+    expect(listed[2]).toMatchObject({
+      machine: "server",
+      linked: true,
+      urls: ["https://old.example", "https://environment-old.t3.example"],
+    });
 
     // A Connect record that publishes only a loopback address gives the machine none.
     const local = discovered("environment-local", "Local");
