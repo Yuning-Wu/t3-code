@@ -273,6 +273,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Hand off", "Handing off", "Handed off", "thread to a git worktree"],
     "worktree-handoff",
   ),
+  t3_thread_resources: tool(["Open", "Opening", "Opened", "thread resources"], "worktree-status"),
   t3_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
   preview_open: tool(

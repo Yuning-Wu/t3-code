@@ -4,7 +4,7 @@ import {
   CheckpointScopeId,
   trimAsciiWhitespace,
   type ProjectId,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { GitCommandError } from "@t3tools/contracts/git";
 import {
@@ -63,6 +63,7 @@ import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementSer
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
+import * as ThreadResources from "./threadResources.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
@@ -117,6 +118,7 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
   }
 }
 
+const isThreadId = Schema.is(ThreadId);
 const DAY_MS = 86_400_000;
 const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} days`);
 // Give settle scripts time to open terminals that protect the worktree.
@@ -1575,13 +1577,6 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     // Nothing can bring a scratch folder's files back, so these hold whatever the retention says.
     let cachedScheduledThreadIds: ReadonlySet<string> | undefined;
-    const readScheduledThreadIds = Effect.fn("StorageCleanup.readScheduledThreadIds")(function* () {
-      const scheduled = yield* sql<{ threadId: string }>`
-        SELECT thread_id AS "threadId" FROM scheduled_tasks
-        WHERE enabled = 1 AND thread_id IS NOT NULL
-      `.pipe(NodeSqliteClient.readOnly);
-      return new Set(scheduled.map((task) => task.threadId));
-    });
     const scratchKeepReason = Effect.fn("StorageCleanup.scratchKeepReason")(function* (
       folder: string,
       threadIds: ReadonlyArray<string>,
@@ -3130,6 +3125,72 @@ const make = Effect.gen(function* () {
   let keptDeletedWorktrees: ReadonlyArray<string> = [];
   let deletions = 0;
   let sweptDeletions = 0;
+  const readScheduledThreadIds = Effect.fn("StorageCleanup.readScheduledThreadIds")(function* () {
+    const scheduled = yield* sql<{ threadId: string }>`
+        SELECT thread_id AS "threadId" FROM scheduled_tasks
+        WHERE enabled = 1 AND thread_id IS NOT NULL
+      `.pipe(NodeSqliteClient.readOnly);
+    return new Set(scheduled.map((task) => task.threadId));
+  });
+
+  // A run ending or an inferred settlement is not a signal to discard the user's inputs.
+  // Give an explicit close a day to be undone, and serialize with resume/re-import.
+  const cleanThreadResources = Effect.fn("StorageCleanup.cleanThreadResources")(function* (
+    now: number,
+    settings: ServerSettings,
+  ) {
+    const root = ThreadResources.root(path, config.baseDir);
+    if (!(yield* fs.exists(root)) || (yield* fs.lstat(root)).type !== "Directory") return;
+    const scheduled = yield* readScheduledThreadIds();
+    for (const entry of yield* fs.readDirectoryEntries(root)) {
+      if (entry.type !== "Directory" || !/^(?:[0-9a-f]{2})+$/.test(entry.name)) continue;
+      const id = Buffer.from(entry.name, "hex").toString("utf8");
+      if (!isThreadId(id)) continue;
+      if (ThreadResources.directoryName(id) !== entry.name || scheduled.has(id)) continue;
+      yield* threadCommands
+        .withLock(
+          id,
+          Effect.gen(function* () {
+            if (pendingSettleScripts.has(id)) return;
+            const thread = yield* projections.getThreadShell(id);
+            if (thread) {
+              if (
+                !threadIdle(thread, now, settings) ||
+                thread.pinnedAt != null ||
+                thread.handoff?.state === "departing" ||
+                thread.handoff?.state === "pending"
+              )
+                return;
+              const closed =
+                thread.archivedAt ??
+                (thread.settledOverride === "settled" ? thread.settledAt : null);
+              if (
+                !closed ||
+                now -
+                  Math.max(
+                    DateTime.toEpochMillis(closed),
+                    DateTime.toEpochMillis(thread.updatedAt),
+                  ) <
+                  DAY_MS
+              )
+                return;
+            } else {
+              const [deleted] = yield* sql<{ deletedAt: string }>`
+            SELECT deleted_at AS "deletedAt" FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${id} AND deleted_at IS NOT NULL
+          `.pipe(NodeSqliteClient.readOnly);
+              if (!deleted || !(Date.parse(deleted.deletedAt) <= now - DAY_MS)) return;
+            }
+            const folder = yield* ThreadResources.directory(fs, path, config.baseDir, id, "lookup");
+            if (folder) yield* fs.remove(folder, { recursive: true });
+          }),
+        )
+        .pipe(
+          Effect.catch((cause) => Effect.logWarning("Could not clean thread resources", { cause })),
+        );
+    }
+  });
+
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
     trigger: StorageCleanupReport["trigger"],
   ) {
@@ -3138,6 +3199,9 @@ const make = Effect.gen(function* () {
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
+    yield* cleanThreadResources(now, serverSettings).pipe(
+      Effect.catch((cause) => Effect.logWarning("Thread resource cleanup failed", { cause })),
+    );
     yield* cleanCheckpointRefs().pipe(
       Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
     );

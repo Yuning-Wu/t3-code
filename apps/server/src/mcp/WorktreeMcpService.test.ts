@@ -709,6 +709,18 @@ describe("t3_worktree_handoff", () => {
   });
 });
 
+it.effect("reopens resources by thread outside the checkout", () => {
+  const harness = makeHarness({});
+  return Effect.gen(function* () {
+    const service = yield* WorktreeMcpService.WorktreeMcpService;
+    const fs = yield* FileSystem.FileSystem;
+    const first = yield* service.resources(harness.scope);
+    expect(yield* fs.exists(first.path)).toBe(true);
+    expect(yield* service.resources(harness.scope)).toEqual(first);
+    expect(first.path).toContain("thread-resources");
+  }).pipe(Effect.provide(harness.layer));
+});
+
 describe("t3_worktree_status", () => {
   // regression: #51676 status returned the recorded branch after the agent switched it in the shell
   it.effect("reports the branch Git has checked out in the thread's worktree", () => {

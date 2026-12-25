@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,6 +21,7 @@ it.effect("checks bundle ownership before looking up the upload", () =>
 
     const failure = yield* handoffs
       .applyBundle({
+        threadId: ThreadId.make("test-thread"),
         projectId: ProjectId.make("project-1"),
         repoRoot: "/unused",
         handoffId: "handoff",

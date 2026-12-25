@@ -53,6 +53,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import * as ThreadResources from "../threadResources.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -522,7 +523,8 @@ export const layer: Layer.Layer<
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
 
-    const scratchRoot = scratchFolderRoot((yield* ServerConfig.ServerConfig).baseDir, path);
+    const { baseDir } = yield* ServerConfig.ServerConfig;
+    const scratchRoot = scratchFolderRoot(baseDir, path);
     const availableMemory = yield* HostProcess.AvailableMemoryBytes;
     const scratchGroupFor = Effect.fnUntraced(function* (
       thread: OrchestrationV2AppThread,
@@ -3490,7 +3492,30 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, turnContext]
+          // Only the receiving agent needs a reminder. Old paths in transferred history may be stale.
+          const hasResources =
+            !compact &&
+            !slashCommand &&
+            !turnInput.resume &&
+            effectiveHandoffs.length > 0 &&
+            (yield* ThreadResources.directory(
+              fileSystem,
+              path,
+              baseDir,
+              projection.thread.id,
+              "lookup",
+            ).pipe(
+              Effect.flatMap((folder) =>
+                folder
+                  ? fileSystem.readDirectory(folder).pipe(Effect.map((names) => names.length > 0))
+                  : Effect.succeed(false),
+              ),
+              Effect.orElseSucceed(() => false),
+            ));
+          const resourceContext = hasResources
+            ? "This thread has temporary files. Use t3_thread_resources for their current location."
+            : "";
+          const context = [delivery.context, sideChatContext, turnContext, resourceContext]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

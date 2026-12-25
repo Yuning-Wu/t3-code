@@ -74,6 +74,7 @@ import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
+import * as HandoffResources from "./HandoffResources.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -311,6 +312,7 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
 };
 
 const make = Effect.gen(function* () {
+  const { baseDir } = yield* ServerConfig.ServerConfig;
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -820,6 +822,14 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const wrap = yield* HandoffResources.prepare(
+        fileSystem,
+        path,
+        baseDir,
+        threadId,
+        tempDir,
+        cwd !== undefined || handoff.sentBundle !== undefined || recovery.upload !== undefined,
+      );
       const subagents = yield* subagentsOf(threadId);
       const checkouts = new Map<string, string>();
       for (const { child } of subagents.listed.toReversed()) {
@@ -862,7 +872,7 @@ const make = Effect.gen(function* () {
         return yield* upload(
           scope,
           handoff.environmentId,
-          archive,
+          yield* wrap(archive),
           scratch === undefined
             ? undefined
             : (sentScratch) =>
@@ -902,7 +912,10 @@ const make = Effect.gen(function* () {
               );
       if (packed !== undefined) {
         if (replaceBundle) uncertain = true;
-        const attachmentId = yield* upload(scope, handoff.environmentId, packed);
+        const attachmentId = yield* upload(scope, handoff.environmentId, {
+          ...packed,
+          ...(yield* wrap(packed)),
+        });
         const { branch, tip, snapshot, extras, lfs } = packed;
         recovery.upload = { bundle: { attachmentId, branch, tip, snapshot }, extras, lfs };
       }
@@ -1694,13 +1707,25 @@ const make = Effect.gen(function* () {
           ...[...checkouts].map(([checkoutCwd, branch]) => ({ cwd: checkoutCwd, branch })),
         ];
 
+        const wrap = yield* HandoffResources.prepare(
+          fileSystem,
+          path,
+          baseDir,
+          input.threadId,
+          tempDir,
+          cwd !== undefined,
+        );
         const storeArchive = Effect.fn("ThreadHandoff.storeArchive")(function* (
           kind: "bundle" | "scratch",
-          sourcePath: string,
-          sizeBytes: number,
+          bundlePath: string,
+          bundleBytes: number,
           fileName: string,
           mimeType: string,
         ) {
+          const { bundlePath: sourcePath, bundleBytes: sizeBytes } = yield* wrap({
+            bundlePath,
+            bundleBytes,
+          });
           const extension = attachmentFileExtension(fileName);
           const attachmentId = createPendingAttachmentId(extension);
           const targetPath = resolveAttachmentRelativePath({

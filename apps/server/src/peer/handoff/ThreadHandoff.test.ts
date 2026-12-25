@@ -68,6 +68,7 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../Pee
 import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
+import * as ThreadResources from "../../threadResources.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 
 // A thread on the laptop moves to the box: both are real orchestrators, the
@@ -312,6 +313,13 @@ const serveBox = (
     return {
       ...served,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      resourceBase: Ref.get(tappedRef).pipe(
+        Effect.flatMap((tapped) =>
+          tapped === null
+            ? Effect.die("missing tapped config")
+            : Effect.succeed(tapped.config.baseDir),
+        ),
+      ),
       attachmentsDir: Ref.get(tappedRef).pipe(
         Effect.flatMap((tapped) =>
           tapped === null
@@ -654,6 +662,14 @@ it.live.each([
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
 
+        const resources = path.join(
+          root,
+          "laptop-state",
+          "thread-resources",
+          ThreadResources.directoryName(threadId),
+        );
+        yield* fileSystem.makeDirectory(resources, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(resources, "reference.txt"), "temporary");
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
         yield* fileSystem.writeFileString(
@@ -694,6 +710,16 @@ it.live.each([
         expect(moved?.state).toBe("departed");
         if (moved?.state !== "departed") return;
 
+        expect(
+          yield* fileSystem.readFileString(
+            path.join(
+              yield* b.resourceBase,
+              "thread-resources",
+              ThreadResources.directoryName(moved.threadId),
+              "reference.txt",
+            ),
+          ),
+        ).toBe("temporary");
         // On the box: the thread, its history, its first run with that context.
         const there = yield* idle(b.orchestrator, moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
@@ -939,6 +965,14 @@ it.live("moves only this No project folder and resumes once after a lost reply",
         [projectAt("project:laptop", scratch)],
       );
       yield* seedThread(a, folder);
+      const resources = path.join(
+        root,
+        "laptop-state",
+        "thread-resources",
+        ThreadResources.directoryName(threadId),
+      );
+      yield* fs.makeDirectory(resources, { recursive: true });
+      yield* fs.writeFileString(path.join(resources, "reference.txt"), "temporary");
       // Link and move needs the transfer kind before the first machine is linked.
       expect(yield* a.handoff.options(threadId)).toEqual({
         scratch: true,
@@ -991,6 +1025,16 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       expect(path.dirname(cwd)).toBe(destination);
       expect(yield* fs.readDirectory(destination)).toEqual([path.basename(cwd)]);
       expect(yield* fs.readFileString(path.join(cwd, "results", "notes.md"))).toBe("# findings");
+      expect(
+        yield* fs.readFileString(
+          path.join(
+            yield* b.resourceBase,
+            "thread-resources",
+            ThreadResources.directoryName(moved.threadId),
+            "reference.txt",
+          ),
+        ),
+      ).toBe("temporary");
       expect(yield* fs.exists(path.join(cwd, "private.txt"))).toBe(false);
       expect(yield* fs.exists(path.join(cwd, "other-thread.txt"))).toBe(false);
       expect(there.runs).toHaveLength(1);
@@ -1281,6 +1325,14 @@ it.live("a move refused because the branch diverged releases the source thread",
       const a = yield* makeLaptop(laptopRepo, turns);
       yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, laptopRepo);
+      const resources = path.join(
+        root,
+        "laptop-state",
+        "thread-resources",
+        ThreadResources.directoryName(threadId),
+      );
+      yield* fileSystem.makeDirectory(resources, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(resources, "reference.txt"), "temporary");
       // The box has its own commit on the branch the laptop's thread is on.
       yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
       yield* fileSystem.writeFileString(
@@ -1300,6 +1352,10 @@ it.live("a move refused because the branch diverged releases the source thread",
       expect(failed.message).toContain("commits the handed-off work lacks");
       const here = yield* a.orchestrator.getThreadProjection(threadId);
       expect(here.thread.handoff).toMatchObject({ state: "failed" });
+      expect(
+        yield* fileSystem.readDirectory(path.join(yield* b.resourceBase, "thread-resources")),
+      ).toEqual([]);
+      expect(yield* fileSystem.exists(path.join(resources, "reference.txt"))).toBe(true);
       // Released: the thread takes turns here again.
       yield* a.orchestrator.dispatch({
         type: "message.dispatch",
@@ -2060,6 +2116,13 @@ it.live(
         const handoffId = departing.thread.handoff?.handoffId;
         if (handoffId === undefined) return yield* Effect.die("missing handoffId");
 
+        const folder = path.join(
+          a.config.baseDir,
+          "thread-resources",
+          ThreadResources.directoryName(threadId),
+        );
+        yield* fileSystem.makeDirectory(folder, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(folder, "design.txt"), "handoff");
         const exported = yield* a.exportPackage({ threadId, handoffId });
         expect(exported.archive?.kind).toBe("bundle");
         if (exported.archive === null || exported.importInput.bundle === undefined) {
@@ -2086,6 +2149,16 @@ it.live(
           "ws:client-session",
         );
 
+        expect(
+          yield* fileSystem.readFileString(
+            path.join(
+              yield* b.resourceBase,
+              "thread-resources",
+              ThreadResources.directoryName(imported.threadId),
+              "design.txt",
+            ),
+          ),
+        ).toBe("handoff");
         yield* a.completeHandoff({
           threadId,
           handoffId,

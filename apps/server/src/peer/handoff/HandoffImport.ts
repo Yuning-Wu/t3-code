@@ -31,6 +31,7 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
+import * as HandoffResources from "./HandoffResources.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
 export const UPLOAD_OWNER_REFUSAL = "Only the caller that prepared a pending upload can import it.";
@@ -54,6 +55,7 @@ export class HandoffImport extends Context.Service<
       ManagedProjectFolders.ManagedProjectFolders
     >;
     readonly applyBundle: (input: {
+      readonly threadId: ThreadId;
       readonly projectId: ProjectId;
       readonly repoRoot: string;
       readonly handoffId: string;
@@ -148,28 +150,39 @@ const make = Effect.gen(function* () {
       new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
     const { projectId } = yield* folders.ensureScratchProject.pipe(Effect.mapError(unavailable));
     const workspace = Effect.fn("HandoffImport.applyScratch")(function* (threadId: ThreadId) {
-      const { bundlePath, cleanupPendingUpload } = yield* pendingUpload(scratch, uploadOwner);
-      return yield* Effect.gen(function* () {
-        const folder = yield* folders
-          .folderForThread({ projectId, threadId, text: input.title })
-          .pipe(Effect.mapError(unavailable));
-        if (Option.isNone(folder))
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "Could not create a No project folder.",
-          });
-        const undo = fileSystem.remove(folder.value, { recursive: true }).pipe(Effect.ignore);
-        yield* HandoffScratch.unpack(bundlePath, folder.value).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.onError(() => undo),
-        );
-        return {
-          worktreePath: folder.value,
-          branch: null,
-          undo,
-          commit: cleanupPendingUpload,
-        } satisfies ThreadImportService.ImportedWorkspace;
-      }).pipe(Effect.tapError(() => cleanupPendingUpload));
+      const { bundlePath: upload, cleanupPendingUpload } = yield* pendingUpload(
+        scratch,
+        uploadOwner,
+      );
+      return yield* HandoffResources.restore(
+        fileSystem,
+        path,
+        config.baseDir,
+        threadId,
+        upload,
+        (bundlePath) =>
+          Effect.gen(function* () {
+            const folder = yield* folders
+              .folderForThread({ projectId, threadId, text: input.title })
+              .pipe(Effect.mapError(unavailable));
+            if (Option.isNone(folder))
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "Could not create a No project folder.",
+              });
+            const undo = fileSystem.remove(folder.value, { recursive: true }).pipe(Effect.ignore);
+            yield* HandoffScratch.unpack(bundlePath, folder.value).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.onError(() => undo),
+            );
+            return {
+              worktreePath: folder.value,
+              branch: null,
+              undo,
+              commit: cleanupPendingUpload,
+            } satisfies ThreadImportService.ImportedWorkspace;
+          }),
+      ).pipe(Effect.tapError(() => cleanupPendingUpload));
     });
     return { projectId, workspace };
   });
@@ -177,79 +190,87 @@ const make = Effect.gen(function* () {
   const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
     "HandoffImport.applyBundle",
   )(function* (input) {
-    const { bundlePath, cleanupPendingUpload } = yield* pendingUpload(
+    const { bundlePath: upload, cleanupPendingUpload } = yield* pendingUpload(
       input.bundle.attachmentId,
       input.uploadOwner,
     );
-    return yield* Effect.gen(function* () {
-      const currentSettings = yield* settings.getSettings.pipe(
-        Effect.mapError(
-          () =>
-            // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the settings read error is not shown to the agent
-            new OrchestratorMcpFailure({
-              // Known pre-import failure: let the source thread fail cleanly instead of retrying forever.
+    return yield* HandoffResources.restore(
+      fileSystem,
+      path,
+      config.baseDir,
+      input.threadId,
+      upload,
+      (bundlePath) =>
+        Effect.gen(function* () {
+          const currentSettings = yield* settings.getSettings.pipe(
+            Effect.mapError(
+              () =>
+                // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the settings read error is not shown to the agent
+                new OrchestratorMcpFailure({
+                  // Known pre-import failure: let the source thread fail cleanly instead of retrying forever.
+                  code: "invalid_request",
+                  message: "Could not read server settings for this project. Try moving again.",
+                }),
+            ),
+          );
+          const worktreesSetting = currentSettings.worktreesDirectory;
+          const submodules = resolveProjectSettings(currentSettings, input.projectId).settings
+            .worktreeSubmodules;
+          const parent = resolveWorktreesDirectory(
+            worktreesSetting,
+            config.worktreesDir,
+            path,
+            yield* HostProcess.HomeDirectory,
+          );
+          if (parent === null) {
+            return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
-              message: "Could not read server settings for this project. Try moving again.",
-            }),
-        ),
-      );
-      const worktreesSetting = currentSettings.worktreesDirectory;
-      const submodules = resolveProjectSettings(currentSettings, input.projectId).settings
-        .worktreeSubmodules;
-      const parent = resolveWorktreesDirectory(
-        worktreesSetting,
-        config.worktreesDir,
-        path,
-        yield* HostProcess.HomeDirectory,
-      );
-      if (parent === null) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "This environment's worktree location is not usable. Fix it in Settings → Storage.",
-        });
-      }
-      // Thread worktree paths are stored trimmed, so the folder must not end in whitespace the branch
-      // keeps. A branch like "\u00a0.\u00a0" trims to ".", which would name the parent itself.
-      const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
-      const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
-      const preferred = path.join(parent, path.basename(input.repoRoot), name);
-      // An earlier move of the same branch may still have its checkout there.
-      const worktreePath = (yield* fileSystem
-        .exists(preferred)
-        .pipe(Effect.orElseSucceed(() => true)))
-        ? `${preferred}-${input.handoffId.slice(0, 8)}`
-        : preferred;
-      const applied = yield* git
-        .apply({
-          repoRoot: input.repoRoot,
-          worktreePath,
-          handoffId: input.handoffId,
-          bundlePath,
-          branch: input.bundle.branch,
-          tip: input.bundle.tip,
-          snapshot: input.bundle.snapshot,
-          submodules,
-          fenced: input.fenced,
-          extras: input.subagentBranches,
-        })
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({
-                // Git setup failures occur before the imported thread is written.
-                code: "invalid_request",
-                message: error.message,
-              }),
-          ),
-        );
-      return {
-        worktreePath,
-        branch: applied.branch,
-        undo: applied.undo,
-        commit: cleanupPendingUpload,
-      } satisfies ThreadImportService.ImportedWorkspace;
-    }).pipe(Effect.tapError(() => cleanupPendingUpload));
+              message:
+                "This environment's worktree location is not usable. Fix it in Settings → Storage.",
+            });
+          }
+          // Thread worktree paths are stored trimmed, so the folder must not end in whitespace the branch
+          // keeps. A branch like "\u00a0.\u00a0" trims to ".", which would name the parent itself.
+          const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
+          const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
+          const preferred = path.join(parent, path.basename(input.repoRoot), name);
+          // An earlier move of the same branch may still have its checkout there.
+          const worktreePath = (yield* fileSystem
+            .exists(preferred)
+            .pipe(Effect.orElseSucceed(() => true)))
+            ? `${preferred}-${input.handoffId.slice(0, 8)}`
+            : preferred;
+          const applied = yield* git
+            .apply({
+              repoRoot: input.repoRoot,
+              worktreePath,
+              handoffId: input.handoffId,
+              bundlePath,
+              branch: input.bundle.branch,
+              tip: input.bundle.tip,
+              snapshot: input.bundle.snapshot,
+              submodules,
+              fenced: input.fenced,
+              extras: input.subagentBranches,
+            })
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new OrchestratorMcpFailure({
+                    // Git setup failures occur before the imported thread is written.
+                    code: "invalid_request",
+                    message: error.message,
+                  }),
+              ),
+            );
+          return {
+            worktreePath,
+            branch: applied.branch,
+            undo: applied.undo,
+            commit: cleanupPendingUpload,
+          } satisfies ThreadImportService.ImportedWorkspace;
+        }),
+    ).pipe(Effect.tapError(() => cleanupPendingUpload));
   });
 
   const recordUpload: HandoffImport["Service"]["recordUpload"] = (attachmentId, uploadOwner) =>
@@ -334,8 +355,9 @@ const make = Effect.gen(function* () {
     const workspace =
       bundle === undefined
         ? scratch
-        : () =>
+        : (threadId: ThreadId) =>
             applyBundle({
+              threadId,
               projectId,
               repoRoot: project.workspaceRoot,
               handoffId: input.source.handoffId,

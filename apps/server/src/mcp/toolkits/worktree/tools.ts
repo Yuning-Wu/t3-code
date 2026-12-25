@@ -44,6 +44,21 @@ const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ThreadResourcesTool = Tool.make("t3_thread_resources", {
+  description:
+    "Get or create this thread's temporary folder outside Git for downloaded references and intermediate files. Reopen here after switching agents or moving machines. Files move with the thread (50 MiB total move limit) and expire after settlement. Keep secrets and permanent deliverables out.",
+  success: Schema.Struct({ path: Schema.String }),
+  failure: WorktreeToolFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Open thread resources")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const WorktreeStatusTool = Tool.make("t3_worktree_status", {
   description:
     "Report this thread's worktree: attached or not, path, branch, project root, and the `startFromOrigin` default. Check before `t3_worktree_handoff`.",
@@ -89,6 +104,7 @@ const WorktreeListTool = Tool.make("t3_worktree_list", {
   .annotate(Tool.Destructive, false);
 export const WorktreeToolkit = Toolkit.make(
   WorktreeHandoffTool,
+  ThreadResourcesTool,
   WorktreeStatusTool,
   WorktreeListTool,
 );

@@ -851,8 +851,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const workspace =
           bundle === undefined
             ? scratch
-            : () =>
+            : (threadId: ThreadId) =>
                 handoffs.applyBundle({
+                  threadId,
                   projectId,
                   repoRoot: project.workspaceRoot,
                   handoffId: input.source.handoffId,

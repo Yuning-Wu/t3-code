@@ -21,6 +21,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
 
+import * as ServerConfig from "../config.ts";
+import * as ThreadResources from "../threadResources.ts";
+import * as Path from "effect/Path";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -40,6 +43,9 @@ export class WorktreeMcpService extends Context.Service<
       input: WorktreeMcpHandoffInput,
       activeRunId: RunId | null,
     ) => Effect.Effect<WorktreeMcpHandoffResult, WorktreeMcpFailure>;
+    readonly resources: (
+      scope: McpInvocationScope,
+    ) => Effect.Effect<{ path: string }, WorktreeMcpFailure>;
     readonly status: (
       scope: McpInvocationScope,
     ) => Effect.Effect<WorktreeMcpStatusResult, WorktreeMcpFailure>;
@@ -70,6 +76,8 @@ const asOperationFailed = (prefix: string) =>
   );
 
 const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -90,7 +98,7 @@ const make = Effect.gen(function* () {
       ? Effect.fail(
           failure(
             "thread_credential_required",
-            "Worktree handoff and status act as the calling T3 thread, so they need an agent running inside T3 Code.",
+            "This tool needs an agent running inside a T3 Code thread.",
           ),
         )
       : Effect.succeed(scope as McpThreadInvocationScope);
@@ -587,12 +595,32 @@ const make = Effect.gen(function* () {
     return yield* gitWorkflow.listRefs({ ...refs, cwd: workspaceRoot });
   });
 
-  return WorktreeMcpService.of({ handoff, status, listRefs });
+  const resources: WorktreeMcpService["Service"]["resources"] = Effect.fn(
+    "WorktreeMcpService.resources",
+  )(function* (callerScope) {
+    yield* requireCapability(callerScope);
+    const scope = yield* requireThreadScope(callerScope);
+    const { thread } = yield* loadThread(scope);
+    if (thread.archivedAt !== null || thread.handoff?.state === "departing")
+      return yield* failure("operation_failed", "This thread is archived or moving.");
+    const folder = yield* ThreadResources.directory(
+      fileSystem,
+      path,
+      config.baseDir,
+      scope.thread.threadId,
+      "create",
+    ).pipe(asOperationFailed("Unable to open thread resources"));
+    if (!folder) return yield* failure("operation_failed", "Thread resources unavailable.");
+    return { path: folder };
+  });
+  return WorktreeMcpService.of({ handoff, status, listRefs, resources });
 });
 
 export const layer: Layer.Layer<
   WorktreeMcpService,
   never,
+  | ServerConfig.ServerConfig
+  | Path.Path
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | ThreadManagementService.ThreadManagementService

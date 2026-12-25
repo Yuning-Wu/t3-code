@@ -13,7 +13,7 @@ import { MAX_HANDOFF_BUNDLE_BYTES } from "./HandoffGit.ts";
 const MAX_ENTRIES = 10_000;
 const tooLarge = new ThreadHandoffError({
   reason: "refused",
-  message: "The No project folder exceeds the move limit of 50 MiB or 10,000 entries.",
+  message: "The folder exceeds the move limit of 50 MiB or 10,000 entries.",
 });
 
 const invalidName = (name: string) =>
@@ -26,7 +26,7 @@ const invalidName = (name: string) =>
 
 const unsupported = new ThreadHandoffError({
   reason: "refused",
-  message: "A No project move cannot include links or special files.",
+  message: "A folder move cannot include links or special files.",
 });
 
 const scratchFolderSteps = (
@@ -50,7 +50,12 @@ const scratchFolderSteps = (
 };
 
 export const pack = Effect.fn("HandoffScratch.pack")(
-  function* (root: string, folder: string | null, outDir: string) {
+  function* (
+    root: string,
+    folder: string | null,
+    outDir: string,
+    kind: "scratch" | "resources" = "scratch",
+  ) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     // Never walk the shared scratch root, a replacement symlink, or an unrelated workspace.
@@ -79,7 +84,10 @@ export const pack = Effect.fn("HandoffScratch.pack")(
       const { dir, rules } = pending.pop()!;
       const entries = yield* fs.readDirectoryEntries(path.join(verifiedFolder, dir));
       let ignored = rules;
-      if (entries.some((entry) => entry.name === ".gitignore" && entry.type === "File")) {
+      if (
+        kind === "scratch" &&
+        entries.some((entry) => entry.name === ".gitignore" && entry.type === "File")
+      ) {
         const file = path.join(verifiedFolder, dir, ".gitignore");
         if (Number((yield* fs.lstat(file)).size) > MAX_HANDOFF_BUNDLE_BYTES) return yield* tooLarge;
         ignored = PathFilter.concat(
@@ -89,6 +97,13 @@ export const pack = Effect.fn("HandoffScratch.pack")(
       }
       for (const { name, type } of entries) {
         const relative = dir ? `${dir}/${name}` : name;
+        if (kind === "resources" && /^(?:node_modules|\.env(?:\..*)?)$/i.test(name)) {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message:
+              "Remove environment files and dependencies from thread resources before moving.",
+          });
+        }
         const directory = type === "Directory";
         if (
           PathFilter.excludes(ignored, relative, { directory }) ||
@@ -100,7 +115,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
         if (invalidName(name)) {
           return yield* new ThreadHandoffError({
             reason: "refused",
-            message: `Cannot move "${relative}". No project moves exclude Git repositories and names with colons or backslashes.`,
+            message: `Cannot move "${relative}". Folder moves exclude Git repositories and names with colons or backslashes.`,
           });
         }
         if (!directory && type !== "File") return yield* unsupported;
@@ -110,7 +125,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
         paths.push(`./${relative}`);
       }
     }
-    const bundlePath = path.join(outDir, "scratch.tar");
+    const bundlePath = path.join(outDir, kind === "scratch" ? "scratch.tar" : "resources.tar");
     let refused = false;
     yield* Effect.tryPromise({
       try: () =>
@@ -135,7 +150,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
       catch: (cause) =>
         new ThreadHandoffError({
           reason: "failed",
-          message: "Could not pack the No project folder.",
+          message: "Could not pack the folder.",
           cause,
         }),
     });
@@ -149,7 +164,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
       Effect.fail(
         new ThreadHandoffError({
           reason: "failed",
-          message: "Could not read the No project folder.",
+          message: "Could not read the folder.",
           cause,
         }),
       ),
