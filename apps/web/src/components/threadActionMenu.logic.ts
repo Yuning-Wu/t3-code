@@ -123,7 +123,6 @@ export interface ThreadActionMenuState {
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
-  /** Archive rejects attached providers, so disable it while running. */
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
   readonly hasCompletedRun: boolean;
@@ -521,7 +520,6 @@ export function buildSidebarThreadMenuItems(
       {
         id: "archive",
         label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
-        disabled: state.isRunning,
       },
       {
         id: "delete",
@@ -700,7 +698,6 @@ export function buildThreadActionMenuItems(
       id: "archive",
       label: resolve(msg("Archive thread")),
       icon: "archive",
-      disabled: state.isRunning,
       separatorBefore: true,
     },
     {

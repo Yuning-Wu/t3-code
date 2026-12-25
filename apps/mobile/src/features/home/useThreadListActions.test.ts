@@ -161,6 +161,7 @@ vi.mock("../../state/threads", () => ({
     ...Object.fromEntries(
       [
         "archive",
+        "stopAndPark",
         "unarchive",
         "delete",
         "settle",
@@ -465,7 +466,7 @@ describe("thread action undo", () => {
 });
 
 describe("thread archive guard", () => {
-  it("keeps active provider runs out of the archive", async () => {
+  it("requires confirmation even when a stale list row looks idle", async () => {
     const thread = makeThread({
       runtime: {
         status: "running",
@@ -476,15 +477,23 @@ describe("thread archive guard", () => {
         updatedAt: "2026-09-02T00:00:00.000Z",
       },
     });
-    expect(await useThreadListActions().archiveThread(thread)).toBe(false);
+    const actions = useThreadListActions();
+    const cancelled = actions.archiveThread(thread);
+    state.dialogs[0]!.onCancel?.();
+    expect(await cancelled).toBe(false);
     expect(state.requests).toEqual([]);
     expect(state.archivedRefreshes).toEqual([]);
-    expect(state.alerts.at(-1)?.title).toBe("Could not archive thread");
 
-    // A list can hold a row from before the run started.
     state.shells = [thread];
-    expect(await useThreadListActions().archiveThread(makeThread())).toBe(false);
-    expect(state.requests).toEqual([]);
+    const confirmed = actions.archiveThread(makeThread());
+    state.dialogs[1]!.onConfirm();
+    expect(await confirmed).toBe(true);
+    expect(state.requests).toEqual([
+      expect.objectContaining({
+        action: "stopAndPark",
+        input: { threadId: thread.id, runId: "active-run", action: "archive" },
+      }),
+    ]);
   });
 });
 

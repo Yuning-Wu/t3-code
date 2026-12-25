@@ -300,7 +300,7 @@ export const Thread = {
 
   interrupt: (
     threadId: ThreadId,
-    options: { readonly holdQueue?: boolean } = {},
+    options: { readonly holdQueue?: boolean; readonly beforePark?: true } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "run.interrupt",
@@ -316,6 +316,7 @@ export const Thread = {
         threadId: tid,
         runId,
         ...(options.holdQueue === undefined ? {} : { holdQueue: options.holdQueue }),
+        ...(options.beforePark ? { beforePark: true as const } : {}),
       };
     }),
   }),
@@ -727,16 +728,22 @@ export const Thread = {
       }),
   }),
 
-  archive: (threadId: ThreadId): CommandBuilder => ({
+  archive: (threadId: ThreadId, expectedLatestRunIndex?: number): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.archive",
     threadId,
-    build: (ctx, tid) =>
-      Effect.succeed({
-        type: "thread.archive",
+    build: Effect.fn("Story.Thread.archive")(function* (ctx, tid) {
+      const expectedLatestRunId =
+        expectedLatestRunIndex === undefined
+          ? undefined
+          : (yield* projectionOf(ctx.orchestrator, tid)).runs[expectedLatestRunIndex]?.id;
+      return {
+        type: "thread.archive" as const,
         commandId: ctx.nextCommandId("archive"),
         threadId: tid,
-      }),
+        ...(expectedLatestRunId === undefined ? {} : { expectedLatestRunId }),
+      };
+    }),
   }),
 
   unarchive: (threadId: ThreadId): CommandBuilder => ({

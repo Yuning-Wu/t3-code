@@ -3726,6 +3726,7 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.archive"),
     commandId: CommandId,
     threadId: ThreadId,
+    expectedLatestRunId: Schema.optional(RunId),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.guest-share.close"),
@@ -4083,6 +4084,7 @@ export const OrchestrationV2Command = Schema.Union([
     reason: Schema.optional(Schema.String),
     stoppedBy: Schema.optional(OrchestrationV2ThreadReference),
     holdQueue: Schema.optional(Schema.Boolean),
+    beforePark: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-message.promote-to-steer"),

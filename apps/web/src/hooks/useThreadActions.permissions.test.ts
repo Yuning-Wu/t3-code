@@ -35,7 +35,7 @@ const state = vi.hoisted(() => ({
       sideChat?: boolean;
     };
     session: { status: "ready" | "stopped" } | null;
-    runtime?: null;
+    runtime?: { status: "running"; activeRunId: string } | null;
     latestTurn: null;
   }[],
   archivedThreads: [] as ReturnType<typeof archivedShell>[],
@@ -143,6 +143,7 @@ vi.mock("../state/threads", () => ({
   threadEnvironment: Object.fromEntries(
     [
       "archive",
+      "stopAndPark",
       "unarchive",
       "delete",
       "settle",
@@ -410,6 +411,33 @@ describe("thread action permissions", () => {
     await actions.confirmAndArchiveThread(target);
     expect(state.requests).toEqual([
       expect.objectContaining({ action: "archive", environmentId: secondary }),
+    ]);
+  });
+
+  it.each(["archive", "settle"])("requires a separate stop confirmation for %s", async (action) => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    state.threads[0]!.runtime = { status: "running", activeRunId: "first" };
+    const actions = useThreadActions();
+    const run = () =>
+      action === "archive" ? actions.confirmAndArchiveThread(target) : actions.settleThread(target);
+    state.confirm.mockResolvedValueOnce(false);
+    await run();
+    expect(state.confirm).toHaveBeenCalledWith(expect.stringContaining("Stop the current run"), {
+      variant: "destructive",
+    });
+    expect(state.requests).toEqual([]);
+    expect(state.localEffects).toEqual([]);
+    state.confirm.mockImplementationOnce(async () => {
+      state.threads[0]!.runtime = { status: "running", activeRunId: "next" };
+      return true;
+    });
+    await run();
+    expect(state.requests).toEqual([
+      expect.objectContaining({
+        action: "stopAndPark",
+        environmentId: secondary,
+        input: { action, threadId: target.threadId, runId: "first" },
+      }),
     ]);
   });
 

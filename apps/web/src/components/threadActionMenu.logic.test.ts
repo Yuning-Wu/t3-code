@@ -71,14 +71,24 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
-  it("disables archive, moving and turning into a project while the thread is running", () => {
+  it("allows manual parking but not moving while the thread is running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
       isRunning: true,
       canTurnIntoProject: true,
       canContinueElsewhere: true,
     });
-    expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
+    const sidebar = buildSidebarThreadMenuItems({
+      ...baseState,
+      grouped: false,
+      confirmsDelete: true,
+      isRunning: true,
+    });
+    for (const menu of [items, sidebar]) {
+      for (const id of ["archive", "settle"]) {
+        expect(menu.some((item) => item.id === id && !item.disabled)).toBe(true);
+      }
+    }
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });

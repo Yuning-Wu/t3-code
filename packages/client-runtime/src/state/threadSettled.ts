@@ -9,6 +9,23 @@ import {
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { StopAndParkInput } from "../operations/commands.ts";
+
+export function threadParkPrompt(
+  thread: Pick<EnvironmentThreadShell, "runtime" | "title" | "id">,
+  action: string,
+  m: M,
+) {
+  const runId = thread.runtime?.activeRunId;
+  if (!runId || (action !== "archive" && action !== "settle")) return null;
+  return {
+    input: { threadId: thread.id, runId, action } satisfies StopAndParkInput,
+    message:
+      action === "archive"
+        ? m(msg`Stop the current run and archive "${{ title: thread.title }}"?`)
+        : m(msg`Stop the current run and settle "${{ title: thread.title }}"?`),
+  };
+}
 
 interface SettlementRunLike {
   readonly turnId?: unknown;

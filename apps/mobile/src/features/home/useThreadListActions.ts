@@ -4,7 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { canSnooze, threadParkPrompt } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
@@ -149,6 +149,7 @@ function useThreadActionExecutor(
   onCompleted?: (action: ThreadListAction, thread: EnvironmentThreadShell) => void,
 ) {
   const m = useMessages();
+  const stopAndPark = useAtomCommand(threadEnvironment.stopAndPark, { reportFailure: false });
   const archiveMutation = useAtomCommand(threadEnvironment.archive, { reportFailure: false });
   const unarchiveMutation = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -163,7 +164,8 @@ function useThreadActionExecutor(
     restoreUnsettledAt?: string | null,
     onSucceeded?: (value: unknown) => void,
   ) => {
-    const triage = action === "settle" || action === "unsettle";
+    const park = threadParkPrompt(thread, action, m);
+    const triage = !park && (action === "settle" || action === "unsettle");
     if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, action), triage))
       return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
@@ -190,7 +192,19 @@ function useThreadActionExecutor(
         );
         return false;
       }
-      if (action === "archive" && !threadCanArchive(thread.runtime)) {
+      if (park) {
+        const confirmed = await new Promise<boolean>((resolve) => {
+          Dialog.confirm({
+            title: park.message,
+            confirmText: m(msg("Stop")),
+            destructive: true,
+            onConfirm: () => resolve(true),
+            onCancel: () => resolve(false),
+          });
+        });
+        if (!confirmed || !checkThreadOperationPermission(m, thread, actionFailureTitle(m, action)))
+          return false;
+      } else if (action === "archive" && !threadCanArchive(thread.runtime)) {
         Dialog.alert(
           actionFailureTitle(m, action),
           m(msg("This thread is working. Interrupt it first, then try again.")),
@@ -202,29 +216,31 @@ function useThreadActionExecutor(
       const result = await withThreadDismissal(
         key,
         async () =>
-          action === "unsettle"
-            ? // reason "user" pins the thread active: auto-settle stays
-              // suppressed until real activity clears the pin server-side.
-              await unsettleMutation({
-                environmentId: thread.environmentId,
-                input: {
-                  threadId: thread.id,
-                  reason: "user",
-                  ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
-                },
-              })
-            : await (
-                action === "settle"
-                  ? settleMutation
-                  : action === "archive"
-                    ? archiveMutation
-                    : action === "unarchive"
-                      ? unarchiveMutation
-                      : deleteMutation
-              )({
-                environmentId: thread.environmentId,
-                input: { threadId: thread.id },
-              }),
+          park
+            ? await stopAndPark({ environmentId: thread.environmentId, input: park.input })
+            : action === "unsettle"
+              ? // reason "user" pins the thread active: auto-settle stays
+                // suppressed until real activity clears the pin server-side.
+                await unsettleMutation({
+                  environmentId: thread.environmentId,
+                  input: {
+                    threadId: thread.id,
+                    reason: "user",
+                    ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
+                  },
+                })
+              : await (
+                  action === "settle"
+                    ? settleMutation
+                    : action === "archive"
+                      ? archiveMutation
+                      : action === "unarchive"
+                        ? unarchiveMutation
+                        : deleteMutation
+                )({
+                  environmentId: thread.environmentId,
+                  input: { threadId: thread.id },
+                }),
         (result) => result._tag === "Success",
       );
       if (result._tag === "Failure") {

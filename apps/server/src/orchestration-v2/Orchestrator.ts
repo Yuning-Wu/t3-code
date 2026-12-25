@@ -5464,6 +5464,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  // Stop and the later archive are separate commands. Check under the thread lock on
+  // both sides of the provider round trip, never against a client's cached shell.
+  const guardThreadPark = Effect.fn("Orchestrator.guardThreadPark")(function* (
+    command: Extract<OrchestrationV2Command, { type: "run.interrupt" | "thread.archive" }>,
+    expected: RunId,
+  ) {
+    const { runs, runtimeRequests, subagents } = yield* loadProjectionForCommand(
+      command,
+      ["runs", "runtimeRequests", "subagents"],
+      {
+        runStatuses: ["preparing", "starting", "running", "waiting", "queued"],
+        latestRunLimit: 1,
+        runtimeRequestStatuses: ["pending"],
+        omitSettledSubagents: true,
+      },
+    );
+    const run = runs.at(-1);
+    if (
+      runs.length !== 1 ||
+      run?.id !== expected ||
+      (command.type === "run.interrupt"
+        ? !isLiveRun(run)
+        : isActiveRun(run) || run.status === "queued") ||
+      runtimeRequests.length > 0 ||
+      hasRunningDelegatedTasks(subagents)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The run changed or has pending work. Check the thread and try again.",
+      });
+    }
+  });
+
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
@@ -5651,6 +5685,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is already archived.`,
       });
+    }
+    if (
+      command.type === "thread.archive" &&
+      command.expectedLatestRunId !== undefined &&
+      origin === "direct"
+    ) {
+      yield* guardThreadPark(command, command.expectedLatestRunId);
     }
     const archive =
       command.type === "thread.archive"
@@ -19574,6 +19615,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchSubagentStop(command, events, effects);
         break;
       case "run.interrupt":
+        if (command.beforePark) yield* guardThreadPark(command, command.runId);
         if (pendingRestartStop !== undefined) {
           yield* markStoppedRun({
             ...pendingRestartStop,

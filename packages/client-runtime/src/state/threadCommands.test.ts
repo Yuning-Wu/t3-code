@@ -120,6 +120,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   }>();
   const reconciled = yield* Queue.unbounded<ThreadId>();
   const liveSession = Option.some({
+    initialConfig: Effect.succeed({ environment: { capabilities: { guardedThreadPark: true } } }),
     client: {
       [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
         Effect.gen(function* () {
@@ -319,6 +320,39 @@ describe("history loading", () => {
 });
 
 describe("interrupt turn", () => {
+  it.effect.each(["archive", "settle"] as const)("waits for Stop before guarded %s", (action) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const runId = RunId.make("confirmed");
+      const source = h.snapshotAtom(ENVIRONMENT_ID);
+      const row = { ...SNAPSHOT.threads[0]!, latestRunId: runId };
+      const running = { ...row, status: "running" as const, activeRunId: runId };
+      h.registry.set(source, { ...SNAPSHOT, threads: [running] });
+      const fiber = yield* Effect.forkChild(
+        h.commands.stopAndPark.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, runId, action },
+        }),
+      );
+      const stop = yield* Queue.take(h.requests);
+      expect(stop.command).toMatchObject({
+        type: "run.interrupt",
+        beforePark: true,
+        holdQueue: true,
+        runId,
+      });
+      yield* Deferred.succeed(stop.reply, { sequence: 2 });
+      h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 2, threads: [running] });
+      yield* Effect.yieldNow;
+      expect(yield* Queue.size(h.requests)).toBe(0);
+      h.registry.set(source, { ...SNAPSHOT, snapshotSequence: 3, threads: [row] });
+      const park = yield* Queue.take(h.requests);
+      expect(park.command).toMatchObject({ type: "thread." + action, expectedLatestRunId: runId });
+      yield* Deferred.succeed(park.reply, { sequence: 4 });
+      expect(yield* Fiber.join(fiber)).toEqual({ sequence: 4 });
+    }),
+  );
+
   // A stale cached item has nothing left to interrupt, so the server can reject Stop.
   it.effect("reconciles pending work when the server rejects the interrupt", () =>
     Effect.gen(function* () {

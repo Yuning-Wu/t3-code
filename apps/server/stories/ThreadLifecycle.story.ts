@@ -157,6 +157,36 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
+  it.effect("parks only the confirmed turn after its provider stops", () => {
+    const story = Story.make({ name: "lifecycle-guarded-archive" });
+    const thread = Thread.ref("guarded-archive");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.emit(Provider.approvalRequest(thread, { id: "pending" })),
+      Story.when(Thread.interrupt(thread, { holdQueue: true, beforePark: true })),
+      Story.rejected("OrchestratorDispatchError", /pending work/),
+      Story.when(Thread.respond(thread, "pending", { decision: "accept" })),
+      Story.call(Provider.respondToRuntimeRequest, { threadId: thread, decision: "accept" }),
+      Story.succeed(Provider.respondToRuntimeRequest),
+      Story.when(Thread.interrupt(thread, { holdQueue: true, beforePark: true })),
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.when(Thread.send(thread, "next")),
+      Story.turnStarts(thread, "next"),
+      Story.when(Thread.archive(thread, 0)),
+      Story.rejected("OrchestratorDispatchError", /run changed/),
+      Story.when(Thread.interrupt(thread, { holdQueue: true, beforePark: true })),
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.when(Thread.archive(thread, 1)),
+      Story.call(Provider.unloadThread, { threadId: thread }),
+      Story.succeed(Provider.unloadThread),
+      Story.projection(thread, (p) => assert.isNotNull(p.thread.archivedAt)),
+    );
+  });
+
   it.effect("settles past held automatic messages but preserves a held user queue", () => {
     const story = Story.make({ name: "lifecycle-settle-held-queue" });
     const t1 = Thread.ref("settle-held");
@@ -182,6 +212,8 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
           scheduledTaskId: ScheduledTaskId.make("schedule:settle"),
         }),
       ),
+      Story.when(Thread.interrupt(t1, { holdQueue: true, beforePark: true })),
+      Story.rejected("OrchestratorDispatchError", /pending work/),
       Story.when(Thread.stop(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),

@@ -1034,6 +1034,55 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   );
 });
 
+export interface StopAndParkInput {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly action: "archive" | "settle";
+}
+
+// Keep both writes on the same connection: an older host would ignore the run guard.
+export const stopAndParkThread = Effect.fn("EnvironmentCommands.stopAndParkThread")(function* (
+  input: StopAndParkInput,
+  waitForStop: (sequence: number) => Effect.Effect<void>,
+) {
+  const { threadId, runId } = input;
+  const session = yield* currentSession();
+  const config = yield* session.initialConfig;
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  if (!config.environment.capabilities.guardedThreadPark) {
+    return yield* new EnvironmentRpcUnavailableError({
+      environmentId: supervisor.target.environmentId,
+      ...translatableMessage(msg("This thread is working. Interrupt it first, then try again.")),
+    });
+  }
+  const stopped = yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
+    type: "run.interrupt",
+    commandId: yield* allocateCommandId({}),
+    threadId,
+    runId,
+    holdQueue: true,
+    beforePark: true,
+  });
+  yield* waitForStop(stopped.sequence).pipe(
+    Effect.timeoutOrElse({
+      duration: "15 seconds",
+      orElse: () =>
+        Effect.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            ...translatableMessage(msg("Agent not responding to Stop")),
+          }),
+        ),
+    }),
+  );
+  return yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
+    type: input.action === "archive" ? "thread.archive" : "thread.settle",
+    commandId: yield* allocateCommandId({}),
+    threadId,
+    expectedLatestRunId: runId,
+  });
+});
+
 export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (
   input: InterruptThreadTurnInput,
 ) {

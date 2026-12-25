@@ -11,7 +11,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Stream from "effect/Stream";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 
 import { translatableMessage } from "../errors/translatable.ts";
@@ -30,6 +31,8 @@ import {
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
+  type StopAndParkInput,
+  stopAndParkThread,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -299,6 +302,29 @@ export function createThreadEnvironmentAtoms<R, E>(
     confirmSideChatTurn: threadCommand("confirm-side-chat-turn", confirmSideChatTurn),
     startTurn: threadCommand("start-turn", startThreadTurn),
     interruptTurn: threadCommand("interrupt-turn", interruptTurn),
+    // Never queue a stop for offline replay or hide the row before the provider has stopped.
+    stopAndPark: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:stop-and-park",
+      execute: (input: StopAndParkInput, registry, environmentId) =>
+        stopAndParkThread(input, (sequence) =>
+          AtomRegistry.toStream(registry, snapshotAtom(environmentId)).pipe(
+            Stream.filter((snapshot) => (snapshot?.snapshotSequence ?? -1) >= sequence),
+            Stream.map((snapshot) =>
+              snapshot?.threads.find((thread) => thread.id === input.threadId),
+            ),
+            // A waiting run has released its interrupt target but is still draining output.
+            Stream.filter((row) => row?.activeRunId !== input.runId && row?.status !== "waiting"),
+            Stream.runHead,
+            Effect.flatMap((row) =>
+              row._tag === "Some" &&
+              row.value?.latestRunId === input.runId &&
+              row.value.activeRunId === null
+                ? Effect.void
+                : Effect.interrupt,
+            ),
+          ),
+        ),
+    }),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),
     dismissUserInput: threadCommand("dismiss-user-input", dismissThreadUserInput),
@@ -378,6 +404,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     ...sent,
     delete: rowAction(sent.delete),
     archive: rowAction(sent.archive),
+    stopAndPark: rowAction(sent.stopAndPark),
     unarchive: rowAction(sent.unarchive),
     settle: rowAction(sent.settle),
     unsettle: rowAction(sent.unsettle),

@@ -9,7 +9,11 @@ import {
   threadDropLifecycle,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
-import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  resolveCustomSnooze,
+  threadParkPrompt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -132,7 +136,9 @@ async function executeAction(
   } = {},
 ): Promise<boolean> {
   const title = m(ACTION_FAILURE_TITLES[action]);
-  if (!checkPermission(thread, title, action === "settle" || action === "unsettle")) return false;
+  const park = threadParkPrompt(thread, action, m);
+  if (!checkPermission(thread, title, !park && (action === "settle" || action === "unsettle")))
+    return false;
   const key = threadKey(thread);
   // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
   if (pendingActions.get(key) === action) return false;
@@ -150,15 +156,32 @@ async function executeAction(
       );
       return false;
     }
-    if (action === "archive" && !threadRuntimeCanArchive(thread.runtime)) {
+    if (park) {
+      const confirmed = await confirm({
+        title: thread.title,
+        message: park.message,
+        confirmText: m(msg("Stop")),
+        destructive: true,
+      });
+      if (!confirmed || !checkPermission(thread, title)) return false;
+    } else if (action === "archive" && !threadRuntimeCanArchive(thread.runtime)) {
       alert(title, m(msg("This thread is working. Interrupt it first, then try again.")));
       return false;
     }
     if (action === "unsettle") ThreadUndo.invalidate("settle", key);
     options.onStarted?.();
     const target = { environmentId: thread.environmentId, input: { threadId: thread.id } };
-    const result =
-      action === "unsettle"
+    const result = park
+      ? await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.stopAndPark,
+          {
+            environmentId: thread.environmentId,
+            input: park.input,
+          },
+          { reportFailure: false },
+        )
+      : action === "unsettle"
         ? await runAtomCommand(appAtomRegistry, threadEnvironment.unsettle, {
             environmentId: thread.environmentId,
             input: {

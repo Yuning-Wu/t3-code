@@ -15,7 +15,11 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  threadWokeAt,
+  threadParkPrompt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -366,8 +370,20 @@ function threadOperationFailure(target: ScopedThreadRef, m: M) {
       );
 }
 
+async function confirmStop(message: string) {
+  const api = readLocalApi();
+  if (!api) return false;
+  const confirmed = await settlePromise(() =>
+    api.dialogs.confirm(message, { variant: "destructive" }),
+  );
+  return confirmed._tag === "Success" && confirmed.value;
+}
+
 export function useThreadActions() {
   const m = useMessages();
+  const stopAndPark = useOrchestrationCommand(threadEnvironment.stopAndPark, {
+    reportFailure: false,
+  });
   const archiveThreadMutation = useOrchestrationCommand(threadEnvironment.archive, {
     reportFailure: false,
   });
@@ -498,7 +514,12 @@ export function useThreadActions() {
     const resolved = resolveThreadTarget(target);
     if (!resolved) return AsyncResult.success(undefined);
     const { thread, threadRef } = resolved;
-    if (!threadRuntimeCanArchive(thread.runtime)) {
+    const park = threadParkPrompt(thread, "archive", m);
+    if (park) {
+      const permissionFailure = threadOperationFailure(target, m);
+      if (permissionFailure) return permissionFailure;
+      if (!(await confirmStop(park.message))) return AsyncResult.failure(Cause.interrupt());
+    } else if (!threadRuntimeCanArchive(thread.runtime)) {
       return AsyncResult.failure(
         Cause.fail(
           new ThreadArchiveBlockedError({
@@ -520,10 +541,14 @@ export function useThreadActions() {
       if (action.type !== "REPLACE") navigatedDuringArchive = true;
     });
     const action = ThreadUndo.begin("archive", scopedThreadKey(threadRef));
-    const archiveResult = await archiveThreadMutation({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
-    }).finally(stopWatchingHistory);
+    const archiveResult = await (
+      park
+        ? stopAndPark({ environmentId: threadRef.environmentId, input: park.input })
+        : archiveThreadMutation({
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId },
+          })
+    ).finally(stopWatchingHistory);
     if (archiveResult._tag === "Failure") {
       action.finish();
       return archiveResult;
@@ -559,9 +584,9 @@ export function useThreadActions() {
 
   const confirmAndArchiveThread = async (target: ScopedThreadRef) => {
     const thread = readThreadShell(target);
-    if (!thread || !threadRuntimeCanArchive(thread.runtime)) return;
+    if (!thread) return;
     if (!readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)) return;
-    if (confirmThreadArchive) {
+    if (confirmThreadArchive && !thread.runtime?.activeRunId) {
       const api = readLocalApi();
       if (!api) return;
       const confirmed = await settlePromise(() =>
@@ -1064,7 +1089,7 @@ export function useThreadActions() {
     return result;
   };
 
-  const settleThread = async (target: ScopedThreadRef) => {
+  const settleThread = async (target: ScopedThreadRef, opts: { allowStop?: boolean } = {}) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -1078,16 +1103,25 @@ export function useThreadActions() {
     const resolved = resolveThreadTarget(target);
     const nowIso = new Date().toISOString();
     const wokeAt = resolved ? threadWokeAt(resolved.thread, { now: nowIso }) : null;
+    const park =
+      resolved && opts.allowStop !== false ? threadParkPrompt(resolved.thread, "settle", m) : null;
+    if (park) {
+      const permissionFailure = threadOperationFailure(target, m);
+      if (permissionFailure) return permissionFailure;
+      if (!(await confirmStop(park.message))) return AsyncResult.failure(Cause.interrupt());
+    }
     const undoPlan = ThreadUndo.planThreadUndo("settle", resolved?.thread);
     // An older unpin/snooze Undo would re-pin or re-snooze, and the server
     // treats either as a promotion that un-settles; settling supersedes them.
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
     const action = ThreadUndo.begin("settle", scopedThreadKey(target));
-    const result = await settleThreadMutation({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId },
-    });
+    const result = park
+      ? await stopAndPark({ environmentId: target.environmentId, input: park.input })
+      : await settleThreadMutation({
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId },
+        });
     if (result._tag !== "Success") {
       action.finish();
       return result;
