@@ -3596,6 +3596,103 @@ describe("storage cleanup reports and local file policies", () => {
     ),
   );
   it.effect.each([
+    "merged",
+    "open",
+    "closed",
+    "dirty",
+    "ignored",
+    "active",
+    "local",
+    "cache",
+    "scheduled",
+    "in progress",
+    "late edit",
+  ] as const)("settlement policy protects unresolved work: %s", (state) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup);
+        const { fs, config, repo, worktree, command, service } = fixture;
+        yield* fs.writeFileString(
+          `${config.baseDir}/settle-worktrees.json`,
+          JSON.stringify([repo]),
+        );
+        const branch = "feature/example";
+        yield* command(worktree, ["branch", "-m", branch]);
+        const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+        yield* command(repo, ["push", "origin", "main"]);
+        if (state === "closed" || state === "open" || state === "local") {
+          yield* command(worktree, ["commit", "--allow-empty", "-m", "unmerged"]);
+          if (state !== "local") yield* command(worktree, ["push", "origin", branch]);
+          fixture.setBranchPullRequests({
+            [branch]: {
+              number: 42,
+              title: "Test",
+              url: "https://github.com/example/repo/pull/42",
+              state: state === "closed" ? "closed" : "open",
+              baseRef: "main",
+              headRef: branch,
+              headSha: (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim(),
+              repositoryKey: null,
+              updatedAt: "2026-06-08T12:00:00.000Z",
+            } as GitManager.GitBranchPullRequest,
+          });
+        }
+        if (state === "cache") {
+          yield* fs.makeDirectory(`${worktree}/dist/__pycache__`, { recursive: true });
+          yield* fs.writeFileString(
+            `${worktree}/dist/__pycache__/demo.cpython-312.pyc`,
+            "bytecode",
+          );
+        }
+        if (state === "dirty" || state === "ignored")
+          yield* fs.writeFileString(
+            `${worktree}/${state === "dirty" ? "draft" : ".env"}`,
+            "private",
+          );
+        if (state === "in progress") {
+          const admin = (yield* command(worktree, [
+            "rev-parse",
+            "--absolute-git-dir",
+          ])).stdout.trim();
+          yield* fs.writeFileString(
+            `${admin}/MERGE_HEAD`,
+            (yield* command(repo, ["rev-parse", "HEAD"])).stdout,
+          );
+        }
+        if (state === "scheduled") fixture.setScheduledThreadIds(["thread-1"]);
+        if (state === "late edit") fixture.editBeforeRemoval();
+        fixture.setThreads([
+          shell({
+            branch,
+            worktreePath: worktree,
+            settledOverride: state === "active" ? null : "settled",
+            settledAt: state === "active" ? null : at(-DAY_MS),
+          }),
+        ]);
+        const report = yield* service.runNow;
+        const merged = state === "merged" || state === "cache";
+        const removed = merged || state === "open";
+        expect(report.entries[0], JSON.stringify(report.entries)).toMatchObject({
+          outcome: removed ? "removed" : state === "late edit" ? "failed" : "kept",
+        });
+        if (state === "late edit") {
+          expect(report.entries[0]?.reason).toContain("contains modified or untracked files");
+          expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("late edit\n");
+        }
+        expect(yield* fs.exists(worktree)).toBe(!removed);
+        const branches = (yield* command(repo, [
+          "branch",
+          "--format=%(refname:short)",
+        ])).stdout.split("\n");
+        expect(branches.includes(branch)).toBe(!merged);
+        if (state === "closed") expect(report.entries[0]?.reason).toContain("review local branch");
+      }),
+    ),
+  );
+  it.effect.each([
     ["unchanged", "removed", "No commits beyond the project branch"],
     ["unmerged", "kept", "Has commits beyond the project branch"],
     ["detached", "kept", "Project branch is unavailable"],
