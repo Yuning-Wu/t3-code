@@ -68,7 +68,7 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 
-// ChatGPT on Mac recognizes Documents/Codex/date-name as a projectless chat.
+// ChatGPT on macOS and Windows recognizes Documents/Codex/date-name as a projectless chat.
 // Keep the registered project at scratch; Documents is never a thread folder.
 export const isScratchContainer = (name: string) => name.toLowerCase() === "documents";
 
@@ -447,7 +447,8 @@ const make = Effect.gen(function* () {
     const id = input.threadId.toLowerCase().replace(/[^a-z0-9]/g, "");
     yield* makeScratchFolder(root.value);
     let parent = root.value;
-    if ((yield* HostProcess.Platform) === "darwin") {
+    const platform = yield* HostProcess.Platform;
+    if (platform === "darwin" || platform === "win32") {
       parent = path.join(root.value, ...codexParents);
       const safe = yield* checkScratchDirectories(
         root.value,

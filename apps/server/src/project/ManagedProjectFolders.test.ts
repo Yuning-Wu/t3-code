@@ -224,8 +224,9 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
       const path = yield* Path.Path;
       const { projectId } = yield* scratch.ensureScratchProject;
       const scratchRoot = yield* requireRoot;
+      const platform = yield* HostProcess.Platform;
       const root =
-        (yield* HostProcess.Platform) === "darwin"
+        platform === "darwin" || platform === "win32"
           ? path.join(scratchRoot, "Documents", "Codex")
           : scratchRoot;
       const text = "Convert these PNGs to WebP, please!";
@@ -281,7 +282,7 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
   ),
 );
 
-it.effect("keeps concurrent Mac chats in Codex Recent without changing the Scratch project", () =>
+it.effect("keeps desktop chats in Codex Recent without changing the Scratch project", () =>
   withScratch(() =>
     Effect.gen(function* () {
       const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -299,16 +300,15 @@ it.effect("keeps concurrent Mac chats in Codex Recent without changing the Scrat
             Effect.provideService(HostProcess.Platform, platform),
             Effect.map(Option.getOrThrow),
           );
-      const mac = yield* Effect.all([create("darwin"), create("darwin")], {
+      const desktop = yield* Effect.all([create("darwin"), create("win32")], {
         concurrency: "unbounded",
       });
-      assert.notEqual(mac[0], mac[1]);
-      for (const folder of mac) {
+      assert.notEqual(desktop[0], desktop[1]);
+      for (const folder of desktop) {
         assert.equal(path.dirname(folder), path.join(root, "Documents", "Codex"));
         assert.match(path.basename(folder), /^\d{4}-\d{2}-\d{2}-(?:thread)?abcdef12$/);
       }
-      for (const platform of ["linux", "win32"] as const)
-        assert.equal(path.dirname(yield* create(platform)), root);
+      assert.equal(path.dirname(yield* create("linux")), root);
       assert.equal(yield* requireRoot, root);
     }),
   ),

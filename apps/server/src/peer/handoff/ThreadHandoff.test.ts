@@ -1019,7 +1019,7 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       const cwd = there.thread.worktreePath!;
       const platform = yield* HostProcess.Platform;
       const destination =
-        platform === "darwin"
+        platform === "darwin" || platform === "win32"
           ? path.join(boxState, "scratch", "Documents", "Codex")
           : path.join(boxState, "scratch");
       expect(path.dirname(cwd)).toBe(destination);

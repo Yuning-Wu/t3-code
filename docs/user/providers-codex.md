@@ -57,9 +57,9 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 - **Usage limits**: Limit stops display the exhausted window, reset time, and (on workspace plans) whether credits or spend limits need adjustment.
 - **Feedback to OpenAI**: Send `/feedback <description>` in an existing Codex thread to upload conversation and Codex logs to OpenAI.
 
-## No project chats on Mac
+## No project chats on macOS and Windows
 
-On a Mac host, new **No project** chats use `scratch/Documents/Codex/YYYY-MM-DD-…` for ChatGPT's Recent grouping. The project root remains `scratch`. Existing paths are not moved. Storage cleanup leaves the nested tree alone because imported chats can share folders. Windows and Linux retain the direct layout.
+On macOS and Windows hosts, new **No project** chats use `scratch/Documents/Codex/YYYY-MM-DD-…` so ChatGPT groups them under Recent instead of showing a folder per chat. The project root remains `scratch`. Existing paths are not moved. Storage cleanup leaves the nested tree alone because imported chats can share folders. Linux hosts keep the direct layout.
 
 ## Idle sessions
 
