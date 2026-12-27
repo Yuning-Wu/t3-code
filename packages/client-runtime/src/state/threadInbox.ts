@@ -1,5 +1,9 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkInboxSnapshot } from "@t3tools/contracts/server";
+import { msg, type M } from "gt-i18n";
+import { resolveThreadRequest } from "./threadStatus.ts";
 import {
   activeOrderKeyAt,
   sortActiveThreadsByOrderKey,
@@ -7,6 +11,125 @@ import {
   toSortableTimestamp,
 } from "./threadSort.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
+
+type InboxSource = {
+  readonly environmentId: EnvironmentId;
+  readonly snapshot: WorkInboxSnapshot | null;
+};
+
+interface WorkInboxRow {
+  readonly key: string;
+  readonly title: string;
+  readonly environment: string | null;
+  readonly reason: string;
+  readonly progress: string;
+  readonly notionUrl: string | null;
+  readonly thread: EnvironmentThreadShell | null;
+}
+
+const requestLabels = {
+  approval: msg("Needs approval"),
+  input: msg("Needs your input"),
+  action: msg("Needs you"),
+  request: msg("Guest messages are waiting"),
+};
+
+export function buildWorkInbox(
+  input: {
+    readonly sources: readonly InboxSource[];
+    readonly threads: readonly EnvironmentThreadShell[];
+    readonly labels: ReadonlyMap<EnvironmentId, string>;
+    readonly projectFiltered: boolean;
+  },
+  m: M,
+) {
+  const rows = new Map<string, WorkInboxRow>();
+  const incomplete: string[] = [];
+  const connected = new Set(input.sources.map((source) => source.environmentId));
+  if (!connected.size) return null;
+  const linked = new Set(
+    input.sources.flatMap(({ snapshot }) => snapshot?.items.map((item) => item.threadId) ?? []),
+  );
+  const targets = new Map<string, EnvironmentThreadShell>();
+  for (const thread of input.threads) {
+    if (
+      !connected.has(thread.environmentId) ||
+      thread.archivedAt ||
+      thread.deletedAt ||
+      thread.handoff?.state === "departed"
+    )
+      continue;
+    const request = resolveThreadRequest(thread);
+    if (request === null && !linked.has(thread.id)) continue;
+    const key = JSON.stringify([thread.environmentId, thread.id]);
+    if (linked.has(thread.id)) targets.set(key, thread);
+    if (request === null) continue;
+    rows.set(key, {
+      key,
+      thread,
+      title: thread.title,
+      reason: m(requestLabels[request]),
+      environment: input.labels.get(thread.environmentId) ?? null,
+      progress: "",
+      notionUrl: null,
+    });
+  }
+  const matched = new Set<string>();
+  for (const { environmentId, snapshot } of input.sources) {
+    if (!snapshot) continue;
+    const environment = input.labels.get(environmentId) ?? null;
+    if (snapshot.unavailable || snapshot.omitted > 0) {
+      incomplete.push(environment ?? "");
+      if (snapshot.unavailable) continue;
+    }
+    for (const item of snapshot.items) {
+      const target = JSON.stringify([environmentId, item.threadId]);
+      const thread = item.threadId === null ? null : targets.get(target);
+      if (thread === undefined || (thread === null && input.projectFiltered)) continue;
+      if (thread && (thread.latestRun?.runId ?? null) !== item.runId) continue;
+      const notionUrl = item.notionPage ? `https://app.notion.com/p/${item.notionPage}` : null;
+      // Native prompts can resolve before the next report. Never recreate them from a snapshot.
+      if (item.nativePending) {
+        const prompt = rows.get(target);
+        if (prompt) {
+          // Several tasks may share a thread. Only attach details they agree on.
+          const first = !matched.has(target);
+          matched.add(target);
+          rows.set(target, {
+            ...prompt,
+            notionUrl: first || prompt.notionUrl === notionUrl ? notionUrl : null,
+            progress: first || prompt.progress === item.progress ? item.progress : "",
+          });
+        }
+        continue;
+      }
+      const key = JSON.stringify([environmentId, item.id]);
+      rows.set(key, {
+        key,
+        thread,
+        environment,
+        title: item.title,
+        reason: item.reason,
+        progress: item.progress,
+        notionUrl,
+      });
+    }
+  }
+  if (rows.size === 0 && incomplete.length === 0) return null;
+  return {
+    title: m(msg("Needs you")),
+    openLabel: m(msg("Open thread")),
+    taskLabel: m(msg("Open in Notion")),
+    warning: incomplete.length
+      ? [incomplete.filter(Boolean).join(", "), m(msg("Some reports are unavailable"))]
+          .filter(Boolean)
+          .join(" · ")
+      : null,
+    items: [...rows.values()],
+  };
+}
+
+export type WorkInbox = NonNullable<ReturnType<typeof buildWorkInbox>>;
 
 type WorkingThreadInput = Pick<
   EnvironmentThreadShell,

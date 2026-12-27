@@ -6,6 +6,9 @@ import {
   threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
+import { buildWorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
+import { serverEnvironment } from "../../state/server";
+import { WorkInboxHeader } from "./WorkInboxHeader";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
@@ -599,7 +602,24 @@ export function HomeScreen(props: HomeScreenProps) {
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  const inboxSources = useAtomValue(
+    serverEnvironment.workInboxAcross(
+      JSON.stringify(
+        props.visible && !hasSearchQuery && !selectionMode ? searchEnvironmentIds : [],
+      ),
+    ),
+  );
+  const inbox = buildWorkInbox(
+    {
+      sources: inboxSources,
+      threads: threadListLayout.inboxThreads,
+      labels: environmentLabelsById,
+      projectFiltered: scopedProjectGroup !== null,
+    },
+    m,
+  );
   const hasAnyThreads =
+    inbox !== null ||
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListLayout.settledCount > 0 ||
@@ -615,7 +635,8 @@ export function HomeScreen(props: HomeScreenProps) {
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
-  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0);
+  const listMounted =
+    hasAnyThreads && (inbox !== null || Platform.OS !== "android" || threadListItems.length > 0);
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
   // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
   const [lastListMounted, setLastListMounted] = useState(listMounted);
@@ -1052,6 +1073,7 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
+      {inbox && <WorkInboxHeader inbox={inbox} onOpenThread={onSelectThread} />}
     </>
   );
 
@@ -1094,7 +1116,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListItems.length === 0) {
+  if (!listMounted) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">

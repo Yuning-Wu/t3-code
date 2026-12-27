@@ -13,6 +13,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
   ProviderThreadId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -1205,6 +1206,25 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+/** A read-only work report. Only a matching environment and run can lead back to a thread. */
+export const WorkInboxSnapshot = Schema.Struct({
+  unavailable: Schema.Boolean,
+  omitted: NonNegativeInt,
+  items: Schema.Array(
+    Schema.Struct({
+      id: PositiveInt,
+      title: Schema.String,
+      reason: Schema.String,
+      progress: Schema.String,
+      threadId: Schema.NullOr(ThreadId),
+      runId: Schema.NullOr(RunId),
+      nativePending: Schema.Boolean,
+      notionPage: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))),
+    }),
+  ).check(Schema.isMaxLength(50)),
+});
+export type WorkInboxSnapshot = typeof WorkInboxSnapshot.Type;
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -1247,6 +1267,7 @@ export const ServerConfig = Schema.Struct({
   /** Server resolves skill labels from its provider catalog when `searchThread` omits `skills`. */
   threadFindServerSkills: Schema.optionalKey(Schema.Boolean),
   featureFlags: Schema.optionalKey(ServerFeatureFlags),
+  workInbox: Schema.optionalKey(Schema.Boolean),
   /** Settings patches may carry `secretProviders`; older servers drop the key without an error. */
   secretProviderSettings: Schema.optionalKey(Schema.Boolean),
   /** Secret settings may point at a secret provider; older servers drop the reference. */

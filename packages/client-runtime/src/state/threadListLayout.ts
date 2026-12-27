@@ -800,6 +800,8 @@ export interface ThreadListItem {
 
 export interface ThreadListLayout {
   readonly items: ThreadListItem[];
+  /** After project and environment filters, before collapsing shelves or folders. */
+  readonly inboxThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly projectFolders?: ReadonlyArray<ThreadListProjectFolder> | null;
   readonly hiddenSettledCount: number;
   /** The settled rows the shelf may list, before its visible limit. */
@@ -1362,6 +1364,7 @@ export function buildThreadListItems(input: {
         wokeAt: slim.has(thread) ? null : resolveThreadListWokeAt(thread, { now }),
         isLast: index === results.length - 1,
       })),
+      inboxThreads: [],
       hiddenSettledCount: 0,
       listedSettledThreads: [],
       workingCount: 0,
@@ -1479,6 +1482,7 @@ export function buildThreadListItems(input: {
   }
   return {
     items,
+    inboxThreads: partition.visibleThreads,
     projectFolders: folders,
     hiddenSettledCount: shelves.hiddenSettledCount,
     listedSettledThreads: shelves.listedSettledThreads,

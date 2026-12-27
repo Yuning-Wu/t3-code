@@ -1,4 +1,7 @@
 import { foldSearchText } from "@t3tools/shared/path";
+import { buildWorkInbox, type WorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
+import { serverEnvironment } from "../../state/server.ts";
+import { WorkInboxHeader } from "./WorkInboxHeader.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -215,6 +218,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
   shelfGap: null;
+  inbox: WorkInbox;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
   thread: ThreadRowData;
@@ -270,6 +274,7 @@ const SHELF_PREFERENCE = {
 
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
+  inbox: ({ item }) => <WorkInboxHeader inbox={item.data} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
@@ -360,6 +365,7 @@ function measureChatRows(
   }
   const renderers: ListRenderers<Rows> = {
     ...chatRenderers,
+    inbox: measured("inbox"),
     chips: measured("chips"),
     group: measured("group"),
     thread: measured("thread"),
@@ -395,6 +401,7 @@ function threadRowCellType(
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
+  inbox: (left, right) => left.data === right.data,
   chips: (left, right) => left.key === right.key,
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
@@ -1436,7 +1443,27 @@ function ChatsContent() {
     [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
   );
 
+  const inboxSources = useAtomValueWhileVisible(
+    serverEnvironment.workInboxAcross(
+      JSON.stringify(searching || selectionMode ? [] : searchEnvironmentIds),
+    ),
+    focused,
+  );
+  const workInbox = useMemo(
+    () =>
+      buildWorkInbox(
+        {
+          sources: inboxSources,
+          threads: layout.inboxThreads,
+          labels: labelByEnvironmentId,
+          projectFiltered: projectRefs !== null,
+        },
+        m,
+      ),
+    [inboxSources, layout.inboxThreads, labelByEnvironmentId, projectRefs, m],
+  );
   const hasAnyThreads =
+    workInbox !== null ||
     threads.some((thread) => thread.archivedAt === null) ||
     allPendingTasks.length > 0 ||
     layout.settledCount > 0 ||
@@ -1473,6 +1500,7 @@ function ChatsContent() {
           ]
         : [];
     const listRows: ListItem<Rows>[] = [];
+    if (workInbox) listRows.push({ type: "inbox", key: "work-inbox", data: workInbox });
     let includesThread = false;
     for (const entry of items) {
       if (entry.type === "list-thread") {
@@ -1632,6 +1660,7 @@ function ChatsContent() {
   }, [
     focused,
     hasAnyThreads,
+    workInbox,
     environmentCount,
     rowChipsKey,
     rowChips,

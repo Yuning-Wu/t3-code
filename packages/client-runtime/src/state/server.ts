@@ -11,6 +11,7 @@ import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   type ServerConfig,
+  type WorkInboxSnapshot,
   type ServerFeatureFlags,
   type ServerLifecycleStreamReadyEvent,
   type ServerSelfUpdateProgressEvent,
@@ -68,6 +69,7 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
+import { createCommandPermissions } from "./commandPermissions.ts";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -1406,6 +1408,29 @@ export function createServerEnvironmentAtoms<R, E>(
       ),
     );
   });
+  const inboxPermissions = createCommandPermissions(runtime, WS_METHODS.subscribeWorkInbox);
+  const workInbox = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:server:work-inbox",
+    tag: WS_METHODS.subscribeWorkInbox,
+    idleTtlMs: 0,
+  });
+  const workInboxAcross = Atom.family((environmentIdsKey: string) => {
+    const ids = JSON.parse(environmentIdsKey) as EnvironmentId[];
+    return Atom.make((get) =>
+      ids.map((environmentId) => {
+        let snapshot: WorkInboxSnapshot | null = null;
+        if (
+          get(configValueAtom(environmentId))?.workInbox === true &&
+          get(inboxPermissions.permissionAtom(environmentId))
+        ) {
+          const result = get(workInbox({ environmentId, input: {} }));
+          if (result._tag === "Success") snapshot = result.value;
+          if (result._tag === "Failure") snapshot = { unavailable: true, items: [], omitted: 0 };
+        }
+        return { environmentId, snapshot };
+      }),
+    ).pipe(Atom.withLabel(`environment-data:server:work-inbox:${environmentIdsKey}`));
+  });
   const workflowsLive = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:server:workflows:live",
     // Asks for what changed after the first list; a server older than that sends whole lists.
@@ -1718,6 +1743,7 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     workflowsLive,
     workflowsLiveAcross,
+    workInboxAcross,
     workflowRun: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workflows:run",
       tag: WS_METHODS.workflowsGet,

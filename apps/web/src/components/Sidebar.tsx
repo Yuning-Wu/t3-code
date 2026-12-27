@@ -276,6 +276,7 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { WorkInboxButton } from "./sidebar/WorkInboxButton";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -3799,6 +3800,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            {showThreadList && (
+              <WorkInboxButton
+                environmentIds={connectedEnvironmentIds}
+                labels={environmentLabelById}
+                threads={visibleThreads}
+                projectFiltered={scopedProjectKeys !== null}
+                onOpenThread={navigateToThread}
+              />
+            )}
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger

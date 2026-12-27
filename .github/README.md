@@ -12,6 +12,12 @@ The Apple Silicon build creates **T3 Code.app** with its own bundle identifier, 
 
 Use the [development guide](../docs/operations/00_development.md) to prepare the toolchain. To include T3 Connect, use the [public configuration](../docs/operations/02_connect-setup.md) from `.env.example` before building. Sign in separately for this environment. Build locally with `node scripts/build-desktop-artifact.ts --platform mac --arch arm64 --target dir`. Rebuild after reviewing and integrating source updates.
 
+## 等你处理
+
+会话列表上方会汇总已连接环境里等你回答或批准的请求。筛选机器或项目时，列表随之缩小。点「打开会话」回原处处理，处理完自动移出。没有待处理项时入口隐藏。
+
+可选的 Swarm 进展只在同机服务端配置 `T3CODE_SWARM_SOCKET` 后启用，值为机主专用 Unix socket 的绝对路径。只在 Swarm 跟踪的那套 T3 服务上设置。具有 `terminal:operate` 权限的客户端会收到待处理摘要和已关联的 Notion 入口。取消配置并重启服务即可关闭。桌面和自托管网页使用本仓前端，手机需要本仓构建的应用。
+
 ## Keyboard shortcuts
 
 Open **Settings → Keybindings → Add keybinding** and search for **Archive thread**. Choose an unused shortcut. No key is assigned by default.

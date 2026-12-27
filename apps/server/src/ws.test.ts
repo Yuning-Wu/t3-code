@@ -16,6 +16,7 @@ import {
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
+  AuthTerminalOperateScope,
   type AuthAccessStreamEvent,
 } from "@t3tools/contracts/auth";
 import {
@@ -121,6 +122,7 @@ import {
   initialThreadStreamState,
 } from "../../../packages/client-runtime/src/state/threadStream.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as WorkInbox from "./workInbox.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
@@ -429,6 +431,7 @@ const makeLayerConfigSources = () => {
     EventLoopMonitor.layer,
     Keybindings.layer,
     EnvironmentTheme.layer,
+    WorkInbox.layer,
     ProviderInstanceRegistry.layerEmpty,
     ExternalLauncher.layer,
     SessionStore.layer,
@@ -518,6 +521,42 @@ const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics(
         }),
     }),
   );
+
+it.effect("only advertises and streams a configured work inbox to terminal operators", () =>
+  Effect.gen(function* () {
+    const rpcs = pickWsRpcs([WS_METHODS.serverGetConfig, WS_METHODS.subscribeWorkInbox]);
+    const snapshot = { unavailable: false, omitted: 0, items: [] };
+    const services = Layer.mergeAll(
+      layerServerConfigRpcServices("inbox-test"),
+      overrideService(ProviderRegistry.ProviderRegistry, {
+        getProviders: Effect.succeed([]),
+        streamChanges: Stream.never,
+      }),
+      Layer.succeed(WorkInbox.WorkInbox, { enabled: true, snapshots: Stream.make(snapshot) }),
+    );
+    const client = (scopes: AuthEnvironmentScope[]) =>
+      RpcTest.makeClient(rpcs).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("inbox-test", scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+    const reader = yield* client([AuthOrchestrationReadScope]);
+    assert.isUndefined((yield* reader[WS_METHODS.serverGetConfig]({})).workInbox);
+    const denied = yield* reader[WS_METHODS.subscribeWorkInbox]({}).pipe(
+      Stream.runHead,
+      Effect.flip,
+    );
+    assert.equal(denied._tag, "EnvironmentAuthorizationError");
+    const owner = yield* client([AuthOrchestrationReadScope, AuthTerminalOperateScope]);
+    assert.isTrue((yield* owner[WS_METHODS.serverGetConfig]({})).workInbox);
+    assert.deepEqual(yield* Stream.runCollect(owner[WS_METHODS.subscribeWorkInbox]({})), [
+      snapshot,
+    ]);
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
 
 const ReplayTestLayer = Layer.mergeAll(
   OrchestrationEventStore.layer,
