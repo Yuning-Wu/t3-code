@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1019,9 +1020,10 @@ describe("DesktopWindow", () => {
           assert.deepEqual(webPreferences.additionalArguments, expected);
           assert.isTrue(webPreferences.contextIsolation);
           assert.equal(webPreferences.zoomMode, "isolated");
+          const path = yield* Path.Path.pipe(Effect.provide(NodeServices.layer));
           assert.equal(
             webPreferences.preload,
-            "/repo/apps/desktop/dist-electron/preview-pick-preload.cjs",
+            path.join(environmentInput.dirname, "preview-pick-preload.cjs"),
           );
         }).pipe(Effect.provide(layer));
       }),

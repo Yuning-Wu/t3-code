@@ -307,7 +307,14 @@ it.effect("keeps the same Scratch project and thread folders after the data fold
         threadId: ThreadId.make("thread-after-move"),
         text: "Hello",
       });
-      assert.equal(path.dirname(Option.getOrThrow(folder)), path.join(newBaseDir, "scratch"));
+      const platform = yield* HostProcess.Platform;
+      const root = path.join(newBaseDir, "scratch");
+      assert.equal(
+        path.dirname(Option.getOrThrow(folder)),
+        platform === "darwin" || platform === "win32"
+          ? path.join(root, "Documents", "Codex")
+          : root,
+      );
     }).pipe(
       Effect.provide(
         ProjectionStore.layer.pipe(

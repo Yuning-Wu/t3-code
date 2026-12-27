@@ -1657,7 +1657,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             ),
           ),
         );
-        const send = (name: string) =>
+        const send = (name: string, dispatch: "start_immediately" | "queue_after_active") =>
           orchestrator.dispatch({
             type: "message.dispatch",
             createdBy: "user",
@@ -1668,7 +1668,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             text: name,
             attachments: [],
             modelSelection,
-            dispatchMode: { type: "queue_after_active" },
+            dispatchMode: { type: dispatch },
           });
         const lintNotices = Effect.map(
           orchestrator.getThreadRecords(threadId, ["runs", "messages"]),
@@ -1681,12 +1681,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
               .filter((runStatus) => runStatus !== "cancelled"),
         );
 
-        yield* send("work");
+        yield* send("work", "start_immediately");
+        const work = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        assert.equal(work.status, "starting");
         yield* reactor.sweep;
         status = "failure";
         yield* reactor.sweep;
         assert.deepEqual(yield* lintNotices, ["queued"]);
-        yield* send("later");
+        yield* send("later", "queue_after_active");
         if (mode === "turned off and on") {
           for (const watching of [false, true]) {
             yield* TestClock.adjust("1 millis");
@@ -1700,7 +1702,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           }
         }
 
-        const work = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
         const beforeEnd = yield* eventSink.latestSequence({ threadId });
         const now = yield* DateTime.now;
         yield* eventSink.commitCommand({

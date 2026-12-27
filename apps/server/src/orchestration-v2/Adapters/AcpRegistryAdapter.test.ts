@@ -2691,7 +2691,7 @@ describe("AcpRegistryAdapter", () => {
           action: "accept",
           content: {
             question_1: "other",
-            question_1_other: `Plain text\n\nAttached image "shot.png": "${path.join(dir, "droid-shot.png")}"\nAttached file "spec.txt": "${path.join(dir, "droid-spec.txt")}"`,
+            question_1_other: `Plain text\n\nAttached image "shot.png": ${JSON.stringify(path.join(dir, "droid-shot.png"))}\nAttached file "spec.txt": ${JSON.stringify(path.join(dir, "droid-spec.txt"))}`,
             question_2: "other",
             question_2_other: "option_1\n\nAttached notes: keep this custom text",
           },

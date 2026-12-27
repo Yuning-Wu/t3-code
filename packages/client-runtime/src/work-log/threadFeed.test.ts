@@ -4263,7 +4263,7 @@ it("formats retrying, recovered, stopped, and failed provider errors with matchi
     icon: "warning",
     status: "neutral",
     summary: "Retrying provider (2/5)",
-    detail: "stream disconnected before completion: error sending request Retrying in 4s.",
+    detail: "stream disconnected before completion: error sending request Waiting 4s before retry.",
     prominent: false,
   });
   expect(workEntryRowLabel(retrying.workEntry)).toBe("Retrying provider (2/5)");

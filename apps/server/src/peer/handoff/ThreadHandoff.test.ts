@@ -618,6 +618,15 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
       ),
   );
 
+// A completed turn can still hold the destination worktree open while Git records its checkpoint.
+const movedTurnsSettled = (projection: OrchestrationV2ThreadProjection) =>
+  projection.runs.length > 0 &&
+  projection.runs.every((run) =>
+    run.status === "completed"
+      ? projection.thread.movedFrom?.workspace !== "git" || run.checkpointId != null
+      : ["failed", "interrupted"].includes(run.status),
+  );
+
 const askAfterMove = (
   orchestrator: Orchestrator.OrchestratorV2["Service"],
   id: ThreadId,
@@ -642,11 +651,7 @@ const askAfterMove = (
           id,
           (projection) =>
             projection.runs.some((run) => run.userMessageId === `message:after-move:${text}`) &&
-            projection.runs.every((run) =>
-              run.status === "completed"
-                ? projection.thread.movedFrom?.workspace !== "git" || run.checkpointId != null
-                : ["failed", "interrupted"].includes(run.status),
-            ),
+            movedTurnsSettled(projection),
         ),
       ),
     );
@@ -935,7 +940,8 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
       const moved = Effect.fnUntraced(function* (id: ThreadId) {
         const handoff = yield* a.handoff.start({ threadId: id, environmentId: box.environmentId });
         if (handoff.state !== "departed") return yield* Effect.die("the thread did not move");
-        const { messages } = yield* idle(b.orchestrator, handoff.threadId);
+        const { messages, runs } = yield* b.orchestrator.getThreadProjection(handoff.threadId);
+        expect(runs).toHaveLength(0);
         return messages.flatMap((message) =>
           message.runId === null ? [`${message.role}: ${message.text}`] : [],
         );
@@ -2073,7 +2079,7 @@ it.live(
         );
         const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
         if (moved?.state !== "departed") return yield* Effect.die("not departed");
-        yield* idle(b.orchestrator, moved.threadId);
+        yield* until(b.orchestrator, moved.threadId, movedTurnsSettled);
         // The box's first turn is the agent's own continuation.
         expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
       }),
@@ -2425,7 +2431,7 @@ it.live.each([false, true])(
         });
 
         const settledOnBox = continueOnArrival
-          ? yield* idle(b.orchestrator, imported.threadId)
+          ? yield* until(b.orchestrator, imported.threadId, movedTurnsSettled)
           : yield* b.orchestrator.getThreadProjection(imported.threadId);
         expect(settledOnBox.runs).toHaveLength(continueOnArrival ? 1 : 0);
         expect(settledOnBox.thread.movedFrom?.host?.cwd).toBe(laptopRepo);

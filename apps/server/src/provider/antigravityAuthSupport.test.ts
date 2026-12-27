@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
@@ -612,7 +613,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
-    "links the user's global rule files and never replaces the profile's own",
+    "imports the user's global rule files and never replaces the profile's own",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -630,12 +631,18 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         );
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readLink(path.join(profileDirectory, "AGENTS.md"))).toBe(
-          path.join(userGemini, "AGENTS.md"),
-        );
-        expect(yield* fs.readLink(path.join(profileDirectory, "GEMINI.md"))).toBe(
-          path.join(userGemini, "GEMINI.md"),
-        );
+        for (const [file, contents] of [
+          ["AGENTS.md", "global agents rule"],
+          ["GEMINI.md", "global gemini rule"],
+        ] as const) {
+          const rule = path.join(profileDirectory, file);
+          if ((yield* HostProcess.Platform) === "win32") {
+            expect(yield* fs.readFileString(rule)).toBe(contents);
+            expect(yield* fs.readLink(rule).pipe(Effect.option)).toEqual(Option.none());
+          } else {
+            expect(yield* fs.readLink(rule)).toBe(path.join(userGemini, file));
+          }
+        }
         expect(yield* fs.readLink(path.join(profileDirectory, "config", "rules"))).toBe(
           path.join(userGemini, "config", "rules"),
         );

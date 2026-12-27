@@ -667,6 +667,10 @@ it.layer(
         ]);
         assert.deepStrictEqual(status.slashCommands.slice(1), [
           {
+            name: "review",
+            description: "Review uncommitted changes in this thread (send /review by itself)",
+          },
+          {
             name: "goal",
             description: "Set a goal Codex keeps working toward until it is done",
             input: { hint: "Objective, or pause, resume, clear" },
@@ -774,7 +778,7 @@ it.layer(
         assert.strictEqual(status.status, "error");
         assert.deepStrictEqual(
           status.slashCommands.map((command) => command.name),
-          ["compact", "goal", "feedback"],
+          ["compact", "review", "goal", "feedback"],
         );
       }),
     );
@@ -802,7 +806,7 @@ it.layer(
 
         assert.deepStrictEqual(
           status.slashCommands.map((command) => command.name),
-          ["compact", "goal", "feedback"],
+          ["compact", "review", "goal", "feedback"],
         );
       }),
     );
@@ -2406,6 +2410,7 @@ it.layer(
     // after launch would.
     const withLateLoginShell = <A, E, R>(effect: (shell: string) => Effect.Effect<A, E, R>) =>
       Effect.gen(function* () {
+        if (HostProcess.Platform.defaultValue() === "win32") return yield* effect("/bin/sh");
         const fs = yield* FileSystem.FileSystem;
         const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-login-shell-" });
         const shell = `${dir}/sh`;
@@ -2503,6 +2508,21 @@ it.layer(
                   ServerConfig.layerTest(process.cwd(), {
                     prefix: "t3-provider-registry-path-",
                   }),
+                ),
+                // Windows cannot launch the POSIX script. Keep the real capture and PATH parsing.
+                Layer.provide(
+                  HostProcess.Platform.defaultValue() === "win32"
+                    ? layerMockSpawner((args) => {
+                        assert.strictEqual(args[0], "-ilc");
+                        assert.ok(args[1]?.includes("__T3CODE_ENV_PATH_START__"));
+                        return {
+                          stdout:
+                            "__T3CODE_ENV_PATH_START__\n/opt/late:/usr/bin\n__T3CODE_ENV_PATH_END__\n",
+                          stderr: "",
+                          code: 0,
+                        };
+                      })
+                    : Layer.empty,
                 ),
                 Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
               ),
