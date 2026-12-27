@@ -1,4 +1,5 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
+import { ExecutionEnvironmentPlatformOs } from "./environment.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
 import * as DateTime from "effect/DateTime";
@@ -167,6 +168,13 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
   title: Schema.String,
 });
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
+
+/** Facts about the old host only. Resolve the destination workspace when a turn actually starts. */
+export const ThreadMoveSource = Schema.Struct({
+  os: ExecutionEnvironmentPlatformOs,
+  cwd: Schema.optional(Schema.String.check(Schema.isMaxLength(4096))),
+  lfs: Schema.optional(Schema.Literals(["present", "possible"])),
+});
 
 /**
  * A thread that something came from or is about. `environmentId` is absent for a thread in this
@@ -636,6 +644,15 @@ export const OrchestrationV2AppThread = Schema.Struct({
   launchedFrom: Schema.optional(OrchestrationV2ThreadReference),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
+  movedFrom: Schema.optional(
+    Schema.Struct({
+      ...OrchestrationV2LinkedSender.fields,
+      host: Schema.optional(ThreadMoveSource),
+      workspace: Schema.Literals(["git", "scratch", "conversation"]),
+      /** Silent moves have no continuation row. Null anchors the divider before the first item. */
+      afterItemId: Schema.optional(Schema.NullOr(TurnItemId)),
+    }),
+  ),
   /** Local branches from a previous move. The original child threads stay on the source. */
   movedSubagentBranches: Schema.optional(Schema.Array(GitRefName)),
   lineage: OrchestrationV2AppThreadLineage,
@@ -1067,6 +1084,8 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   id: RunAttemptId,
   // Provider-thread rows can be reused after recovery; retain the native input destination.
   nativeThreadId: Schema.optional(Schema.String),
+  /** If the provider accepts this attempt, its native session has the host change in context. */
+  hasMoveContext: Schema.optional(Schema.Literal(true)),
   runId: RunId,
   attemptOrdinal: PositiveInt,
   rootNodeId: NodeId,

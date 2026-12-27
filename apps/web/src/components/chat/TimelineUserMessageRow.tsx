@@ -403,7 +403,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
     ) : isThreadMoveMessage(row.message) ? (
       <ThreadMovedRow
         from={row.message.linkedSender ?? null}
-        toEnvironmentId={ctx.activeThreadEnvironmentId}
+        toEnvironmentId={ctx.moveDestinationId ?? ctx.activeThreadEnvironmentId}
         onOpenThread={ctx.onOpenThread}
       />
     ) : null;
@@ -454,7 +454,7 @@ function ThreadMovedRow(props: {
   return (
     <TimelineSystemDivider
       icon={MonitorUpIcon}
-      // A read-only view has no environment of its own to name as the destination.
+      // Some views have no saved environment for the destination.
       label={fromLabel !== null && !showDestination ? gt`Thread moved from` : gt`Thread moved`}
       detail={
         <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">

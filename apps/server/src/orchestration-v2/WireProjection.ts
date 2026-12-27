@@ -1,6 +1,7 @@
 import type { CheckpointId, MessageId, NodeId } from "@t3tools/contracts/baseSchemas";
 import {
   isIntermediateCheckpointBaseline,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointFileTotals,
   type OrchestrationV2DomainEvent,
@@ -709,6 +710,20 @@ export function projectContextHandoffForWire(
   };
 }
 
+/** The old host's local paths are for provider context, never for a client or guest. */
+function threadForWire(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
+  if (thread.movedFrom?.host === undefined) return thread;
+  const { host: _host, ...movedFrom } = thread.movedFrom;
+  return { ...thread, movedFrom };
+}
+
+export function omitMoveHostForWire(
+  projection: OrchestrationV2ThreadProjection,
+): OrchestrationV2ThreadProjection {
+  const thread = threadForWire(projection.thread);
+  return thread === projection.thread ? projection : { ...projection, thread };
+}
+
 export function projectThreadProjectionForWire(
   projection: OrchestrationV2ThreadProjection,
   options?: WireProjectionOptions,
@@ -724,6 +739,7 @@ export function projectThreadProjectionForWire(
   };
   return {
     ...projection,
+    thread: threadForWire(projection.thread),
     checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     ...(options?.compactItemBodies === true
@@ -737,9 +753,18 @@ export function projectThreadProjectionForWire(
   };
 }
 
+function isThreadEvent(
+  event: OrchestrationV2DomainEvent,
+): event is Extract<OrchestrationV2DomainEvent, { payload: OrchestrationV2AppThread }> {
+  return "lineage" in event.payload;
+}
+
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
+  if (isThreadEvent(event) && event.payload.movedFrom?.host !== undefined) {
+    return { ...event, payload: threadForWire(event.payload) };
+  }
   return event.type === "turn-item.updated"
     ? { ...event, payload: projectTurnItemForWire(event.payload) }
     : event.type === "context-handoff.updated"

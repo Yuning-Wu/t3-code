@@ -39,6 +39,7 @@ import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
   ThreadGroup,
+  ThreadMoveSource,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
@@ -826,6 +827,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
     environmentId: EnvironmentId,
     threadId: ThreadId,
     handoffId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+    host: Schema.optional(ThreadMoveSource),
   }),
   /** A No project move carries its folder as a pending tar upload instead of a project. */
   projectId: Schema.optional(ProjectId),
@@ -900,7 +902,7 @@ export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   ),
   continuationPrompt: Schema.optional(
     OrchestratorMcpPrompt.annotate({
-      description: "What is left to do.",
+      description: "Starts a turn immediately. Omit unless the user asked to keep working there.",
     }),
   ),
 });

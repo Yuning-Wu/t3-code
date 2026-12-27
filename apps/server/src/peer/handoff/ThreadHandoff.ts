@@ -15,6 +15,7 @@ import {
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  isThreadMoveMessage,
   OrchestratorMcpFailure,
   type OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
@@ -76,13 +77,6 @@ import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffResources from "./HandoffResources.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
-
-/** What the thread there starts with, unless the move names its own. */
-const DEFAULT_CONTINUATION =
-  "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
-
-const LFS_DOWNLOAD_GUIDANCE =
-  "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
 
 const HANDOFF_EXPORT_URL_TTL_MS = 60 * 60 * 1000;
 
@@ -329,9 +323,30 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
-  const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
-    Effect.flatMap((environment) => environment.getEnvironmentId),
-  );
+  const here = yield* ServerEnvironment.ServerEnvironment;
+  const hereId = yield* here.getEnvironmentId;
+  const moveSource = Effect.fn("ThreadHandoff.moveSource")(function* (
+    threadId: ThreadId,
+    handoffId: string,
+    cwd: string | undefined,
+    lfs: boolean | undefined,
+    extras: ReadonlyArray<HandoffGit.HandoffExtra>,
+  ) {
+    return {
+      environmentId: hereId,
+      threadId,
+      handoffId,
+      host: {
+        os: (yield* here.getDescriptor).platform.os,
+        ...(cwd !== undefined && cwd.length <= 4096 ? { cwd } : {}),
+        ...(lfs === undefined
+          ? { lfs: "possible" as const }
+          : lfs || extras.some((extra) => extra.commit !== null && extra.lfs)
+            ? { lfs: "present" as const }
+            : {}),
+      },
+    };
+  });
 
   /** The thread's agent, acting on its own behalf there through the link. */
   const scopeFor = (thread: {
@@ -636,6 +651,7 @@ const make = Effect.gen(function* () {
                 if (messages.length + chunks.length === 2_000) break;
                 if (
                   message.streaming ||
+                  isThreadMoveMessage(message) ||
                   message.notification !== undefined ||
                   message.delegatedCompletion !== undefined ||
                   message.text.trim() === ""
@@ -940,31 +956,23 @@ const make = Effect.gen(function* () {
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
       );
-      const continuation =
-        handoff.continuationPrompt ??
-        (bundle === undefined && scratch === undefined
-          ? "This thread was moved here with its conversation. Continue where it left off."
-          : DEFAULT_CONTINUATION);
-      const lfsNotice = saved
-        ? ` If the moved checkout or its subagent branches contain Git LFS pointers, follow this guidance. ${LFS_DOWNLOAD_GUIDANCE}`
-        : recovery.upload?.lfs
-          ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-          : extras.some((extra) => extra.commit !== null && extra.lfs)
-            ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-            : "";
       const importArgs = {
-        source: {
-          environmentId: hereId,
+        source: yield* moveSource(
           threadId,
-          handoffId: handoff.handoffId,
-        },
+          handoff.handoffId,
+          cwd,
+          saved ? undefined : (recovery.upload?.lfs ?? false),
+          extras,
+        ),
         ...(scratch === undefined ? { projectId } : {}),
         title: thread.title,
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
         messages: yield* conversation(threadId, subagentReports(subagents, extras)),
-        continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
+        ...(handoff.continuationPrompt === undefined
+          ? {}
+          : { continuationPrompt: handoff.continuationPrompt }),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
@@ -1819,24 +1827,9 @@ const make = Effect.gen(function* () {
         const subagentBranches = extras.flatMap(({ branch, commit }) =>
           commit === null ? [] : [{ branch, commit }],
         );
-        const continuation =
-          handoff.continuationPrompt ??
-          (archiveMeta === null
-            ? "This thread was moved here with its conversation. Continue where it left off."
-            : DEFAULT_CONTINUATION);
-        const lfsNotice = lfs
-          ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-          : extras.some((extra) => extra.commit !== null && extra.lfs)
-            ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-            : "";
-
         const importInput: OrchestratorMcpThreadImportInput = {
           ...(thread.group ? { group: thread.group } : {}),
-          source: {
-            environmentId: hereId,
-            threadId: input.threadId,
-            handoffId: handoff.handoffId,
-          },
+          source: yield* moveSource(input.threadId, handoff.handoffId, cwd, lfs, extras),
           ...(projectId === undefined
             ? archiveMeta === null
               ? {}
@@ -1847,7 +1840,9 @@ const make = Effect.gen(function* () {
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
           messages: yield* conversation(input.threadId, subagentReports(subagents, extras)),
-          continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
+          ...(handoff.continuationPrompt === undefined
+            ? {}
+            : { continuationPrompt: handoff.continuationPrompt }),
           ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
           ...(bundleMeta === undefined ? {} : { bundle: bundleMeta }),
         };

@@ -252,6 +252,13 @@ it.effect("does not carry the source's rollback, limit recovery, move or title j
         resetAt: "2026-07-25T09:00:00.000Z",
         autoResume: true,
       },
+      movedFrom: {
+        environmentId: EnvironmentId.make("linked-environment"),
+        threadId: ThreadId.make("thread:original"),
+        title: "Original",
+        workspace: "git",
+        afterItemId: null,
+      },
       movedSubagentBranches: [GitRefName.make("subagent/source-branch")],
       unsettledAt: sourceCreatedAt,
       lastTitleRegeneration: {
@@ -270,6 +277,7 @@ it.effect("does not carry the source's rollback, limit recovery, move or title j
       "rollbackFailure",
       "rollbackUnrestored",
       "limitRecovery",
+      "movedFrom",
       "movedSubagentBranches",
       "unsettledAt",
       "lastTitleRegeneration",

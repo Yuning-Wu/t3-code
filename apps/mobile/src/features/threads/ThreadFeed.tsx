@@ -4651,7 +4651,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   if (openAnchorMessageId === undefined && props.feed.length > 0) {
     const lastUserMessage =
       props.openAtLastUserMessage && !props.jumpToMessageId
-        ? props.feed.findLast((entry) => entry.type === "message" && entry.message.role === "user")
+        ? props.feed.findLast(
+            (entry) =>
+              entry.type === "message" &&
+              entry.message.role === "user" &&
+              !isThreadMoveMessage(entry.message),
+          )
         : undefined;
     setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);
   }

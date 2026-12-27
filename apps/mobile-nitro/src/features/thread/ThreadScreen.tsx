@@ -59,6 +59,7 @@ import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -228,6 +229,7 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
     case "message":
       if (entry.message.role !== "user") return "assistant-message";
+      if (isThreadMoveMessage(entry.message)) return "entry";
       return isAutomationMessage(entry.message) ? "automation-message" : "user-message";
     case "run-fold":
     case "thinking":
@@ -1618,7 +1620,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const userMessages = useMemo(
     () =>
       items.flatMap((row) =>
-        row.item.type === "user_message"
+        row.item.type === "user_message" &&
+        !isThreadMoveMessage({ id: row.item.messageId, linkedSender: row.item.linkedSender })
           ? [
               {
                 id: row.item.messageId,

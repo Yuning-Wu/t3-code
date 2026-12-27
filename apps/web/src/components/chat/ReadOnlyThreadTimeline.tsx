@@ -5,6 +5,7 @@ import {
   deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { createQuestionHistoryProjector } from "@t3tools/client-runtime/state/thread-requests";
+import { createThreadMoveProjector } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ProjectedTurnItem,
@@ -47,6 +48,8 @@ const ignore = () => {};
 export function ReadOnlyThreadTimeline(props: {
   /** Keys the list. It holds no ":" so the timeline finds no environment thread behind it. */
   readonly threadKey: string;
+  /** Only for naming the destination in a move divider. Keep actions detached from the host. */
+  readonly moveDestinationId?: EnvironmentId;
   readonly projection: OrchestrationV2ThreadProjection;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
   /** Where expanded rows read an item's detail. */
@@ -69,9 +72,14 @@ export function ReadOnlyThreadTimeline(props: {
   const { resolvedTheme } = useTheme();
   // The rest is what ChatView derives from the same projection.
   const [projectQuestionHistory] = useState(() => createQuestionHistoryProjector());
+  const [projectMove] = useState(createThreadMoveProjector);
   const items = projectQuestionHistory(projection);
   const entries = useIncrementalTimelineEntries(threadKey, {
-    visibleTurnItems: items,
+    visibleTurnItems: projectMove(
+      items,
+      projection.thread,
+      props.historyControls?.hasMoreHistory === true,
+    ),
     optimisticMessages: NO_OPTIMISTIC_MESSAGES,
     attachmentUrlById: props.attachmentUrls(items),
     attempts: projection.attempts,
@@ -134,6 +142,7 @@ export function ReadOnlyThreadTimeline(props: {
             turnItemSource={props.turnItemSource}
             historyControls={props.historyControls}
             activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
+            moveDestinationId={props.moveDestinationId}
             markdownCwd={undefined}
             resolvedTheme={resolvedTheme}
             timestampFormat="locale"

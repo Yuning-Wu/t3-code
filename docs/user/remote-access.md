@@ -114,7 +114,9 @@ Open a delegated task or thread link on a linked machine to follow it live (read
 
 A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
 
-You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
+Moving a thread from the menu or command palette leaves it idle. A divider shows the move using the machine names saved on this device. When you next send a message, the agent gets the conversation and the new working directory. Processes, ports and local tools can differ even between machines running the same OS.
+
+You can also tell the agent to move a thread. A card lets you pick the machine and confirm or decline. After you accept, the agent finishes its reply and the thread moves. Sending another message before it moves cancels the move. If you want work to start on arrival, include the task in your request, for example "Move this to my VPS and run the tests there."
 
 If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.
 

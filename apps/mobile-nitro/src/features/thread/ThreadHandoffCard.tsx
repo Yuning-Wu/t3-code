@@ -149,7 +149,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
   if (handoff === null || (handoff.state === "failed" && dismissed === handoff.handoffId)) {
     return null;
   }
-  const machine = handoff.label;
+  const machine = catalog.entries.get(handoff.environmentId)?.target.label ?? handoff.label;
 
   const keepHere = async () => {
     setCancelling(true);

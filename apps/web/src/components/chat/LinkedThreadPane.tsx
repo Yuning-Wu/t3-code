@@ -229,6 +229,7 @@ export function LinkedThread(props: {
         <ReadOnlyThreadTimeline
           // No ":" so the timeline finds no environment thread behind the key.
           threadKey={`linked-${encodeURIComponent(surface.id)}`}
+          moveDestinationId={surface.environmentId}
           projection={projection}
           historyControls={historyControls}
           turnItemSource={turnItemSource}

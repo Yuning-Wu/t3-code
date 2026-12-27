@@ -146,6 +146,8 @@ const make = Effect.gen(function* () {
         if (existing === null) {
           workspace = input.workspace === undefined ? undefined : yield* input.workspace(threadId);
           const now = yield* DateTime.now;
+          const history = historyEvents(threadId, input.messages);
+          const last = history.at(-1);
           const thread: OrchestrationV2AppThread = {
             createdBy: "agent",
             creationSource: "mcp",
@@ -164,6 +166,16 @@ const make = Effect.gen(function* () {
             branchPullRequest: null,
             activeProviderThreadId: null,
             historyOrigin: "v1_import",
+            movedFrom: {
+              environmentId: input.source.environmentId,
+              threadId: input.source.threadId,
+              title: input.title,
+              host: input.source.host,
+              workspace: input.bundle ? "git" : input.scratch ? "scratch" : "conversation",
+              ...(input.continuationPrompt === undefined
+                ? { afterItemId: last?.type === "turn-item.updated" ? last.payload.id : null }
+                : {}),
+            },
             ...(workspace && input.subagentBranches?.length
               ? { movedSubagentBranches: input.subagentBranches.map(({ branch }) => branch) }
               : {}),
@@ -195,7 +207,7 @@ const make = Effect.gen(function* () {
                   occurredAt: now,
                   payload: thread,
                 },
-                ...historyEvents(threadId, input.messages),
+                ...history,
               ],
             })
             .pipe(
@@ -245,7 +257,15 @@ const make = Effect.gen(function* () {
         return landed === null;
       }),
     );
-    const runId = yield* startContinuation(threadId, input);
+    // The first import decides whether the move was silent, even if a retry changes the prompt.
+    const silentRetry =
+      !created &&
+      input.continuationPrompt !== undefined &&
+      (yield* threads
+        .getThreadRecords(threadId, [])
+        .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })))).thread
+        .movedFrom?.afterItemId !== undefined;
+    const runId = silentRetry ? null : yield* startContinuation(threadId, input);
     return { threadId, projectId: input.projectId, created, runId };
   });
 

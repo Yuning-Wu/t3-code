@@ -25,6 +25,7 @@ import {
 import {
   capProjectionCheckpointFilesForWire,
   compactProjectionItemBodiesForWire,
+  omitMoveHostForWire,
   projectThreadProjectionForWire,
 } from "./WireProjection.ts";
 
@@ -69,7 +70,7 @@ export function boundedSnapshotResponseFields(input: {
   readonly compactItemBodies?: boolean;
 }) {
   const { bounded } = input;
-  const capped = capProjectionCheckpointFilesForWire(bounded.projection);
+  const capped = capProjectionCheckpointFilesForWire(omitMoveHostForWire(bounded.projection));
   const compacted =
     input.compactItemBodies === true ? compactProjectionItemBodiesForWire(capped) : capped;
   // Dedupe keeps shared items one object, which the compaction's identity check needs.

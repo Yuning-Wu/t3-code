@@ -1,6 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { type CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type CommandId,
+  EnvironmentId,
+  EventId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -15,6 +21,11 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import {
+  omitMoveHostForWire,
+  projectDomainEventForWire,
+  projectThreadProjectionForWire,
+} from "./WireProjection.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 // A thread handed off from another environment arrives with its conversation as run-less
@@ -162,7 +173,49 @@ it.effect("an import writes the conversation as imported history, once", () =>
       });
       assert.notEqual(again.threadId, first.threadId);
       assert.isNull(again.runId);
+      const replayed = yield* imports.importThread({
+        ...request,
+        source: { ...source, handoffId: "handoff-2" },
+      });
+      assert.deepEqual(replayed, { ...again, created: false });
       assert.equal((yield* Ref.get(dispatched)).length, 2);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("move paths stay on the server across snapshots and live thread events", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const host = { os: "linux" as const, cwd: "/private/old-checkout" };
+      const { threadId } = yield* imports.importThread({
+        ...request,
+        source: { ...source, host },
+        continuationPrompt: undefined,
+      });
+      const projection = yield* projections.getThreadProjection(threadId);
+      const { thread } = projection;
+      for (const snapshot of [
+        projectThreadProjectionForWire(projection),
+        omitMoveHostForWire(projection),
+      ]) {
+        assert.isUndefined(snapshot.thread.movedFrom?.host);
+        assert.equal(snapshot.thread.movedFrom?.environmentId, source.environmentId);
+        assert.equal(snapshot.thread.movedFrom?.afterItemId, projection.turnItems.at(-1)?.id);
+      }
+      for (const type of ["thread.created", "thread.metadata-updated"] as const) {
+        const event = projectDomainEventForWire({
+          id: EventId.make("event:move"),
+          type,
+          threadId,
+          occurredAt: thread.createdAt,
+          payload: thread,
+        });
+        assert.notInclude(JSON.stringify(event), host.cwd);
+      }
+      assert.deepEqual(thread.movedFrom?.host, host);
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

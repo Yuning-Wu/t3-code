@@ -186,7 +186,6 @@ const layerTestHost = Layer.mergeAll(NodeHttpServer.layerTest, VcsProcess.layer)
 /** A real orchestrator on an in-memory database, with a capturing provider. */
 const layerOrchestration = (
   name: string,
-  workspace: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
 ) => {
@@ -200,7 +199,6 @@ const layerOrchestration = (
     {
       name,
       runtimePolicyOverride: {
-        cwd: workspace,
         approvalPolicy: "never",
         sandboxPolicy: { type: "readOnly", access: { type: "fullAccess" }, networkAccess: false },
       },
@@ -236,9 +234,7 @@ const serveBox = (
       readonly config: ServerConfig.ServerConfig["Service"];
     } | null>(null);
     const core = yield* Layer.mergeAll(
-      ThreadImportService.layer.pipe(
-        Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
-      ),
+      ThreadImportService.layer.pipe(Layer.provideMerge(layerOrchestration("box", captured))),
       VcsProcess.layer,
     ).pipe(
       Layer.provide(NodeCrypto.layer),
@@ -379,7 +375,7 @@ const makeLaptop = (
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     const path = yield* Path.Path;
-    const core = yield* layerOrchestration("laptop", laptopRepo, captured, holdTurn).pipe(
+    const core = yield* layerOrchestration("laptop", captured, holdTurn).pipe(
       Layer.provideMerge(
         ServerSecretStore.layer.pipe(
           Layer.provideMerge(
@@ -597,6 +593,39 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
       ),
   );
 
+const askAfterMove = (
+  orchestrator: Orchestrator.OrchestratorV2["Service"],
+  id: ThreadId,
+  text: string,
+) =>
+  orchestrator
+    .dispatch({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make(`command:after-move:${text}`),
+      threadId: id,
+      messageId: MessageId.make(`message:after-move:${text}`),
+      text,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    })
+    .pipe(
+      Effect.andThen(
+        until(
+          orchestrator,
+          id,
+          (projection) =>
+            projection.runs.some((run) => run.userMessageId === `message:after-move:${text}`) &&
+            projection.runs.every((run) =>
+              run.status === "completed"
+                ? projection.thread.movedFrom?.workspace !== "git" || run.checkpointId != null
+                : ["failed", "interrupted"].includes(run.status),
+            ),
+        ),
+      ),
+    );
+
 it.live("finishes the original thread move after disconnecting during packaging", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -720,15 +749,34 @@ it.live.each([
             ),
           ),
         ).toBe("temporary");
-        // On the box: the thread, its history, its first run with that context.
-        const there = yield* idle(b.orchestrator, moved.threadId);
+        const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+        expect(there.runs).toHaveLength(0);
+        expect(yield* Ref.get(boxTurns)).toHaveLength(0);
+        expect(there.thread.movedFrom).toMatchObject({
+          environmentId: laptop.environmentId,
+          threadId,
+          workspace: "git",
+          afterItemId: there.turnItems.at(-1)?.id,
+          host: { cwd: laptopRepo },
+        });
         expect(there.thread.historyOrigin).toBe("v1_import");
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
+        yield* askAfterMove(b.orchestrator, moved.threadId, "NEW_QUESTION");
         const [firstTurn] = yield* Ref.get(boxTurns);
         expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
-        expect(firstTurn?.text).toContain("Continue where it left off.");
+        expect(firstTurn?.text).toContain("NEW_QUESTION");
+        expect(firstTurn?.text).not.toContain("Continue where it left off.");
+        expect(firstTurn?.text).toContain(JSON.stringify(laptopRepo));
+        expect(firstTurn?.text).toContain(JSON.stringify(there.thread.worktreePath));
+        expect(firstTurn?.text).toContain("fix/login");
+        if (lost === 0) {
+          yield* askAfterMove(b.orchestrator, moved.threadId, "FOLLOW_UP");
+          const turns = yield* Ref.get(boxTurns);
+          expect(turns).toHaveLength(2);
+          expect(turns[1]?.text).not.toContain("moved this thread to another host");
+        }
         // ...in a new worktree on the branch, with the commit and the edits.
         const worktree = there.thread.worktreePath!;
         expect(there.thread.branch).toBe("fix/login");
@@ -910,7 +958,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
-      const there = yield* idle(b.orchestrator, moved.threadId);
+      const there = yield* askAfterMove(b.orchestrator, moved.threadId, "REVIEW_REPORTS");
       const reports = there.messages.find((message) =>
         message.text.includes("Task: SUBAGENT_TASK: bisect the flake"),
       );
@@ -940,7 +988,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("moves only this No project folder and resumes once after a lost reply", () =>
+it.live("moves only this No project folder and stays idle after a lost reply", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1013,7 +1061,7 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       expect(moved?.state).toBe("departed");
       if (moved?.state !== "departed") return;
-      const there = yield* idle(b.orchestrator, moved.threadId);
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
       expect(there.thread.runtimeMode).toBe("auto");
       expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
       const cwd = there.thread.worktreePath!;
@@ -1037,7 +1085,12 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       ).toBe("temporary");
       expect(yield* fs.exists(path.join(cwd, "private.txt"))).toBe(false);
       expect(yield* fs.exists(path.join(cwd, "other-thread.txt"))).toBe(false);
-      expect(there.runs).toHaveLength(1);
+      expect(there.runs).toHaveLength(0);
+      expect(there.thread.movedFrom?.workspace).toBe("scratch");
+      yield* askAfterMove(b.orchestrator, moved.threadId, "WHAT_MOVED");
+      const first = (yield* Ref.get(turns)).find((turn) => turn.threadId === moved.threadId);
+      expect(first?.text).toContain(JSON.stringify(cwd));
+      expect(first?.text).toContain("node_modules");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -1082,7 +1135,7 @@ it.live("a thread outside git does not arrive without its files", () =>
         expect(started._tag).toBe("Failure");
         return;
       }
-      const there = yield* idle(b.orchestrator, moved.threadId);
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
       const cwd = there.thread.worktreePath ?? boxFolder;
       expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
     }),
@@ -1310,6 +1363,20 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
       });
       const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      // No history to redeliver. A native command must still leave the move note for the user.
+      expect(
+        (yield* b.orchestrator.getThreadProjection(moved.threadId)).thread.movedFrom?.afterItemId,
+      ).toBeNull();
+      yield* askAfterMove(b.orchestrator, moved.threadId, "/status");
+      expect((yield* Ref.get(turns)).at(-1)?.text).toBe("/status");
+      yield* askAfterMove(b.orchestrator, moved.threadId, "@goal status");
+      expect((yield* Ref.get(turns)).at(-1)?.text).toBe("/goal");
+      yield* askAfterMove(b.orchestrator, moved.threadId, "AFTER_COMMAND");
+      expect((yield* Ref.get(turns)).at(-1)?.text).toContain("moved this thread to another host");
+      yield* askAfterMove(b.orchestrator, moved.threadId, "/goal");
+      yield* askAfterMove(b.orchestrator, moved.threadId, "LATER_QUESTION");
+      expect((yield* Ref.get(turns)).at(-1)?.text).toBe("LATER_QUESTION");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -2027,9 +2094,9 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live(
-  "surfaces a pending handoff_request as awaiting user input in shell snapshots and relays an unlinked move unfenced in full-access",
-  () =>
+it.live.each([false, true])(
+  "shows a pending handoff request and relays an unlinked move in full-access (continue: %s)",
+  (continueOnArrival) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -2054,7 +2121,9 @@ it.live(
           commandId: CommandId.make("command:send:relay"),
           threadId,
           messageId: MessageId.make("message:relay"),
-          text: "Move this thread to ThinkBook.",
+          text: continueOnArrival
+            ? "Move this thread and run the tests there."
+            : "Move this thread to ThinkBook.",
           attachments: [],
           dispatchMode: { type: "start_immediately" },
         });
@@ -2075,7 +2144,10 @@ it.live(
             capabilities: new Set(["orchestration"]),
             issuedAt: 0,
           },
-          { environmentId: box.environmentId, continuationPrompt: "CLIENT_RELAY_CONTINUE" },
+          {
+            environmentId: box.environmentId,
+            ...(continueOnArrival ? { continuationPrompt: "CLIENT_RELAY_CONTINUE" } : {}),
+          },
         );
 
         const waitingShell = (yield* a.projections.getShellSnapshot()).threads.find(
@@ -2170,13 +2242,23 @@ it.live(
           threadId: imported.threadId,
         });
 
-        const settledOnBox = yield* idle(b.orchestrator, imported.threadId);
+        const settledOnBox = continueOnArrival
+          ? yield* idle(b.orchestrator, imported.threadId)
+          : yield* b.orchestrator.getThreadProjection(imported.threadId);
+        expect(settledOnBox.runs).toHaveLength(continueOnArrival ? 1 : 0);
+        expect(settledOnBox.thread.movedFrom?.host?.cwd).toBe(laptopRepo);
         expect(settledOnBox.thread.linkOrigin).toBeUndefined();
         expect(settledOnBox.thread.runtimeMode).toBe("full-access");
-        expect(settledOnBox.attempts[0]?.startedModes?.runtimeMode).toBe("full-access");
-        expect(
-          settledOnBox.messages.some((message) => message.text.includes("CLIENT_RELAY_CONTINUE")),
-        ).toBe(true);
+        if (continueOnArrival) {
+          expect(settledOnBox.thread.movedFrom?.afterItemId).toBeUndefined();
+          expect(settledOnBox.attempts[0]?.startedModes?.runtimeMode).toBe("full-access");
+          expect((yield* Ref.get(boxTurns)).at(-1)?.text).toContain("CLIENT_RELAY_CONTINUE");
+        } else {
+          expect(yield* Ref.get(boxTurns)).toHaveLength(0);
+          expect(settledOnBox.thread.movedFrom?.afterItemId).toBe(
+            settledOnBox.turnItems.at(-1)?.id,
+          );
+        }
         const boxFile = yield* fileSystem.readFileString(
           path.join(settledOnBox.thread.worktreePath ?? boxRepo, "app.ts"),
         );

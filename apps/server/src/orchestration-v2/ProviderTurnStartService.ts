@@ -108,6 +108,7 @@ import {
 import {
   deliverContextHandoffs,
   isSlashCommandMessage,
+  movedThreadContext,
   scheduledResponseContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
@@ -528,6 +529,7 @@ export const layer: Layer.Layer<
     const { baseDir } = yield* ServerConfig.ServerConfig;
     const scratchRoot = scratchFolderRoot(baseDir, path);
     const availableMemory = yield* HostProcess.AvailableMemoryBytes;
+    const platform = yield* HostProcess.Platform;
     const assistant = yield* assistantSettings;
     const scratchGroupFor = Effect.fnUntraced(function* (
       thread: OrchestrationV2AppThread,
@@ -2152,6 +2154,33 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      // Native commands can take imported history without accepting inline context. Remember the
+      // note on each accepted attempt because a bounded turn-start read may only see the last one.
+      const move =
+        contextBoundary > 0 || run.freshContext ? undefined : projection.thread.movedFrom;
+      const keptMoveRuns =
+        move &&
+        new Set(
+          projection.runs
+            .filter((source) => source.status !== "rolled_back")
+            .map((source) => source.id),
+        );
+      const hasMoveContext = (target: OrchestrationV2ProviderThread) =>
+        keptMoveRuns !== undefined &&
+        projection.attempts.some(
+          (source) =>
+            source.hasMoveContext &&
+            source.providerThreadId === target.id &&
+            source.nativeThreadId === target.nativeThreadRef?.nativeId &&
+            keptMoveRuns.has(source.runId) &&
+            deliveredAttemptIds.has(source.id),
+        );
+      const moveContextFor = (target: OrchestrationV2ProviderThread) =>
+        !move || slashCommand || hasMoveContext(target)
+          ? ""
+          : movedThreadContext(move, platform, resolvedRuntimePolicy.cwd, projection.thread.branch);
+      const moveContextOnAcceptance = (target: OrchestrationV2ProviderThread) =>
+        move && (!slashCommand || hasMoveContext(target)) ? (true as const) : undefined;
       const turnContext = [
         assistant?.threadId === threadId
           ? yield* assistantTurnContext(
@@ -2341,7 +2370,9 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
+              userText: [moveContextFor(loadedProviderThread), turnContext, userText]
+                .filter(Boolean)
+                .join("\n\n"),
               attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -3198,6 +3229,7 @@ export const layer: Layer.Layer<
         retryHandoff.handoffs.length > 0 ||
         pendingAttachments(retryHandoff).length > 0 ||
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
+        moveContextFor(loadedProviderThread) !== "" ||
         turnContext !== "" ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
@@ -3245,6 +3277,7 @@ export const layer: Layer.Layer<
       };
       const runningAttempt: OrchestrationV2RunAttempt = {
         ...attempt,
+        hasMoveContext: moveContextOnAcceptance(runningProviderThread),
         ...(runningProviderThread.nativeThreadRef?.nativeId == null
           ? {}
           : { nativeThreadId: runningProviderThread.nativeThreadRef.nativeId }),
@@ -3528,7 +3561,13 @@ export const layer: Layer.Layer<
           const resourceContext = hasResources
             ? "This thread has temporary files. Use t3_thread_resources for their current location."
             : "";
-          const context = [delivery.context, sideChatContext, turnContext, resourceContext]
+          const context = [
+            delivery.context,
+            sideChatContext,
+            moveContextFor(targetThread),
+            turnContext,
+            resourceContext,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3741,6 +3780,7 @@ export const layer: Layer.Layer<
                     type: "run-attempt.updated" as const,
                     payload: {
                       ...runningAttempt,
+                      hasMoveContext: moveContextOnAcceptance(recoveredThread),
                       nativeThreadId: replacement.nativeThreadRef.nativeId,
                     },
                   },

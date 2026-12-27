@@ -19,6 +19,9 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
+import { replaceProjectionArrayItem } from "../state/orchestrationV2Projection.ts";
+import { createThreadMoveProjector } from "../state/threadDetail.ts";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
@@ -770,6 +773,45 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  it("shows a silent move only at the imported history boundary, including after paging", () => {
+    const project = createThreadMoveProjector();
+    const history = projected({ ...assistantMessage(), runId: null }, 0);
+    const local = projected(userMessage(), 1);
+    const source = {
+      environmentId: EnvironmentId.make("previous"),
+      threadId: sourceThreadId,
+      title: "Moved thread",
+      workspace: "scratch" as const,
+    };
+    const thread = {
+      ...v2Projection.thread,
+      id: ThreadId.make("thread:import:abc123"),
+      movedFrom: { ...source, afterItemId: history.sourceItemId },
+    };
+    const newest = [local];
+    expect(project(newest, thread, true)).toBe(newest);
+    const paged = [history, local];
+    const rows = project(paged, thread, true);
+    expect(project(paged, thread, true)).toBe(rows);
+    expect(
+      buildThreadFeed(rows).map((entry) =>
+        entry.type === "message" && isThreadMoveMessage(entry.message)
+          ? entry.message.linkedSender?.environmentId
+          : entry.id,
+      ),
+    ).toEqual(["message-assistant", "previous", "message-user"]);
+    const edited = projected({ ...userMessage(), text: "Next" }, 1);
+    const updated = project(replaceProjectionArrayItem(paged, 1, edited), thread, false);
+    expect(updated[1]).toBe(rows[1]);
+    expect(updated[2]).toBe(edited);
+    expect(project(paged, { ...thread, movedFrom: source }, false)).toBe(paged);
+    const empty = { ...thread, movedFrom: { ...source, afterItemId: null } };
+    expect(project(newest, empty, true)).toBe(newest);
+    expect(buildThreadFeed(project([], empty, false))).toMatchObject([
+      { type: "message", message: { visibility: "synthetic", runId: null } },
+    ]);
+  });
+
   it("hides a withdrawn reply after its replacement completes", () => {
     const reply = assistantMessage();
     const withdrawn: OrchestrationV2TurnItem = {

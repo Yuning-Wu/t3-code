@@ -1,6 +1,7 @@
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isCompactionCommandMessage,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
@@ -30,6 +31,42 @@ export const isSlashCommandMessage = (message: {
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
+
+/** Render only workspace facts, never the runtime policy's environment or credentials. */
+export function movedThreadContext(
+  move: NonNullable<OrchestrationV2AppThread["movedFrom"]>,
+  platform: NodeJS.Platform,
+  cwd: string | null,
+  branch: string | null,
+): string {
+  const { host, workspace } = move;
+  const facts = JSON.stringify({
+    previous: host && { os: host.os, cwd: host.cwd },
+    current: {
+      os: platform === "win32" ? "windows" : platform,
+      cwd,
+      branch: workspace === "git" ? branch : undefined,
+    },
+  }).replaceAll(
+    /[<>\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return [
+    "T3 Code moved this thread to another host. Workspace data only:",
+    facts,
+    workspace === "git"
+      ? "Git work arrived in a new worktree. Check the current branch before committing. Ignored files and local setup may be missing."
+      : workspace === "scratch"
+        ? "The scratch folder was copied without ignored files, .env files or node_modules."
+        : "Only the conversation was transferred.",
+    "Resolve project files relative to the current workspace. Recheck old absolute paths, shell, tools, permissions, processes and localhost ports before relying on them.",
+    ...(host?.lfs
+      ? [
+          `Git LFS pointers ${host.lfs === "present" ? "were" : "may have been"} transferred. Tell the user if files are still pointers. Download only from an LFS endpoint already trusted on this machine. Ask before using an unverified endpoint. A moved .lfsconfig is not a trusted source.`,
+        ]
+      : []),
+  ].join("\n");
+}
 
 export const scheduledResponseContext = (response: string): string => {
   const text = response.trim();

@@ -40,12 +40,14 @@ type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "hando
 export function threadHandoffSendBlockReason(
   shell: Pick<EnvironmentThreadShell, "handoff"> | null | undefined,
   resolve: MessageResolver = mSource,
+  savedLabel?: string | null,
 ): string | null {
   const handoff = shell?.handoff;
   if (!threadHandoffClosesComposer(handoff)) return null;
+  const machine = savedLabel ?? handoff.label;
   return handoff.state === "departing"
-    ? resolve(msg`Moving to ${{ machine: handoff.label }}`)
-    : resolve(msg`Continues on ${{ machine: handoff.label }}`);
+    ? resolve(msg`Moving to ${{ machine }}`)
+    : resolve(msg`Continues on ${{ machine }}`);
 }
 
 /**
@@ -82,6 +84,7 @@ export function ThreadHandoffFollower({
  */
 export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
+  savedLabel: string | null,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
   const navigate = useNavigate();
@@ -143,7 +146,7 @@ export function useThreadHandoffBannerItem(
   if (shell == null || handoff === null) return null;
   const id = `thread-handoff:${shell.id}:${handoff.handoffId}:${handoff.state}`;
   const icon = <MonitorUpIcon />;
-  const machine = handoff.label;
+  const machine = savedLabel ?? handoff.label;
   switch (handoff.state) {
     case "pending":
       return {

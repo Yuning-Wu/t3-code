@@ -3201,7 +3201,8 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
-  const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const handoffMachine = useEnvironmentLabel(activeThreadShell?.handoff?.environmentId ?? null);
+  const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell, handoffMachine);
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
@@ -4585,7 +4586,11 @@ export default function ChatView(props: ChatViewProps) {
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
                                         : null) ??
-                                      threadHandoffSendBlockReason(activeThreadShell, messages) ??
+                                      threadHandoffSendBlockReason(
+                                        activeThreadShell,
+                                        messages,
+                                        handoffMachine,
+                                      ) ??
                                       (isEnvironmentChanging
                                         ? gt`Preparing machine`
                                         : isRevertingCheckpoint

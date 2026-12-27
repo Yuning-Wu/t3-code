@@ -69,6 +69,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import {
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
@@ -1250,7 +1251,8 @@ function isEmptyMessage(entry: RawThreadFeedEntry): boolean {
   return (
     entry.type === "message" &&
     entry.message.text.trim().length === 0 &&
-    entry.message.attachments.length === 0
+    entry.message.attachments.length === 0 &&
+    !isThreadMoveMessage(entry.message)
   );
 }
 

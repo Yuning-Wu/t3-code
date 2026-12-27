@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { createThreadMoveProjector } from "@t3tools/client-runtime/state/threads";
 import {
   isLinkedThreadWorking,
   type LinkedThreadFailure,
@@ -11,6 +12,7 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -30,9 +32,13 @@ import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { ThreadMovedDivider } from "./ThreadHandoffRow.tsx";
 
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
-function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
+function LinkedThreadEntry(props: {
+  readonly entry: ThreadFeedEntry;
+  readonly environmentId: EnvironmentId;
+}) {
   const theme = useTheme();
   const { entry } = props;
   if (entry.type === "activity-group") {
@@ -53,7 +59,16 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
     );
   }
   if (entry.type === "sent-message") return <Markdown text={entry.text} />;
-  if (entry.type !== "message" || entry.message.text.trim() === "") return null;
+  if (entry.type !== "message") return null;
+  if (isThreadMoveMessage(entry.message)) {
+    return (
+      <ThreadMovedDivider
+        fromEnvironmentId={entry.message.linkedSender?.environmentId}
+        toEnvironmentId={props.environmentId}
+      />
+    );
+  }
+  if (entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
     <View
       layout={{
@@ -151,16 +166,24 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
     error === null ? null : linkedThreadFailure(error, { via, label: target.label }, m);
   const projection = view?.thread.projection ?? null;
   const [feedCache] = useState(createThreadFeedCache);
+  const [projectMove] = useState(createThreadMoveProjector);
   const feed =
     projection === null
       ? []
-      : buildThreadFeed(projection.visibleTurnItems, {
-          attempts: projection.attempts,
-          nodes: projection.nodes,
-          cache: feedCache,
-          resolve: m,
-          locale,
-        });
+      : buildThreadFeed(
+          projectMove(
+            projection.visibleTurnItems,
+            projection.thread,
+            view?.thread.historyCursor != null,
+          ),
+          {
+            attempts: projection.attempts,
+            nodes: projection.nodes,
+            cache: feedCache,
+            resolve: m,
+            locale,
+          },
+        );
   const working = projection !== null && isLinkedThreadWorking(projection);
   const showHistoryError =
     view !== null && view.thread.historyCursor !== null && view.history.failed;
@@ -238,7 +261,11 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
               </Text>
             ) : null}
             {feed.map((entry) => (
-              <LinkedThreadEntry key={entry.id} entry={entry} />
+              <LinkedThreadEntry
+                key={entry.id}
+                entry={entry}
+                environmentId={target.environmentId}
+              />
             ))}
             {failure === null ? null : (
               <FailureCard key="failure" failure={failure} stale onRetry={retry} />

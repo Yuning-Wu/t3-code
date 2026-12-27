@@ -1,4 +1,6 @@
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadProjection,
@@ -562,14 +564,93 @@ export function makeQuietVisibleTurnItemsSelector() {
  * each streaming message reads its text through assistantMessageTextAtom.
  * @public
  */
-export function makeTimelineVisibleTurnItemsSelector() {
+export function makeTimelineVisibleTurnItemsSelector(same = sameApartFromStreamedAssistantText) {
   // Compared with the last rows seen, not the held ones, so each delta's one-index hint applies.
   let lastSeen = EMPTY_VISIBLE_TURN_ITEMS;
   let previous = EMPTY_VISIBLE_TURN_ITEMS;
   return (next: OrchestrationV2ThreadProjection["visibleTurnItems"]) => {
-    if (!sameApartFromStreamedAssistantText(lastSeen, next)) previous = next;
+    if (!same(lastSeen, next)) previous = next;
     lastSeen = next;
     return previous;
+  };
+}
+
+/** Reuse the move row on every client without adding a prompt to the conversation or its history. */
+export function createThreadMoveProjector() {
+  type Rows = OrchestrationV2ThreadProjection["visibleTurnItems"];
+  let previousRows: Rows | undefined;
+  let previousMove: AppThread["movedFrom"];
+  let divider: VisibleTurnItem | undefined;
+  let result: Rows = EMPTY_VISIBLE_TURN_ITEMS;
+  return (rows: Rows, thread: ThreadStructureThread, hasMoreHistory: boolean): Rows => {
+    const from = thread.movedFrom;
+    if (from?.afterItemId === undefined || (from.afterItemId === null && hasMoreHistory))
+      return rows;
+    if (previousMove !== from || divider?.sourceThreadId !== thread.id) divider = undefined;
+    if (divider && previousRows) {
+      if (previousRows === rows) return result;
+      const replaced = getProjectionArrayReplacementIndex(previousRows, rows);
+      if (
+        replaced !== undefined &&
+        previousRows[replaced]?.sourceItemId === rows[replaced]?.sourceItemId
+      ) {
+        previousRows = rows;
+        const index = replaced < divider.position ? replaced : replaced + 1;
+        result = replaceProjectionArrayItem(result, index, rows[replaced]!);
+        return result;
+      }
+    }
+    previousMove = from;
+    previousRows = rows;
+    const after =
+      from.afterItemId === null
+        ? -1
+        : rows.findIndex((row) => row.sourceItemId === from.afterItemId);
+    if (after < 0 && from.afterItemId !== null) {
+      divider = undefined;
+      return rows;
+    }
+    if (divider?.position !== after + 1) {
+      const id = TurnItemId.make(`${thread.id}:move`);
+      divider = {
+        position: after + 1,
+        visibility: "synthetic",
+        sourceItemId: id,
+        sourceThreadId: thread.id,
+        item: {
+          id,
+          threadId: thread.id,
+          type: "user_message",
+          messageId: threadMoveMessageId(thread.id),
+          inputIntent: "turn_start",
+          createdBy: "agent",
+          creationSource: "server",
+          linkedSender: {
+            environmentId: from.environmentId,
+            threadId: from.threadId,
+            title: from.title,
+          },
+          ordinal: rows[after]?.item.ordinal ?? 0,
+          status: "completed",
+          text: "",
+          attachments: [],
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          startedAt: thread.createdAt,
+          completedAt: thread.createdAt,
+          updatedAt: thread.createdAt,
+        },
+      };
+    }
+    const withDivider = rows.slice();
+    withDivider.splice(after + 1, 0, divider);
+    result = withDivider;
+    return result;
   };
 }
 
@@ -964,29 +1045,26 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
-  const timelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
-    const select = makeTimelineVisibleTurnItemsSelector();
-    return Atom.make((get) => select(get(visibleTurnItemsAtomFamily(key)))).pipe(
-      Atom.setIdleTTL(0),
-      Atom.withLabel(`environment-thread-timeline-visible-turn-items:${key}`),
-    );
-  });
-
-  // Holds while streamed assistant or reasoning text moves; each streaming row reads
-  // assistantMessageTextAtom or reasoningTextAtom directly.
-  const isolatedTimelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
-    let lastSeen = EMPTY_VISIBLE_TURN_ITEMS;
-    let previous = EMPTY_VISIBLE_TURN_ITEMS;
-    return Atom.make((get) => {
-      const next = get(visibleTurnItemsAtomFamily(key));
-      if (!sameApartFromStreamedTurnText(lastSeen, next)) previous = next;
-      lastSeen = next;
-      return previous;
-    }).pipe(
-      Atom.setIdleTTL(0),
-      Atom.withLabel(`environment-thread-isolated-timeline-visible-turn-items:${key}`),
-    );
-  });
+  const timelineFamily = (label: string, same: typeof sameApartFromStreamedAssistantText) =>
+    Atom.family((key: string) => {
+      const select = makeTimelineVisibleTurnItemsSelector(same);
+      const projectMove = createThreadMoveProjector();
+      return Atom.make((get) => {
+        const rows = select(get(visibleTurnItemsAtomFamily(key)));
+        const thread = get(quietThreadAtomFamily(key))?.projection.thread;
+        return thread?.movedFrom === undefined
+          ? rows
+          : projectMove(rows, thread, get(historyAtomFamily(key)).hasMoreHistory);
+      }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-${label}:${key}`));
+    });
+  const timelineVisibleTurnItemsAtomFamily = timelineFamily(
+    "timeline-visible-turn-items",
+    sameApartFromStreamedAssistantText,
+  );
+  const isolatedTimelineVisibleTurnItemsAtomFamily = timelineFamily(
+    "isolated-timeline-visible-turn-items",
+    sameApartFromStreamedTurnText,
+  );
 
   const makeStreamedItemTextAtomFamily = (
     type: "assistant_message" | "reasoning",
