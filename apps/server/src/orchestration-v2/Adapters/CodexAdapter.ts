@@ -525,7 +525,9 @@ function providerTurnStatusToTerminal(
   }
 }
 
-function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declined"): {
+function codexItemStatus(
+  status: "inProgress" | "completed" | "failed" | "declined" | "interrupted",
+): {
   readonly node: OrchestrationV2ExecutionNode["status"];
   readonly turnItem: OrchestrationV2TurnItem["status"];
   readonly completed: boolean;
@@ -547,6 +549,8 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
         turnItem: "cancelled",
         completed: true,
       };
+    case "interrupted":
+      return { node: "interrupted", turnItem: "interrupted", completed: true };
   }
 }
 
@@ -1821,10 +1825,40 @@ type CodexWebSearchItem = {
   readonly action?: CodexSchema.V2WebSearchAction | null;
 };
 
-export type CodexDynamicToolItem = Extract<
-  CodexSchema.V2ThreadItem,
-  { readonly type: "mcpToolCall" | "dynamicToolCall" }
->;
+type DynamicCall = Extract<CodexSchema.V2ThreadItem, { type: "dynamicToolCall" }>;
+export type CodexDynamicToolItem =
+  | Extract<CodexSchema.V2ThreadItem, { type: "mcpToolCall" }>
+  | (Omit<DynamicCall, "status"> & { readonly status: DynamicCall["status"] | "interrupted" });
+
+// Codex sends native waits as display items, not tool calls. Give them the same
+// lifecycle so an interrupted turn also closes a wait with no item/completed.
+function asDynamicTool(
+  item: CodexSchema.V2ThreadItem,
+  phase: "started" | "completed",
+): CodexDynamicToolItem | undefined {
+  if (item.type === "mcpToolCall" || item.type === "dynamicToolCall") return item;
+  if (item.type === "sleep") {
+    return {
+      type: "dynamicToolCall",
+      id: item.id,
+      namespace: "clock",
+      tool: "sleep",
+      arguments: { duration_ms: item.durationMs },
+      status: phase === "started" ? "inProgress" : "completed",
+    };
+  }
+  if (item.type === "collabAgentToolCall" && item.tool === "wait") {
+    return {
+      type: "dynamicToolCall",
+      id: item.id,
+      namespace: "collaboration",
+      tool: "wait_agent",
+      arguments: {},
+      status: item.status,
+    };
+  }
+  return undefined;
+}
 
 type CodexCollabAgentToolCallItem = Extract<
   CodexSchema.V2ThreadItem,
@@ -5728,8 +5762,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         );
 
         const buildDynamicToolArtifacts = Effect.fn("CodexAdapter.buildDynamicToolArtifacts")(
-          function* (context: ActiveCodexTurnContext, item: CodexDynamicToolItem) {
-            const updatedAt = yield* DateTime.now;
+          function* (
+            context: ActiveCodexTurnContext,
+            item: CodexDynamicToolItem,
+            at?: DateTime.Utc,
+          ) {
+            const updatedAt = at ?? (yield* DateTime.now);
             const status = codexItemStatus(item.status);
             const completedAt = status.completed ? updatedAt : null;
             const nodeId = idAllocator.derive.nodeFromProviderItem({
@@ -7141,11 +7179,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
 
-            if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
-              if (!codexItemStatus(payload.item.status).completed) {
-                yield* trackRunningDynamicTool(payload.turnId, payload.item);
+            const tool = asDynamicTool(payload.item, "started");
+            if (tool !== undefined) {
+              if (!codexItemStatus(tool.status).completed) {
+                yield* trackRunningDynamicTool(payload.turnId, tool);
               }
-              const artifacts = yield* buildDynamicToolArtifacts(context, payload.item);
+              const artifacts = yield* buildDynamicToolArtifacts(context, tool);
               yield* emitProviderEvent({
                 type: "node.updated",
                 driver: CODEX_PROVIDER,
@@ -7213,7 +7252,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             if (payload.item.type === "collabAgentToolCall" && payload.item.tool !== "spawnAgent") {
               yield* updateSubagentStates({ item: payload.item });
-              return;
+              if (payload.item.tool !== "wait") return;
             }
             const resolved = yield* resolveItemEventContext(payload.turnId);
             if (resolved === undefined) {
@@ -7342,18 +7381,28 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
 
-            if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
+            const tool = asDynamicTool(payload.item, "completed");
+            if (tool !== undefined) {
+              // A retained background monitor can still deliver late events. A native
+              // wait never outlives the turn that has already closed it.
+              const nativeWait =
+                payload.item.type === "sleep" || payload.item.type === "collabAgentToolCall";
+              if (settled && nativeWait) return;
               const { item, resource } =
-                payload.item.type === "mcpToolCall" && isCodexSoundTool(payload.item)
-                  ? codexSoundResult(payload.item)
-                  : { item: payload.item, resource: codexMcpAppResourceUri(payload.item) };
+                tool.type === "mcpToolCall" && isCodexSoundTool(tool)
+                  ? codexSoundResult(tool)
+                  : { item: tool, resource: codexMcpAppResourceUri(tool) };
               if (resource !== undefined && item.type === "mcpToolCall") {
                 yield* captureMcpResult(context, payload.turnId, item, resource).pipe(
                   Effect.uninterruptible,
                 );
                 return;
               }
-              yield* buildDynamicToolArtifacts(context, item).pipe(
+              yield* buildDynamicToolArtifacts(
+                context,
+                item,
+                nativeWait ? DateTime.makeUnsafe(payload.completedAtMs) : undefined,
+              ).pipe(
                 Effect.onExit((exit) =>
                   clearRunningDynamicTool(
                     payload.turnId,

@@ -1,8 +1,5 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  resolveThreadConnectionStatus,
-  resolveThreadWorkingStartedAt,
-} from "@t3tools/client-runtime/state/models";
+import { resolveThreadConnectionStatus } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -1149,8 +1146,7 @@ export function resolveWindowTitleThreadStatus(
     case "working":
       return resolve(THREAD_STATUS_TEXT.working);
     case "waiting":
-      // Waiting on a child thread is still this turn, so it must not read as finished.
-      return thread.runtime?.status === "running" ? resolve(THREAD_STATUS_TEXT.working) : null;
+      return thread.runtime?.status === "running" ? resolve(msg("Waiting")) : null;
     default:
       return null;
   }
@@ -1256,12 +1252,6 @@ export function reduceSidebarProjectScopeMenuState(
     case "project-settings-opened":
       return { open: false, query: "" };
   }
-}
-
-export function resolveWorkingStartedAt(
-  thread: Pick<SidebarThreadSummary, "latestRun" | "runtime">,
-): string | null {
-  return resolveThreadWorkingStartedAt(thread);
 }
 
 export function resolveThreadStatusPill(input: {

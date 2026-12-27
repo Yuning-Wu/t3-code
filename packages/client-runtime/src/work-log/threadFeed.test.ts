@@ -4297,6 +4297,59 @@ it("formats retrying, recovered, stopped, and failed provider errors with matchi
   expect(workEntryRowLabel(failed.workEntry)).toBe("Provider error after 2/5 retries");
 });
 
+it("presents a live timer instead of working and thinking, including in Zen", () => {
+  const startedAt = "2026-06-20T00:00:02.000Z";
+  const timer = {
+    ...base("timer", startedAt, 1),
+    type: "dynamic_tool",
+    toolName: "clock.sleep",
+    input: { duration_ms: 60_000 },
+    status: "running",
+    completedAt: null,
+  } as const;
+  const present = (toolCallVisibility: "showAll" | "zen", grouped = false) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed([
+        projected(userMessage(), 0),
+        ...(grouped ? [projected(command(), 1)] : []),
+        projected(timer, 2),
+      ]),
+      {
+        runId,
+        status: "running",
+        startedAt,
+        completedAt: null,
+        blockedOnThreadWait: true,
+        waitUntil: "2026-06-20T00:01:02.000Z",
+      },
+      new Set(),
+      new Set(),
+      startedAt,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+  const rows = present("showAll", true);
+  expect(rows.find((row) => row.type === "run-fold")).toMatchObject({
+    label: expect.stringMatching(/^Waiting until /),
+    waiting: true,
+  });
+  expect(rows.find((row) => row.type === "work-toggle")).toMatchObject({
+    summary: "Waiting for timer",
+    summaryToolIcon: "clock",
+    shimmer: false,
+  });
+  expect(present("showAll").at(-1)).toMatchObject({
+    type: "activity-group",
+    activities: [{ groupStandIn: { label: "Waiting for timer" } }],
+  });
+  expect(present("zen").at(-1)).toMatchObject({
+    type: "thinking",
+    label: expect.stringMatching(/^Waiting until /),
+    waiting: true,
+  });
+});
+
 it("names the running command while a Read sent with it waits its turn", () => {
   const at = "2026-06-20T00:00:02.000Z";
   const running = { status: "running" as const, completedAt: null };

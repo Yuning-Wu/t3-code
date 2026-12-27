@@ -31,6 +31,7 @@ import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/ser
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
+  deriveThreadWait,
   isGenericBackgroundCommandLabel,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -290,7 +291,11 @@ export function deriveThreadActivityRun(
   const run =
     latestMatchingRun(projection, (candidate) => ACTIVITY_RUN_STATUSES.has(candidate.status)) ??
     presentedLatestRun(projection);
-  return run === null ? null : summarizeThreadRun(projection, run, providers);
+  if (run === null) return null;
+  const summary = summarizeThreadRun(projection, run, providers);
+  if (run.status !== "running" || summary.turnEnded) return summary;
+  const wait = deriveThreadWait({ activeRun: run, turnItems: projection.turnItems });
+  return wait.blockedOnThreadWait ? { ...summary, ...wait } : summary;
 }
 
 /**

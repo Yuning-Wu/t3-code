@@ -847,11 +847,11 @@ describe("Antigravity tool results", () => {
     name: string;
     update: EffectAcpSchema.SessionNotification["update"];
     outlives: boolean;
-  }>)("knows whether $name outlives the prompt", ({ update, outlives }) => {
+  }>)("knows whether $name outlives the prompt", ({ name, update, outlives }) => {
     const event = parseToolUpdate({ sessionId: "session-1", update });
-    expect(antigravityToolOutlivesPrompt(normalizeAntigravityToolCall(event.toolCall))).toBe(
-      outlives,
-    );
+    const call = normalizeAntigravityToolCall(event.toolCall);
+    expect(antigravityToolOutlivesPrompt(call)).toBe(outlives);
+    if (name === "a scheduled wake") expect(call.title).toBe("schedule");
   });
 
   it("removes inline images while preserving valid tool content and the local image path", () => {

@@ -15,6 +15,7 @@ export type WorkEntryIconName =
   | "check"
   | "list-todo"
   | "circle-alert"
+  | "clock"
   | "computer"
   | "code"
   | "device"

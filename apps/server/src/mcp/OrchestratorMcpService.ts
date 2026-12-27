@@ -1130,10 +1130,14 @@ function backgroundTaskDescription(description: string): string {
 
 // Provider-internal links (parentTaskId, providerInstanceId) stay out of agent results.
 function threadBackgroundWork(
-  thread: Pick<OrchestrationV2ThreadShell, "blockedOnThreadWait" | "pendingBackgroundTasks">,
-): Required<Pick<OrchestratorMcpThreadListItem, "blockedOnThreadWait" | "pendingBackgroundTasks">> {
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "blockedOnThreadWait" | "waitUntil" | "pendingBackgroundTasks"
+  >,
+) {
   return {
     blockedOnThreadWait: thread.blockedOnThreadWait === true,
+    ...(thread.waitUntil == null ? {} : { waitUntil: thread.waitUntil }),
     pendingBackgroundTasks: (thread.pendingBackgroundTasks ?? []).map((task) => ({
       taskId: task.taskId,
       ...(task.runId === undefined ? {} : { runId: task.runId }),
@@ -1439,6 +1443,7 @@ function threadDetail(
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
+    ...(backgroundWork.waitUntil === undefined ? {} : { waitUntil: backgroundWork.waitUntil }),
     ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),

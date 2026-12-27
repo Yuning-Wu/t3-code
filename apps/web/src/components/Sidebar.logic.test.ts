@@ -11,6 +11,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListStatus,
   shouldRecedeThreadListRow,
+  threadStatusTimerStart,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
   shouldCreateNewThreadInCurrentProject,
@@ -20,6 +21,7 @@ import {
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
+  resolveWindowTitleThreadStatus,
   resolveSidebarDropTarget,
   sidebarMarkerId,
   planSidebarGroupMove,
@@ -247,6 +249,11 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
+    expect(resolveWindowTitleThreadStatus(blocked)).toBe("Waiting");
+    expect(threadStatusTimerStart("waiting", blocked)).toBeNull();
+    expect(resolveWindowTitleThreadStatus({ ...blocked, hasPendingApprovals: true })).not.toBe(
+      "Waiting",
+    );
   });
 
   it("never recedes pending approval rows even when already read and unselected", () => {

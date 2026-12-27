@@ -9180,6 +9180,37 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       assert.isNull(shell?.latestRunCompletedAt);
 
+      // A provider timer is not the non-interruptible "waiting" run state below.
+      for (const status of ["running", "completed"] as const) {
+        yield* projectionStore.apply(
+          turnItemUpdatedEvent(
+            `event:projection-shell-timer:${status}`,
+            makeTurnItem(threadId, TurnItemId.make("item:projection-shell-timer"), now, {
+              type: "dynamic_tool",
+              runId,
+              status,
+              toolName: "clock.sleep",
+              input: { duration_ms: 60_000 },
+            }),
+          ),
+        );
+        const snapshot = yield* projectionStore.getShellSnapshot();
+        for (const timerShell of [
+          snapshot.threads.find((row) => row.id === threadId),
+          yield* projectionStore.getThreadShell(threadId),
+          ProjectionStore.threadShellFromProjection(
+            yield* projectionStore.getThreadProjection(threadId),
+          ),
+        ]) {
+          assert.equal(timerShell?.activeRunId, runId);
+          assert.equal(timerShell?.blockedOnThreadWait, status === "running");
+          assert.strictEqual(
+            timerShell?.waitUntil,
+            status === "running" ? DateTime.formatIso(DateTime.add(now, { minutes: 1 })) : null,
+          );
+        }
+      }
+
       const requestId = RuntimeRequestId.make("request:projection-shell-question");
       for (const [responseCapability, blocking] of [
         [{ type: "message" }, false],

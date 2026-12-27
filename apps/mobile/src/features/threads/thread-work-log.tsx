@@ -302,7 +302,7 @@ export function ShimmeringWorkContent(props: {
   const [availableWidth, setAvailableWidth] = useState(0);
   const [textWidth, setTextWidth] = useState(0);
   const appIsActive = useAppActive();
-  const reducedMotion = useReduceMotionEnabled();
+  const reducedMotion = useReduceMotionEnabled() || props.icon === "clock";
   const screenIsFocused = useIsFocused();
   // Native from creation, so each setValue updates the view without a React render.
   const progress = useAnimatedValue(0, { useNativeDriver: true });
@@ -1862,7 +1862,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly iconSubtleColor: import("react-native").ColorValue;
   readonly summary: string;
   readonly summaryKind: ToolGroupSummaryKind;
-  readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request" | "brain";
+  readonly summaryToolIcon?: "browser" | "clock" | "device" | "t3-code" | "pull-request" | "brain";
   readonly themeAppearance: "light" | "dark";
   readonly toolSurface?: import("@t3tools/contracts/providerRuntime").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
@@ -1989,6 +1989,7 @@ export function ThreadThinkingRow(props: {
   readonly iconSubtleColor: ColorValue;
   readonly label?: string;
   readonly waitingOnSubagents?: boolean | undefined;
+  readonly waiting?: boolean | undefined;
   /** Replaces "Thinking" while the provider has not started a turn. */
   readonly providerStartingLabel?: string | undefined;
   /** The starting provider, whose logo replaces the thinking icon. */
@@ -2017,7 +2018,7 @@ export function ThreadThinkingRow(props: {
       style={{ minHeight: props.rowSizing.estimatedRowHeight }}
     >
       <ShimmeringWorkContent
-        icon={props.waitingOnSubagents ? "robot" : "brain"}
+        icon={props.waiting ? "clock" : props.waitingOnSubagents ? "robot" : "brain"}
         iconNode={
           driver === undefined ? undefined : (
             <View style={{ opacity: 0.7 }}>

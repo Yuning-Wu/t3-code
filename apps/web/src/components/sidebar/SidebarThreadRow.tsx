@@ -90,7 +90,7 @@ import {
   useEnvironmentScopeDenied,
 } from "../../state/session";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
-import { parseTimestampDate } from "../../timestampFormat";
+import { formatShortTimestamp, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -109,6 +109,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
   shouldRecedeThreadListRow,
+  threadStatusTimerStart,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
@@ -117,7 +118,6 @@ import {
   type SidebarDropVerb,
   type SidebarSection,
   resolveThreadLastVisitedAt,
-  resolveWorkingStartedAt,
   useRetainedValue,
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
@@ -734,6 +734,7 @@ export function resolveThreadStatusPresentation(
   gt: ReturnType<typeof useGT>,
   input: {
     readonly status: ThreadListStatus;
+    readonly waitTime?: string | undefined;
     /** The thread works on an active goal. */
     readonly goal: boolean;
     readonly woke: boolean;
@@ -753,7 +754,9 @@ export function resolveThreadStatusPresentation(
       }
     : input.status === "waiting"
       ? {
-          label: gt({ context: "thread status" })`Waiting`,
+          label: input.waitTime
+            ? gt`Waiting until ${{ time: input.waitTime }}`
+            : gt({ context: "thread status" })`Waiting`,
           icon: "waiting" as const,
           className: "text-muted-foreground",
         }
@@ -817,6 +820,7 @@ export function resolveSidebarThreadStatus(
   lastVisitedAt: string | undefined,
   wokeAt: string | null,
   gt: ReturnType<typeof useGT>,
+  timestampFormat: TimestampFormat = "locale",
 ) {
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
@@ -840,6 +844,10 @@ export function resolveSidebarThreadStatus(
         }
       : resolveThreadStatusPresentation(gt, {
           status,
+          waitTime:
+            status === "waiting" && thread.waitUntil
+              ? formatShortTimestamp(thread.waitUntil, timestampFormat)
+              : undefined,
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
@@ -853,12 +861,7 @@ export function ThreadTopStatusLabel(props: {
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
 }) {
   const { topStatus, status, thread } = props;
-  const durationStart =
-    status === "preparing" || status === "working"
-      ? resolveWorkingStartedAt(thread)
-      : status === "waiting"
-        ? (thread.latestRun?.completedAt ?? null)
-        : null;
+  const durationStart = threadStatusTimerStart(status, thread);
   return (
     <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
       <TopStatusIcon icon={topStatus.icon} />
@@ -1126,6 +1129,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     lastVisitedAt,
     props.wokeAt,
     gt,
+    props.timestampFormat,
   );
   const shouldRecede = shouldRecedeThreadListRow({
     status,

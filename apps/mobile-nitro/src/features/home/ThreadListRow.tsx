@@ -6,7 +6,6 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
-  resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
@@ -48,7 +47,11 @@ import {
 } from "@t3tools/client-runtime/state/thread-provider-instance";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import {
+  shouldRecedeThreadListRow,
+  threadStatusTimerStart,
+  threadWaitMessage,
+} from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   isDefaultSidebarRowLayout,
@@ -580,7 +583,7 @@ function threadCardStatus(
   const status = resolveThreadListRowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
-  const busy = status === "preparing" || status === "working" || status === "waiting";
+  const timerStartedAt = threadStatusTimerStart(status, thread);
   const recede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -594,15 +597,13 @@ function threadCardStatus(
     entry:
       status === "working" && thread.goal?.status === "active"
         ? GOAL_STATUS
-        : // A completion read from rows that are still checking in can be old news.
-          (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
+        : status === "waiting" && thread.waitUntil
+          ? { ...STATUS_BY_STATUS.waiting!, label: threadWaitMessage(thread.waitUntil) }
+          : // A completion read from rows that are still checking in can be old news.
+            (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
     /** When the timer after the label started, or null for no timer. */
-    timerStartedAt: !busy
-      ? null
-      : status === "waiting"
-        ? (thread.latestRun?.completedAt ?? null)
-        : resolveThreadWorkingStartedAt(thread),
-    showsTimer: busy,
+    timerStartedAt,
+    showsTimer: timerStartedAt !== null,
     recede,
     muteTitle:
       status === "ready" &&
@@ -611,7 +612,7 @@ function threadCardStatus(
       !syncing &&
       thread.titleRegeneration == null,
     // The card dims while its thread is busy.
-    fade: busy && !selected,
+    fade: (status === "preparing" || status === "working" || status === "waiting") && !selected,
     // Busy rows already fade, and rows that ask for something stay clear.
     syncDimmed: syncing && status === "ready",
   };

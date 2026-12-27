@@ -1,4 +1,5 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
+import { threadWaitMessage } from "../state/threadStatus.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
@@ -36,6 +37,7 @@ import {
   isCommandCompletion,
   providerErrorPresentation,
   liveThoughtLine,
+  nativeWaitLabel,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -298,7 +300,7 @@ type ThreadFeedEntryContent =
       readonly toolIcon?: WorkLogPresentationEntry["toolIcon"];
       /** The group's tool source, so a client can show an icon the provider didn't send. */
       readonly toolSourceKey?: string;
-      readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request";
+      readonly summaryToolIcon?: "browser" | "clock" | "device" | "t3-code" | "pull-request";
       readonly hasFailure: boolean;
       readonly live: boolean;
       readonly shimmer: boolean;
@@ -318,6 +320,7 @@ type ThreadFeedEntryContent =
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       /** Only live turns with agents can toggle their work. */
       readonly workingSince?: string;
+      readonly waiting?: true;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
       readonly id: string;
@@ -334,6 +337,7 @@ type ThreadFeedEntryContent =
       readonly label?: string;
       /** The label says the run waits on its foreground subagents, not a thought preview. */
       readonly waitingOnSubagents?: true;
+      readonly waiting?: true;
       /** Shown instead of "Thinking" while the provider has not started a turn. */
       readonly providerStartingLabel?: string;
       /** The starting provider's driver, whose logo replaces the thinking icon. */
@@ -342,6 +346,8 @@ type ThreadFeedEntryContent =
     };
 
 export interface ThreadFeedLatestRun {
+  readonly blockedOnThreadWait?: boolean;
+  readonly waitUntil?: string | null;
   readonly runId: RunId;
   readonly status: OrchestrationV2RunStatus;
   readonly startedAt: string | null;
@@ -749,6 +755,10 @@ function itemSummary(
   if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
+  if (item.type === "dynamic_tool") {
+    const waitLabel = nativeWaitLabel(item, resolve);
+    if (waitLabel !== null) return waitLabel;
+  }
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
@@ -2072,6 +2082,8 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
       left.startedAt === right.startedAt &&
       left.completedAt === right.completedAt &&
       left.turnEnded === right.turnEnded &&
+      left.blockedOnThreadWait === right.blockedOnThreadWait &&
+      left.waitUntil === right.waitUntil &&
       // The English label stands for its message, which is a new object on every derivation.
       left.providerStartingLabel === right.providerStartingLabel &&
       left.providerStarting?.driver === right.providerStarting?.driver)
@@ -2673,13 +2685,17 @@ export function deriveThreadFeedPresentation(
       : undefined;
   const liveRunId =
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
+  const waitLabel =
+    latestRun?.blockedOnThreadWait && !latestRun.turnEnded
+      ? resolve(threadWaitMessage(latestRun.waitUntil))
+      : null;
   let liveFold =
     !zen &&
     isWorking &&
     activeWorkStartedAt !== null &&
     liveRunId !== null &&
     !compactionCommandRunIds.has(liveRunId)
-      ? liveRunFoldRow(liveRunId, activeWorkStartedAt, resolve)
+      ? liveRunFoldRow(liveRunId, activeWorkStartedAt, waitLabel, resolve)
       : null;
   const agentsByRun = new Map<RunId, ReturnType<typeof mobileAgentRows>>();
   const agentRunByEntry = new Map<string, RunId>();
@@ -2902,24 +2918,30 @@ export function deriveThreadFeedPresentation(
   ) {
     const waitingOn = activeRunId === null ? 0 : runningSubagentsAtRunTail(feed, activeRunId);
     const providerStartingLabel =
-      latestRun?.providerStartingLabelMsg === undefined
-        ? latestRun?.providerStartingLabel
-        : resolve(latestRun.providerStartingLabelMsg);
+      waitLabel !== null
+        ? undefined
+        : latestRun?.providerStartingLabelMsg === undefined
+          ? latestRun?.providerStartingLabel
+          : resolve(latestRun.providerStartingLabelMsg);
     const waitAlreadyShown =
-      waitingOn > 0 &&
-      lastContentRow?.type === "activity-group" &&
-      lastContentRow.runId === activeRunId &&
-      lastContentRow.activities.filter(({ projectedItem }) =>
-        isLiveSubagentTurnItem(projectedItem.item),
-      ).length === waitingOn;
+      (waitLabel !== null && liveFold !== null && waitingOn === 0) ||
+      (waitingOn > 0 &&
+        lastContentRow?.type === "activity-group" &&
+        lastContentRow.runId === activeRunId &&
+        lastContentRow.activities.filter(({ projectedItem }) =>
+          isLiveSubagentTurnItem(projectedItem.item),
+        ).length === waitingOn);
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
-      const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
+      const zenPreview = waitingOn > 0 || waitLabel || !zen ? null : liveAnswerPreview(feed);
       result.push(
         thinkingRow(
           activeWorkStartedAt,
           activeRunId,
-          waitingOn > 0 ? waitingOnSubagentsLabel(waitingOn, resolve) : (zenPreview?.line ?? null),
+          waitingOn > 0
+            ? waitingOnSubagentsLabel(waitingOn, resolve)
+            : (waitLabel ?? zenPreview?.line ?? null),
           waitingOn > 0,
+          waitLabel !== null && waitingOn === 0,
           providerStartingLabel,
           latestRun?.providerStarting?.driver,
           zenPreview?.streamingSource,
@@ -3037,8 +3059,8 @@ function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: 
 
 let cachedLiveRunFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;
 
-function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
-  const label = resolve(msg("Working"));
+function liveRunFoldRow(runId: RunId, startedAt: string, waitLabel: string | null, resolve: M) {
+  const label = waitLabel ?? resolve(msg("Working"));
   if (
     cachedLiveRunFoldRow?.runId !== runId ||
     cachedLiveRunFoldRow.workingSince !== startedAt ||
@@ -3052,6 +3074,7 @@ function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
       label,
       expanded: false,
       workingSince: startedAt,
+      ...(waitLabel === null ? {} : { waiting: true as const }),
     };
   }
   return cachedLiveRunFoldRow;
@@ -3062,6 +3085,7 @@ function thinkingRow(
   runId: RunId | null,
   label: string | null,
   waitingOnSubagents: boolean,
+  waiting: boolean,
   providerStartingLabel: string | undefined,
   providerStartingDriver: string | undefined,
   streamingSource?: ThreadFeedStreamingTextSource,
@@ -3071,6 +3095,7 @@ function thinkingRow(
     cachedThinkingRow.runId !== runId ||
     (cachedThinkingRow.label ?? null) !== label ||
     (cachedThinkingRow.waitingOnSubagents ?? false) !== waitingOnSubagents ||
+    (cachedThinkingRow.waiting ?? false) !== waiting ||
     cachedThinkingRow.providerStartingLabel !== providerStartingLabel ||
     cachedThinkingRow.providerStartingDriver !== providerStartingDriver ||
     cachedThinkingRow.streamingSource?.type !== streamingSource?.type ||
@@ -3083,6 +3108,7 @@ function thinkingRow(
       runId,
       ...(label === null ? {} : { label }),
       ...(waitingOnSubagents ? { waitingOnSubagents: true as const } : {}),
+      ...(waiting ? { waiting: true as const } : {}),
       ...(providerStartingLabel === undefined ? {} : { providerStartingLabel }),
       ...(providerStartingLabel === undefined || providerStartingDriver === undefined
         ? {}
@@ -3388,7 +3414,7 @@ function appendToolGroupRows(
       );
     })(),
     live,
-    shimmer,
+    shimmer: shimmer && summaryToolIcon !== "clock",
   });
   if (!expanded) return;
   result.push({

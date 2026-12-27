@@ -1,5 +1,10 @@
-import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
-import { hasUnseenPermissionDenial, hasUnseenRunFailure } from "./threadSettled.ts";
+import { msg } from "gt-i18n";
+import {
+  resolveThreadConnectionStatus,
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "./models.ts";
+import { hasUnseenPermissionDenial, hasUnseenRunFailure, timeOfDayLabel } from "./threadSettled.ts";
 
 export type ThreadListStatus =
   | "connecting"
@@ -24,6 +29,7 @@ export type ThreadListStatusInput = Pick<
   | "pendingGuestMessageCount"
   | "runtime"
   | "blockedOnThreadWait"
+  | "waitUntil"
   | "connectionPhase"
   | "remoteWorking"
 > & {
@@ -84,6 +90,24 @@ export function resolveThreadRequest(thread: ThreadListStatusInput) {
     return "request";
   }
   return null;
+}
+
+export function threadWaitMessage(waitUntil: string | null | undefined) {
+  const ms = Date.parse(waitUntil ?? "");
+  if (!Number.isFinite(ms)) return msg("Waiting");
+  const time = timeOfDayLabel(ms);
+  return msg`Waiting until ${{ time }}`;
+}
+
+/** Only idle background waits count from the last completion, not a live turn's timer. */
+export function threadStatusTimerStart(
+  status: ThreadListStatus,
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime">,
+) {
+  if (status === "preparing" || status === "working") return resolveThreadWorkingStartedAt(thread);
+  return status === "waiting" && thread.runtime?.status === "idle"
+    ? (thread.latestRun?.completedAt ?? null)
+    : null;
 }
 
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {

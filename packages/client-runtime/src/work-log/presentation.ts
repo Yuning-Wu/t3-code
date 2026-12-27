@@ -25,6 +25,8 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
+import { nativeWaitKind } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -409,6 +411,35 @@ export function commandlessCommandLabel(
     : null;
 }
 
+export function nativeWaitLabel(
+  item: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+  resolve: M,
+  status?: WorkLogToolLifecycleStatus,
+) {
+  const kind = nativeWaitKind(item.toolName);
+  if (kind === null) return null;
+  switch (status ?? item.status) {
+    case "failed":
+      return resolve(msg("Wait failed"));
+    case "interrupted":
+    case "cancelled":
+    case "stopped":
+    case "declined":
+      return resolve(msg("Stopped waiting"));
+    case "completed": {
+      if (!item.startedAt || !item.completedAt) return resolve(msg("Wait ended"));
+      // A message can wake the turn well before the requested duration.
+      const elapsed = item.completedAt.epochMilliseconds - item.startedAt.epochMilliseconds;
+      const duration = formatWholeSecondsDuration(elapsed, resolve);
+      return resolve(msg`Waited for ${{ duration }}`);
+    }
+    default:
+      return kind === "timer"
+        ? resolve(msg("Waiting for timer"))
+        : resolve(msg("Waiting for agents"));
+  }
+}
+
 export function resolveWorkEntryToolPresentation(
   entry: Pick<
     WorkLogPresentationEntry,
@@ -417,13 +448,20 @@ export function resolveWorkEntryToolPresentation(
   fallbackStatus?: "inProgress" | "completed",
   resolve: M = mSource,
 ) {
+  const item = entry.structuredPayload;
+  const status = entry.toolLifecycleStatus ?? fallbackStatus;
+  if (item?.type === "dynamic_tool") {
+    const displayName = nativeWaitLabel(item, resolve, status);
+    if (displayName !== null) {
+      return { displayName, icon: "clock" as const, action: undefined };
+    }
+  }
   const definition = resolveT3McpToolDefinition(
     workEntryToolName(entry),
     workEntryToolInput(entry),
   );
   const output = workEntryToolOutput(entry);
   const failed = definition !== null && t3ToolResultIndicatesFailure(output);
-  const status = entry.toolLifecycleStatus ?? fallbackStatus;
   return resolveT3McpToolPresentation(
     definition,
     failed ? "failed" : status,

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderThreadId, RunId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkHoldsQueue,
-  deriveBlockedOnThreadWait,
+  deriveThreadWait,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
   monitorHoldsWakeCompletion,
@@ -718,99 +719,60 @@ describe("deriveRunningSubagentCount", () => {
   });
 });
 
-describe("deriveBlockedOnThreadWait", () => {
-  const activeRun = { id: "run-1" as never, status: "running" as const };
+describe("deriveThreadWait", () => {
+  const activeRun = { id: RunId.make("run-1"), status: "running" } as const;
+  const tool = {
+    runId: activeRun.id,
+    type: "dynamic_tool",
+    status: "running",
+    startedAt: DateTime.makeUnsafe("2026-12-27T15:36:03.025Z"),
+  } as const;
+  const wait = (...turnItems: Parameters<typeof deriveThreadWait>[0]["turnItems"]) =>
+    deriveThreadWait({ activeRun, turnItems });
+  const awake = { blockedOnThreadWait: false, waitUntil: null };
+  const waiting = { blockedOnThreadWait: true, waitUntil: null };
 
-  it("detects t3_thread_wait and synchronous delegate_task through ACP tool_call proxies", () => {
+  it("detects thread waits and synchronous delegation through ACP tool_call proxies", () => {
     expect(
-      deriveBlockedOnThreadWait({
-        activeRun,
-        turnItems: [
-          {
-            id: "wait-proxy" as never,
-            runId: "run-1" as never,
-            type: "dynamic_tool",
-            status: "running",
-            toolName: "mcp_t3-code_tool_call",
-            input: { name: "t3_thread_wait", arguments: { threadId: "thread-2" } },
-          } as never,
-        ],
+      wait({
+        ...tool,
+        toolName: "mcp_t3-code_tool_call",
+        input: { name: "t3_thread_wait", arguments: { threadId: "thread-2" } },
       }),
-    ).toBe(true);
-
-    expect(
-      deriveBlockedOnThreadWait({
-        activeRun,
-        turnItems: [
-          {
-            id: "delegate-wait-proxy" as never,
-            runId: "run-1" as never,
-            type: "dynamic_tool",
-            status: "running",
-            toolName: "tool_call",
-            input: { name: "delegate_task", arguments: { task: "audit", mode: "wait" } },
-          } as never,
-        ],
-      }),
-    ).toBe(true);
-
-    expect(
-      deriveBlockedOnThreadWait({
-        activeRun,
-        turnItems: [
-          {
-            id: "delegate-async-proxy" as never,
-            runId: "run-1" as never,
-            type: "dynamic_tool",
-            status: "running",
-            toolName: "tool_call",
-            input: { name: "delegate_task", arguments: { task: "audit", mode: "async" } },
-          } as never,
-        ],
-      }),
-    ).toBe(false);
+    ).toEqual(waiting);
+    const delegate = (mode: string) =>
+      wait({
+        ...tool,
+        toolName: "tool_call",
+        input: { name: "delegate_task", arguments: { task: "audit", mode } },
+      });
+    expect(delegate("wait")).toEqual(waiting);
+    expect(delegate("async")).toEqual(awake);
+    expect(wait({ ...tool, toolName: "t3-code.preview_wait_for", input: {} })).toEqual(waiting);
   });
 
-  it("detects schedule timers and provider-native subagents unless foreground work is also running", () => {
-    expect(
-      deriveBlockedOnThreadWait({
-        activeRun,
-        turnItems: [
-          {
-            id: "timer-1" as never,
-            runId: "run-1" as never,
-            type: "dynamic_tool",
-            status: "running",
-            toolName: "schedule",
-            input: { DurationSeconds: 30, Prompt: "wake" },
-          } as never,
-        ],
-      }),
-    ).toBe(true);
+  it("uses the provider clock, dropping the deadline on wake, a different run or concurrent work", () => {
+    const timer = { ...tool, toolName: "clock.sleep", input: { duration_ms: 29_939_000 } };
+    expect(wait(timer)).toEqual({ ...waiting, waitUntil: "2026-12-27T23:55:02.025Z" });
+    expect(wait({ ...timer, status: "completed" })).toEqual(awake);
+    expect(wait({ ...timer, runId: RunId.make("earlier") })).toEqual(awake);
+    expect(wait({ ...tool, type: "command_execution" }, timer)).toEqual(awake);
+    expect(wait({ ...timer, input: {} })).toEqual(waiting);
+    expect(wait({ ...timer, input: { duration_ms: Number.MAX_VALUE } })).toEqual(waiting);
+    const schedule = {
+      ...tool,
+      toolName: "schedule",
+      input: { DurationSeconds: 30, Prompt: "wake" },
+    };
+    expect(wait(schedule, timer)).toEqual({ ...waiting, waitUntil: "2026-12-27T15:36:33.025Z" });
+  });
 
-    const nativeSubagent = {
-      id: "sub-native" as never,
-      runId: "run-1" as never,
-      type: "subagent" as const,
-      status: "running" as const,
-      origin: "provider_native" as const,
-    } as never;
-    expect(deriveBlockedOnThreadWait({ activeRun, turnItems: [nativeSubagent] })).toBe(true);
-
-    expect(
-      deriveBlockedOnThreadWait({
-        activeRun,
-        turnItems: [
-          nativeSubagent,
-          {
-            id: "cmd-1" as never,
-            runId: "run-1" as never,
-            type: "command_execution",
-            status: "running",
-            title: "vp test",
-          } as never,
-        ],
-      }),
-    ).toBe(false);
+  it("detects native agent waits unless foreground work is also running", () => {
+    for (const toolName of ["collaboration.wait_agent", "Wait for swarm board"]) {
+      expect(wait({ ...tool, toolName, input: {} })).toEqual(waiting);
+    }
+    const nativeSubagent = { ...tool, type: "subagent", origin: "provider_native" } as const;
+    expect(wait(nativeSubagent)).toEqual(waiting);
+    expect(wait(nativeSubagent, { ...tool, type: "command_execution" })).toEqual(awake);
   });
 });

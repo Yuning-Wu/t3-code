@@ -484,6 +484,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
                         ...shellState,
                         pinnedAt: now,
                         blockedOnThreadWait: true,
+                        waitUntil: "2026-12-27T23:55:02.025Z",
                         pendingBackgroundTasks,
                       }
                     : null,
@@ -504,6 +505,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(result.recentRuns.map((run) => run.ordinal)).toEqual([2]);
           expect(result.thread.pinned).toBe(true);
           expect(result.thread.blockedOnThreadWait).toBe(true);
+          expect(result.thread.waitUntil).toBe("2026-12-27T23:55:02.025Z");
           const encoded = yield* encodeThreadRead(result);
           expect(encoded.thread.pendingBackgroundTasks).toEqual([
             { taskId: "task-subagent", runId: earlierRunId, kind: "subagent", childThreadId },

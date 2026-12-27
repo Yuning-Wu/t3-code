@@ -61,6 +61,19 @@ describe("subagent shell events", () => {
     expect(
       shouldPublishShellApplicationEvent(stored("child", "turn-item.updated"), subagents),
     ).toBe(false);
+    const toolEvent = (toolName: string) =>
+      ({
+        event: {
+          threadId: "child",
+          type: "turn-item.updated",
+          payload: { type: "dynamic_tool", toolName },
+        },
+      }) as ApplicationStoredEvent;
+    expect(shouldPublishShellApplicationEvent(toolEvent("clock.sleep"), subagents)).toBe(true);
+    expect(shouldPublishShellApplicationEvent(toolEvent("t3-code.t3_thread_wait"), subagents)).toBe(
+      true,
+    );
+    expect(shouldPublishShellApplicationEvent(toolEvent("Read"), subagents)).toBe(false);
     for (const itemType of ["secret_request", "link_request", "user_message"]) {
       expect(
         shouldPublishShellApplicationEvent(
@@ -974,6 +987,7 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
     activityRunStartedAt: null,
     activityRunStatus: null,
     blockedOnThreadWait: false,
+    waitUntil: null,
     status: "running",
     lastError: null,
     lastErrorClass: null,
@@ -1026,6 +1040,12 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
 
     const withOrderKey = fullShell("a", { activeOrderKey: "a0" });
     expect(diffThreadShell(withOrderKey, base)).toBeNull();
+
+    const timer = fullShell("a", {
+      blockedOnThreadWait: true,
+      waitUntil: "2026-12-27T23:55:02.025Z",
+    });
+    expect(diffThreadShell(timer, base)).toEqual({ blockedOnThreadWait: false, waitUntil: null });
 
     const manyChanges = fullShell("a", {
       title: "New",

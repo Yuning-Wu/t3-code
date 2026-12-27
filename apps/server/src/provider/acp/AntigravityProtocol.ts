@@ -67,7 +67,7 @@ const decodeSingleAnswer = Schema.decodeUnknownOption(
 const decodeToolCallContent = Schema.decodeUnknownOption(AcpWireSchema.ToolCallContent);
 
 // agy keeps its own `schedule` call in progress until the wake fires, then replies by itself.
-const ANTIGRAVITY_SCHEDULE_TITLES = new Set(["Run schedule", "Running schedule"]);
+const ANTIGRAVITY_SCHEDULE_TITLES = new Set(["schedule", "Run schedule", "Running schedule"]);
 
 /**
  * The agent goes on running a command or a scheduled wake after its prompt ends, and replies by
@@ -1215,7 +1215,13 @@ export function normalizeAntigravityToolCall(
     ...(kind !== undefined ? { kind } : {}),
     ...(command !== undefined ? { command } : {}),
     ...(approvalCommand !== undefined ? { approvalCommand } : {}),
-    ...(toolCall.title !== undefined ? { title: boundText(toolCall.title) } : {}),
+    ...(toolCall.title !== undefined
+      ? {
+          title: ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)
+            ? "schedule"
+            : boundText(toolCall.title),
+        }
+      : {}),
     ...(command !== undefined
       ? { detail: command }
       : toolCall.detail !== undefined

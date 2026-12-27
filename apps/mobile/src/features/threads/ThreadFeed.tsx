@@ -2085,9 +2085,10 @@ function compactionLabel(
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
   startedAt: string;
+  waitLabel?: string | undefined;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
+  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(!props.waitLabel));
   const gt = useGT();
   const messages = useMessages();
   return (
@@ -2096,9 +2097,10 @@ function RunFoldWorking(props: {
       numberOfLines={1}
       className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
     >
-      {gt`Working for ${{
-        duration: formatWholeSecondsDuration(nowMs - Date.parse(props.startedAt), messages),
-      }}`}
+      {props.waitLabel ??
+        gt`Working for ${{
+          duration: formatWholeSecondsDuration(nowMs - Date.parse(props.startedAt), messages),
+        }}`}
     </Text>
   );
 }
@@ -2166,6 +2168,7 @@ function RunFoldButton({
           <RunFoldWorking
             environmentId={environmentId}
             startedAt={entry.workingSince}
+            waitLabel={entry.waiting ? entry.label : undefined}
             rowSizing={rowSizing}
           />
         ) : (
@@ -2472,6 +2475,7 @@ function renderFeedEntry(
             <RunFoldWorking
               environmentId={props.environmentId}
               startedAt={entry.workingSince}
+              waitLabel={entry.waiting ? entry.label : undefined}
               rowSizing={props.workRowSizing}
             />
           </View>
@@ -2519,6 +2523,7 @@ function renderFeedEntry(
         iconSubtleColor={iconSubtleColor}
         label={entry.label}
         waitingOnSubagents={entry.waitingOnSubagents}
+        waiting={entry.waiting}
         providerStartingLabel={entry.providerStartingLabel}
         providerStartingDriver={entry.providerStartingDriver}
         streamingSource={entry.streamingSource}

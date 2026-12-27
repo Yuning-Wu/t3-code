@@ -101,6 +101,8 @@ export interface EnvironmentThreadOutline {
 export interface ThreadRunSummary {
   readonly runId: RunId;
   readonly status: OrchestrationV2RunStatus;
+  readonly blockedOnThreadWait?: boolean;
+  readonly waitUntil?: string | null;
   readonly requestedAt: string | null;
   readonly startedAt: string | null;
   readonly completedAt: string | null;
@@ -232,6 +234,7 @@ export interface EnvironmentThreadShell {
   readonly latestRun: ThreadRunSummary | null;
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
+  readonly waitUntil?: string | null;
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
   readonly hasPendingApprovals: boolean;
@@ -424,6 +427,7 @@ export function presentThreadShell(
     latestRun,
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
+    ...(thread.waitUntil == null ? {} : { waitUntil: thread.waitUntil }),
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
     ...(thread.latestUserAuthoredMessageAt === undefined
       ? {}

@@ -19,6 +19,7 @@ import {
   isOlderSettledThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
+import { resolveWaitDynamicTool } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
@@ -674,6 +675,9 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   if (isNonShellThreadEvent(event)) return true;
   switch (event.type) {
     case "turn-item.updated":
+      if (event.payload.type === "dynamic_tool") {
+        return resolveWaitDynamicTool(event.payload.toolName, event.payload.input) === null;
+      }
       return !turnItemCanChangeUserWait(event.payload);
     case "message.updated":
       return true;

@@ -249,7 +249,7 @@ export interface SnoozePresetOptions {
 
 // toLocaleTimeString builds a new ICU formatter per call, which is slow on Hermes.
 let timeOfDayFormat: Intl.DateTimeFormat | undefined;
-function snoozeTimeOfDayLabel(date: Date): string {
+export function timeOfDayLabel(date: Date | number): string {
   timeOfDayFormat ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   return timeOfDayFormat.format(date);
 }
@@ -361,7 +361,7 @@ function nextSnoozeOccurrence(wake: Date, now: Date): Date {
 export function resolveSnoozePreset(
   setting: SnoozePresetSetting,
   now: Date,
-  formatTime: (date: Date) => string = snoozeTimeOfDayLabel,
+  formatTime: (date: Date) => string = timeOfDayLabel,
   resolve: M = mSource,
   locale?: string,
 ): SnoozePreset | null {

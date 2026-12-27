@@ -8,6 +8,8 @@ import {
   isOrchestrationV2WorkActive,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -47,35 +49,69 @@ export function turnItemUpdateCanEndBackgroundWork(
 
 const T3_TOOL_CALL_PROXY_PATTERN = /^(?:(?:mcp[-_]{1,2})?t3[-_ ]?code(?:__|[-_.:/ ]))?tool_call$/iu;
 
-function resolveWaitDynamicTool(
-  toolName: string | null,
-  input: unknown,
-): { readonly tool: string | null; readonly input: unknown; readonly rawName: string } {
-  if (toolName === null) {
-    return { tool: null, input, rawName: "" };
+type ItemFields = "type" | "runId" | "status";
+type WaitItem =
+  | Pick<
+      Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+      ItemFields | "toolName" | "input" | "startedAt"
+    >
+  | Pick<Extract<OrchestrationV2TurnItem, { type: "subagent" }>, ItemFields | "origin">
+  | Pick<Exclude<OrchestrationV2TurnItem, { type: "dynamic_tool" | "subagent" }>, ItemFields>;
+
+const NOT_WAITING = { blockedOnThreadWait: false, waitUntil: null } as const;
+
+export function nativeWaitKind(tool: string | null) {
+  switch (tool) {
+    case "clock.sleep":
+    case "schedule":
+      return "timer";
+    case "collaboration.wait_agent":
+    case "swarm_wait":
+    case "Wait for swarm board":
+      return "agents";
+    default:
+      return null;
   }
-  if (
-    T3_TOOL_CALL_PROXY_PATTERN.test(toolName) &&
-    Predicate.isObject(input) &&
-    typeof Reflect.get(input, "name") === "string"
-  ) {
-    const innerName = String(Reflect.get(input, "name"));
-    return {
-      tool: resolveT3McpToolId(innerName),
-      input: Reflect.get(input, "arguments"),
-      rawName: innerName,
-    };
-  }
-  return { tool: resolveT3McpToolId(toolName), input, rawName: toolName };
 }
 
-export function deriveBlockedOnThreadWait(input: {
+/** Also used by the shell stream, which skips ordinary updates to child transcripts. */
+export function resolveWaitDynamicTool(toolName: string | null, input: unknown) {
+  if (toolName === null) return null;
+  const proxy = T3_TOOL_CALL_PROXY_PATTERN.test(toolName) && Predicate.isObject(input);
+  const name = proxy ? Reflect.get(input, "name") : toolName;
+  if (typeof name !== "string") return null;
+  const args = proxy ? Reflect.get(input, "arguments") : input;
+  const kind = nativeWaitKind(name);
+  if (kind !== null) return { kind, name, args };
+  const tool = resolveT3McpToolId(name);
+  if (
+    tool === "t3_thread_wait" ||
+    tool === "preview_wait_for" ||
+    (tool === "delegate_task" && Predicate.isObject(args) && Reflect.get(args, "mode") === "wait")
+  )
+    return { kind: "tool" as const, name, args };
+  return null;
+}
+
+function timerDeadline(tool: string, input: unknown, startedAt: DateTime.Utc | null) {
+  if (startedAt == null || !Predicate.isObject(input)) return null;
+  const value = Reflect.get(input, tool === "clock.sleep" ? "duration_ms" : "DurationSeconds");
+  if (typeof value !== "number" || value <= 0) return null;
+  const ms = startedAt.epochMilliseconds + value * (tool === "clock.sleep" ? 1 : 1_000);
+  return Option.getOrNull(DateTime.make(ms));
+}
+
+// A wait is still an interruptible run. Never hide concurrent foreground work
+// behind it, or infer a wake from a wall clock, a command string or an idle gap.
+export function deriveThreadWait(input: {
   readonly activeRun: Pick<OrchestrationV2Run, "id" | "status"> | null;
-  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
-}): boolean {
-  if (input.activeRun?.status !== "running") return false;
+  readonly turnItems: ReadonlyArray<WaitItem>;
+}): { readonly blockedOnThreadWait: boolean; readonly waitUntil: string | null } {
+  if (input.activeRun?.status !== "running") return NOT_WAITING;
   let hasWait = false;
-  for (const item of input.turnItems) {
+  let wakeAt: DateTime.Utc | null = null;
+  for (let i = input.turnItems.length - 1; i >= 0; i--) {
+    const item = input.turnItems[i]!;
     if (
       item.runId !== input.activeRun.id ||
       !EXECUTION_TURN_ITEM_TYPES.has(item.type) ||
@@ -89,22 +125,22 @@ export function deriveBlockedOnThreadWait(input: {
       hasWait = true;
       continue;
     }
-    if (item.type !== "dynamic_tool") return false;
-    const resolved = resolveWaitDynamicTool(item.toolName, item.input);
-    if (
-      resolved.tool !== "t3_thread_wait" &&
-      resolved.rawName !== "schedule" &&
-      !(
-        resolved.tool === "delegate_task" &&
-        Predicate.isObject(resolved.input) &&
-        Reflect.get(resolved.input, "mode") === "wait"
-      )
-    ) {
-      return false;
+    if (item.type !== "dynamic_tool") return NOT_WAITING;
+    const wait = resolveWaitDynamicTool(item.toolName, item.input);
+    if (wait === null) return NOT_WAITING;
+    if (wait.kind === "timer") {
+      const deadline = timerDeadline(wait.name, wait.args, item.startedAt);
+      if (deadline !== null && (wakeAt === null || DateTime.isLessThan(deadline, wakeAt)))
+        wakeAt = deadline;
     }
     hasWait = true;
   }
-  return hasWait;
+  return hasWait
+    ? {
+        blockedOnThreadWait: true,
+        waitUntil: wakeAt === null ? null : DateTime.formatIso(wakeAt),
+      }
+    : NOT_WAITING;
 }
 
 /** A provider instance's background subagent outlives its run and still calls tools. */

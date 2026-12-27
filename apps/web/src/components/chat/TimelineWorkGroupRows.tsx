@@ -69,6 +69,8 @@ import {
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
@@ -399,6 +401,21 @@ export function WorkDisclosure({
   );
 }
 
+function TimerWaitLabel({ until }: { until: string }) {
+  const { timestampFormat } = use(TimelineRowCtx);
+  const m = useMessages();
+  const gt = useGT();
+  const minute = useNowMinute();
+  const time = formatUpcomingTimestamp(
+    until,
+    timestampFormat,
+    Date.parse(`${minute}:00.000Z`),
+    undefined,
+    m,
+  );
+  return <time dateTime={until}>{gt`Waiting until ${{ time }}`}</time>;
+}
+
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const { onToggleWorkGroup } = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
@@ -409,6 +426,10 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <T>Setting up worktree…</T>
   ) : compacting ? (
     <CompactingLabel createdAt={row.createdAt} />
+  ) : row.waitUntil ? (
+    <TimerWaitLabel until={row.waitUntil} />
+  ) : row.waitUntil === null ? (
+    <T>Waiting</T>
   ) : row.createdAt ? (
     <T>
       Working for <WorkingTimer createdAt={row.createdAt} />
@@ -576,7 +597,7 @@ function LiveActivityRow({
   active?: boolean;
   shimmer?: boolean;
 }) {
-  const animated = active && !failed;
+  const animated = active && !failed && iconName !== "clock";
   const showShimmer = animated && shimmer;
   return (
     <div

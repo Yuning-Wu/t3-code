@@ -6553,6 +6553,32 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
+                const sleep = { type: "sleep", id: "timer", durationMs: 29_939_000 } as const;
+                for (const phase of ["started", "completed"] as const) {
+                  yield* controller.emitItem({ phase, threadId, turnId, item: sleep });
+                }
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: { ...sleep, id: "orphan-timer" },
+                });
+                for (const phase of ["started", "completed"] as const) {
+                  yield* controller.emitItem({
+                    phase,
+                    threadId,
+                    turnId,
+                    item: {
+                      type: "collabAgentToolCall",
+                      tool: "wait",
+                      id: "native-wait",
+                      status: phase === "started" ? "inProgress" : "interrupted",
+                      senderThreadId: threadId,
+                      receiverThreadIds: [],
+                      agentsStates: {},
+                    },
+                  });
+                }
                 yield* controller.emitItem({
                   phase: "started",
                   threadId,
@@ -6614,6 +6640,14 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                         phase: "completed",
                         threadId,
                         turnId,
+                        item: { ...sleep, id: "orphan-timer" },
+                      }),
+                    ),
+                    Effect.andThen(
+                      controller.emitItem({
+                        phase: "completed",
+                        threadId,
+                        turnId,
                         item: {
                           type: "dynamicToolCall",
                           id: "persistent-monitor",
@@ -6641,6 +6675,15 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                 : [],
             );
         assert.deepEqual(statusesFor("completed-wait"), ["running", "completed"]);
+        assert.deepEqual(statusesFor("timer"), ["running", "completed"]);
+        assert.deepEqual(statusesFor("orphan-timer"), ["running", "cancelled"]);
+        assert.deepEqual(statusesFor("native-wait"), ["running", "interrupted"]);
+        assert.deepInclude(
+          harness
+            .eventsOf("turn_item.updated")
+            .find((event) => event.turnItem.nativeItemRef?.nativeId === "timer")?.turnItem,
+          { toolName: "clock.sleep", input: { duration_ms: 29_939_000 } },
+        );
         assert.deepEqual(statusesFor("orphan-wait"), ["running", "cancelled"]);
         assert.deepEqual(statusesFor("persistent-monitor"), ["running"]);
         assert.isTrue(yield* hasPendingBackgroundWork);
@@ -6653,6 +6696,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
             e.turnItem.nativeItemRef?.nativeId === "persistent-monitor" &&
             e.turnItem.status === "completed",
         );
+        assert.deepEqual(statusesFor("orphan-timer"), ["running", "cancelled"]);
         assert.isFalse(yield* hasPendingBackgroundWork);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

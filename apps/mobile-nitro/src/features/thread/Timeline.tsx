@@ -234,6 +234,7 @@ const ACTIVITY_SYMBOL: Record<ThreadFeedActivity["icon"], string> = {
 
 const SUMMARY_TOOL_SYMBOL = {
   browser: "safari",
+  clock: "clock",
   device: "iphone",
   "pull-request": "arrow.triangle.pull",
   "t3-code": "sparkles",
@@ -1099,25 +1100,26 @@ const RunFold = memo(function RunFold(props: {
           );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
-  const nowMs = useSecondClock(working);
+  const nowMs = useSecondClock(working && !entry.waiting);
   const hasDeferredWork = (entry.deferredWorkItemIds?.length ?? 0) > 0;
   const error =
     !working && hasDeferredWork && props.foldLoadFailed === true
       ? m(msg("Couldn't load work. Tap to retry."))
       : null;
   const loading = !working && entry.expanded && hasDeferredWork && error === null;
-  const label = working
-    ? m(
-        msg`Working for ${{
-          duration: formatWholeSecondsDuration(
-            toServerClock(threadRef.environmentId, nowMs) - Date.parse(workingSince),
-            m,
-          ),
-        }}`,
-      )
-    : error === null
-      ? entry.label
-      : `${entry.label} · ${error}`;
+  const label =
+    working && !entry.waiting
+      ? m(
+          msg`Working for ${{
+            duration: formatWholeSecondsDuration(
+              toServerClock(threadRef.environmentId, nowMs) - Date.parse(workingSince),
+              m,
+            ),
+          }}`,
+        )
+      : error === null
+        ? entry.label
+        : `${entry.label} · ${error}`;
   return (
     <View layout={RUN_FOLD_OUTER}>
       <View layout={RUN_FOLD_ROW}>
@@ -1274,9 +1276,9 @@ const ThinkingRow = memo(function ThinkingRow(props: {
       }}
     >
       <ShimmerWorkContent
-        active
+        active={!props.entry.waiting}
         label={label}
-        icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
+        icon={props.entry.waiting ? "clock" : props.entry.waitingOnSubagents ? "robot" : "brain"}
       />
     </View>
   );
@@ -1738,7 +1740,7 @@ const WorkRow = memo(function WorkRow(props: {
       layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
     >
       {row.live && !expanded ? (
-        <ShimmerWorkContent active label={label} icon={icon} iconSlot />
+        <ShimmerWorkContent active={icon !== "clock"} label={label} icon={icon} iconSlot />
       ) : (
         <>
           <View layout={ICON_SLOT}>

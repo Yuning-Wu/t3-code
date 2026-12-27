@@ -559,7 +559,13 @@ function maxIsoTimestamp(a: string | null, b: string | null): string | null {
 
 export type TimelineLatestRun = Pick<
   ThreadRunSummary,
-  "runId" | "status" | "startedAt" | "completedAt" | "turnEnded"
+  | "runId"
+  | "status"
+  | "startedAt"
+  | "completedAt"
+  | "turnEnded"
+  | "blockedOnThreadWait"
+  | "waitUntil"
 >;
 
 const INLINE_AGENT_LIMIT = 3;
@@ -633,6 +639,8 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "working";
+      /** Missing while working; null for a wait with no known wake time. */
+      waitUntil?: string | null;
       agents?: TurnAgents & { groupId: string; expanded: boolean };
       id: string;
       createdAt: string | null;
@@ -2420,11 +2428,13 @@ export function deriveMessagesTimelineRows(
     compactionOnlyRunFinished ||
     zenAnswerLanded ||
     (runningCompactionRunId !== null && activeCompactionRunId === null);
+  const waiting = input.latestRun?.blockedOnThreadWait && !input.latestRun.turnEnded;
   const appendWorkingRow = () => {
     if (workingRowSuppressed) return;
     nextRows.push({
       kind: "working",
       id: "working-indicator-row",
+      ...(waiting ? { waitUntil: input.latestRun?.waitUntil ?? null } : {}),
       ...(workingAgents ? { agents: workingAgents } : {}),
       createdAt:
         (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
@@ -3039,12 +3049,16 @@ export function deriveMessagesTimelineRows(
               withoutSubagentDelegationRows(input.timelineEntries),
               unsettledRunId,
             );
-      nextRows.push({
-        kind: "thinking",
-        id: LIVE_ACTIVITY_ROW_ID,
-        createdAt: input.activeTurnStartedAt ?? null,
-        ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn, resolve) } : {}),
-      });
+      // The header already shows the wait. In Zen, don't replace a hidden timer
+      // with a second "Thinking" or "Starting" indicator.
+      if (!waiting || waitingOn > 0) {
+        nextRows.push({
+          kind: "thinking",
+          id: LIVE_ACTIVITY_ROW_ID,
+          createdAt: input.activeTurnStartedAt ?? null,
+          ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn, resolve) } : {}),
+        });
+      }
     }
   }
 
@@ -3424,6 +3438,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "working":
       return (
         a.createdAt === (b as typeof a).createdAt &&
+        a.waitUntil === (b as typeof a).waitUntil &&
         a.compacting === (b as typeof a).compacting &&
         shallow(a.agents, (b as typeof a).agents)
       );

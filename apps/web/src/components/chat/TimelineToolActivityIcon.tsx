@@ -10,6 +10,7 @@ import {
   BrainIcon,
   CheckIcon,
   CircleAlertIcon,
+  ClockIcon,
   EyeIcon,
   GlobeIcon,
   ListTodoIcon,
@@ -247,6 +248,8 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <TerminalIcon className={className} aria-hidden />;
     case "wrench":
       return <WrenchIcon className={className} aria-hidden />;
+    case "clock":
+      return <ClockIcon className={className} aria-hidden />;
     case "x":
       return <XIcon className={className} aria-hidden />;
     case "zap":

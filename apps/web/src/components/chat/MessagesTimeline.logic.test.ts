@@ -2281,6 +2281,23 @@ describe("streaming v2 row projection", () => {
     return { ...source, timelineInput, timeline, input };
   }
 
+  it("updates the stable header on timer start and early wake, even with tools hidden", () => {
+    const { input, time } = fixture();
+    const live = { ...input, toolCallVisibility: "zen" as const, timelineEntries: [] };
+    const initial = deriveMessagesTimelineRowsWithState(live);
+    const waiting = deriveMessagesTimelineRowsWithState(
+      {
+        ...live,
+        latestRun: { ...live.latestRun, blockedOnThreadWait: true, waitUntil: time(55) },
+      },
+      initial,
+    );
+    expect(waiting.rows).toMatchObject([{ kind: "working", waitUntil: time(55) }]);
+    const resumed = deriveMessagesTimelineRowsWithState(live, waiting);
+    expect(resumed.rows).toEqual(initial.rows);
+    expect(resumed.rows.map((row) => row.kind)).toEqual(["working", "thinking"]);
+  });
+
   function updateText(items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>, text: string) {
     return items.map((row) =>
       row.item.type === "assistant_message" && row.item.streaming
