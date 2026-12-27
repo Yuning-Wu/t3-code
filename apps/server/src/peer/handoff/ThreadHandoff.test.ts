@@ -2170,11 +2170,15 @@ it.live("a move accepted while startup recovery runs departs when its turn ends"
         projection.runs.every((run) => run.checkpointId != null),
       );
       yield* Deferred.succeed(sweepResumes, undefined);
-      yield* until(
+      const { thread } = yield* until(
         a.orchestrator,
         threadId,
         (projection) => projection.thread.handoff?.state === "departed",
       );
+      const moved = thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("not departed");
+      yield* until(b.orchestrator, moved.threadId, movedTurnsSettled);
+      expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
