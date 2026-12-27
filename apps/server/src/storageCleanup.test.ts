@@ -1244,7 +1244,7 @@ const submoduleCleanupFixture = () =>
   });
 
 // Windows chmod cannot prevent directory deletion. An open process cwd does.
-const blockGitMetadataRemoval = Effect.fnUntraced(function* (stuck: string) {
+const blockDirectoryRemoval = Effect.fnUntraced(function* (stuck: string) {
   const paths = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   if (paths.sep === "\\") {
@@ -1379,7 +1379,7 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       const stuck = `${adminDir}/scratch`;
       yield* fs.makeDirectory(stuck);
       yield* fs.writeFileString(`${stuck}/f`, "x\n");
-      const release = yield* blockGitMetadataRemoval(stuck);
+      const release = yield* blockDirectoryRemoval(stuck);
       const second = yield* service.runNow;
 
       expect(second.entries.filter((entry) => entry.path?.startsWith(root))).toEqual(
@@ -4417,6 +4417,7 @@ describe("worktrees kept for local changes", () => {
         let onWalk: Effect.Effect<unknown> = Effect.void;
         const fixture = yield* installedFixture(() => onWalk);
         const { service, fs, repo, worktree, command } = fixture;
+        let unlock: Effect.Effect<unknown> = Effect.void;
         const readOnly = `${worktree}/packages/a/node_modules`;
         if (protection === "a terminal opens during the walk")
           onWalk = fixture.openTerminal({ cwd: worktree, worktreePath: null });
@@ -4428,11 +4429,17 @@ describe("worktrees kept for local changes", () => {
           onWalk = fs
             .writeFileString(`${worktree}/node_modules/.git`, "gitdir: elsewhere\n")
             .pipe(Effect.ignore);
-        else yield* fs.chmod(readOnly, 0o555);
+        else {
+          // Cleanup first renames each entry inside the install. On Windows,
+          // hold a child open so that rename fails before anything is deleted.
+          const paths = yield* Path.Path;
+          const blocked = paths.sep === "\\" ? paths.join(readOnly, "in-use") : readOnly;
+          if (blocked !== readOnly) yield* fs.makeDirectory(blocked);
+          const release = yield* blockDirectoryRemoval(blocked);
+          unlock = release.pipe(Effect.ignore);
+        }
 
-        const report = yield* service.runNow.pipe(
-          Effect.ensuring(fs.chmod(readOnly, 0o755).pipe(Effect.ignore)),
-        );
+        const report = yield* service.runNow.pipe(Effect.ensuring(unlock));
 
         expect(report.entries[0]?.reason.toLowerCase()).toContain(reason);
         const files = ["node_modules/big.bin", "target/big.bin"];
