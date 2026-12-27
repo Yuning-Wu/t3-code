@@ -1695,15 +1695,27 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             }
           });
 
-          const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
+          const configBaseDir = path.join(homeDir, ".t3");
+          const scratchRoot = path.join(configBaseDir, "scratch");
+          const scan = runScan({ claudeHomePath, codexHomePath, configBaseDir }).pipe(
             Effect.provideService(HostProcess.HomeDirectory, homeDir),
           );
-          expect(result.candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual(
-            [{ path: projectDir, threadCount: 1 }],
-          );
-          expect(result.candidates[0]?.lastActiveAt).toBe(
-            DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000)),
-          );
+          const result = yield* scan;
+          // The fork keeps unassigned chats under No project, separate from assigned chats.
+          expect(result.candidates).toHaveLength(2);
+          expect(
+            result.candidates.find((candidate) => candidate.path === projectDir),
+          ).toMatchObject({
+            threadCount: 1,
+            lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000)),
+          });
+          expect(
+            result.candidates.find((candidate) => candidate.path === scratchRoot),
+          ).toMatchObject({
+            noProject: true,
+            threadCount: 1,
+            lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000 + 1)),
+          });
 
           if (globalState.endsWith(".sqlite")) {
             // A store that exists but cannot be read must not bring the stale JSON file back.
@@ -1715,10 +1727,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               }),
               (db) => Effect.sync(() => db.close()),
             );
-            const lockedResult = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
-              Effect.provideService(HostProcess.HomeDirectory, homeDir),
-            );
-            expect(lockedResult.candidates).toEqual([]);
+            const lockedResult = yield* scan;
+            expect(lockedResult.candidates).toMatchObject([
+              { path: scratchRoot, noProject: true, threadCount: 2 },
+            ]);
           }
         }),
     );
