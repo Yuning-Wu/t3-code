@@ -1,13 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useState } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { buildWorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
+import { buildWorkInbox, type WorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react";
-import { ArrowUpRightIcon, ChevronRightIcon, InboxIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  ChevronRightIcon,
+  InboxIcon,
+  MessagesSquareIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 
 import { serverEnvironment } from "~/state/server";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -29,6 +37,9 @@ export function WorkInboxButton(props: {
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
 }) {
   const m = useMessages();
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const open = useAtomCommand(serverEnvironment.openWorkAssistant, { reportFailure: false });
   const sources = useAtomValue(
     serverEnvironment.workInboxAcross(JSON.stringify(props.environmentIds)),
   );
@@ -42,7 +53,62 @@ export function WorkInboxButton(props: {
     m,
   );
   if (!inbox) return null;
-  const { title, items, warning } = inbox;
+  const { title, items, warning, assistant } = inbox;
+  if (assistant) {
+    const show = async () => {
+      if (opening) return;
+      setOpening(true);
+      setFailed(false);
+      const result = await open({
+        environmentId: assistant.environmentId,
+        input: { threadId: assistant.threadId, title, source: "web" },
+      });
+      setOpening(false);
+      if (result._tag === "Success")
+        props.onOpenThread(scopeThreadRef(result.value.environmentId, result.value.threadId));
+      else setFailed(true);
+    };
+    return (
+      <div className="mt-1 px-2">
+        <Button
+          variant="ghost"
+          size="sm-touch"
+          className="w-full"
+          disabled={opening}
+          onClick={() => void show()}
+        >
+          <MessagesSquareIcon aria-hidden />
+          <span className="flex-1 truncate text-start">{title}</span>
+          {warning && (
+            <TriangleAlertIcon aria-label={warning} className="text-warning-foreground" />
+          )}
+          {items.length > 0 && (
+            <Badge variant="warning">
+              {inbox.needsYou} {items.length}
+            </Badge>
+          )}
+          <ChevronRightIcon aria-hidden className="text-muted-foreground" />
+        </Button>
+        {failed && (
+          <p role="alert" className="px-2 py-1 text-xs text-destructive">
+            {inbox.failed}
+          </p>
+        )}
+        {failed && items.length > 0 && <NeedsYou inbox={inbox} onOpenThread={props.onOpenThread} />}
+      </div>
+    );
+  }
+  return <NeedsYou inbox={inbox} onOpenThread={props.onOpenThread} />;
+}
+
+function NeedsYou({
+  inbox,
+  onOpenThread,
+}: {
+  readonly inbox: WorkInbox;
+  readonly onOpenThread: (ref: ScopedThreadRef) => void;
+}) {
+  const { needsYou: title, items, warning } = inbox;
   return (
     <Dialog>
       <div className="mt-1 px-2">
@@ -99,7 +165,7 @@ export function WorkInboxButton(props: {
                       <DialogClose
                         render={<Button variant="outline" size="sm-touch" />}
                         onClick={() =>
-                          props.onOpenThread(scopeThreadRef(thread.environmentId, thread.id))
+                          onOpenThread(scopeThreadRef(thread.environmentId, thread.id))
                         }
                       >
                         {inbox.openLabel}

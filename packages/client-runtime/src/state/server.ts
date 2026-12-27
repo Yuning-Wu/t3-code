@@ -6,7 +6,14 @@ import {
   thrownErrorMessage,
   withI18nMessage,
 } from "../errors/translatable.ts";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { scheduledTaskDefaultModel } from "../scheduledTaskModel.ts";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
@@ -56,6 +63,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   createAtomCommandScheduler,
+  createEnvironmentCommand,
   createEnvironmentRpcCommand,
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcQueryAtomFamily,
@@ -1409,6 +1417,55 @@ export function createServerEnvironmentAtoms<R, E>(
     );
   });
   const inboxPermissions = createCommandPermissions(runtime, WS_METHODS.subscribeWorkInbox);
+  const workAssistantThreadIdAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const config = get(configValueAtom(environmentId));
+      return config?.workInbox &&
+        config.workAssistantThreadId &&
+        get(inboxPermissions.permissionAtom(environmentId))
+        ? config.workAssistantThreadId
+        : null;
+    }).pipe(Atom.withLabel(`environment-data:server:assistant:${environmentId}`)),
+  );
+  // The first deliberate open creates an empty conversation. No model or title generation runs.
+  const openWorkAssistant = createEnvironmentCommand(runtime, {
+    label: "environment-data:server:open-work-assistant",
+    execute: Effect.fn("WorkAssistant.open")(function* (
+      input: {
+        readonly threadId: ThreadId;
+        readonly title: string;
+        readonly source: "web" | "mobile";
+      },
+      registry,
+      environmentId,
+    ) {
+      const config = registry.get(configValueAtom(environmentId));
+      const threadId = registry.get(workAssistantThreadIdAtom(environmentId));
+      if (!config || threadId !== input.threadId)
+        return yield* Effect.fail("Assistant unavailable");
+      const titles = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, {
+        threadIds: [threadId],
+      });
+      if (!Object.hasOwn(titles, threadId)) {
+        const modelSelection = scheduledTaskDefaultModel(config, null);
+        if (!modelSelection) return yield* Effect.fail("No default model");
+        const { projectId } = yield* request(WS_METHODS.projectsEnsureScratch, {});
+        yield* request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+          commandId: CommandId.make(`work-assistant:${threadId}`),
+          threadId,
+          projectId,
+          title: input.title,
+          creationSource: input.source,
+          generateTitle: false,
+          modelSelection,
+          runtimeMode: config.settings.defaultRuntimeMode,
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+        });
+      }
+      return { environmentId, threadId };
+    }),
+  });
   const workInbox = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:server:work-inbox",
     tag: WS_METHODS.subscribeWorkInbox,
@@ -1427,7 +1484,12 @@ export function createServerEnvironmentAtoms<R, E>(
           if (result._tag === "Success") snapshot = result.value;
           if (result._tag === "Failure") snapshot = { unavailable: true, items: [], omitted: 0 };
         }
-        return { environmentId, snapshot };
+        return {
+          environmentId,
+          snapshot,
+          assistantThreadId: get(workAssistantThreadIdAtom(environmentId)),
+          label: get(configValueAtom(environmentId))?.environment.label ?? null,
+        };
       }),
     ).pipe(Atom.withLabel(`environment-data:server:work-inbox:${environmentIdsKey}`));
   });
@@ -1744,6 +1806,8 @@ export function createServerEnvironmentAtoms<R, E>(
     workflowsLive,
     workflowsLiveAcross,
     workInboxAcross,
+    workAssistantThreadIdAtom,
+    openWorkAssistant,
     workflowRun: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workflows:run",
       tag: WS_METHODS.workflowsGet,

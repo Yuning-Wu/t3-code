@@ -35,6 +35,8 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { assistantSettings } from "../workInbox.ts";
+import { assistantTurnContext } from "./workAssistant.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -526,6 +528,7 @@ export const layer: Layer.Layer<
     const { baseDir } = yield* ServerConfig.ServerConfig;
     const scratchRoot = scratchFolderRoot(baseDir, path);
     const availableMemory = yield* HostProcess.AvailableMemoryBytes;
+    const assistant = yield* assistantSettings;
     const scratchGroupFor = Effect.fnUntraced(function* (
       thread: OrchestrationV2AppThread,
       run: OrchestrationV2Run,
@@ -2150,6 +2153,16 @@ export const layer: Layer.Layer<
             compactionMessageIds: compactionMessageIds(),
           });
       const turnContext = [
+        assistant?.threadId === threadId
+          ? yield* assistantTurnContext(
+              assistant,
+              projectionStore,
+              projection.thread,
+              run,
+              projection.runs,
+              providerMessage,
+            )
+          : "",
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

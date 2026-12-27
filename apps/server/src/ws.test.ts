@@ -14,6 +14,7 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   AuthTerminalOperateScope,
@@ -525,14 +526,23 @@ const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics(
 it.effect("only advertises and streams a configured work inbox to terminal operators", () =>
   Effect.gen(function* () {
     const rpcs = pickWsRpcs([WS_METHODS.serverGetConfig, WS_METHODS.subscribeWorkInbox]);
-    const snapshot = { unavailable: false, omitted: 0, items: [] };
+    const assistantThreadId = ThreadId.make("assistant");
+    const legacy = { unavailable: false, omitted: 0, items: [] };
+    const snapshot = {
+      ...legacy,
+      desk: { threadId: assistantThreadId, omitted: 0, items: [], recent: [] },
+    };
     const services = Layer.mergeAll(
       layerServerConfigRpcServices("inbox-test"),
       overrideService(ProviderRegistry.ProviderRegistry, {
         getProviders: Effect.succeed([]),
         streamChanges: Stream.never,
       }),
-      Layer.succeed(WorkInbox.WorkInbox, { enabled: true, snapshots: Stream.make(snapshot) }),
+      Layer.succeed(WorkInbox.WorkInbox, {
+        enabled: true,
+        assistantThreadId,
+        snapshots: Stream.make(snapshot),
+      }),
     );
     const client = (scopes: AuthEnvironmentScope[]) =>
       RpcTest.makeClient(rpcs).pipe(
@@ -550,8 +560,25 @@ it.effect("only advertises and streams a configured work inbox to terminal opera
       Effect.flip,
     );
     assert.equal(denied._tag, "EnvironmentAuthorizationError");
-    const owner = yield* client([AuthOrchestrationReadScope, AuthTerminalOperateScope]);
-    assert.isTrue((yield* owner[WS_METHODS.serverGetConfig]({})).workInbox);
+    for (const scope of [AuthOrchestrationReadScope, AuthOrchestrationOperateScope] as const) {
+      const limited = yield* client([scope, AuthTerminalOperateScope]);
+      if (scope === AuthOrchestrationReadScope) {
+        const config = yield* limited[WS_METHODS.serverGetConfig]({});
+        assert.isTrue(config.workInbox);
+        assert.isUndefined(config.workAssistantThreadId);
+      }
+      assert.deepEqual(yield* Stream.runCollect(limited[WS_METHODS.subscribeWorkInbox]({})), [
+        legacy,
+      ]);
+    }
+    const owner = yield* client([
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+      AuthTerminalOperateScope,
+    ]);
+    const config = yield* owner[WS_METHODS.serverGetConfig]({});
+    assert.isTrue(config.workInbox);
+    assert.equal(config.workAssistantThreadId, assistantThreadId);
     assert.deepEqual(yield* Stream.runCollect(owner[WS_METHODS.subscribeWorkInbox]({})), [
       snapshot,
     ]);

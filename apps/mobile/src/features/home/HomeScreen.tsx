@@ -1073,7 +1073,13 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
-      {inbox && <WorkInboxHeader inbox={inbox} onOpenThread={onSelectThread} />}
+      {inbox && (
+        <WorkInboxHeader
+          inbox={inbox}
+          onOpenThread={onSelectThread}
+          onOpenAssistant={props.onOpenThread}
+        />
+      )}
     </>
   );
 

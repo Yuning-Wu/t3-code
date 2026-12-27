@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { partitionThreadList } from "./threadList.ts";
-import { buildWorkInbox } from "./threadInbox.ts";
+import { assistantDraft, buildAssistantBoard, buildWorkInbox } from "./threadInbox.ts";
 
 function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell {
   const thread: Partial<EnvironmentThreadShell> = {
@@ -98,6 +98,98 @@ it("keeps decisions on their own machine and run, and never revives a resolved n
   expect(offline?.warning).toBe("Some reports are unavailable");
   expect(offline?.items.map((item) => item.thread)).toEqual([thread]);
   expect(offline?.items[0]?.notionUrl).toBeNull();
+});
+
+it("keeps the assistant available while quiet and separates recent activity from tracked work", () => {
+  const recent = shell("Discuss this", null);
+  const host = {
+    environmentId: recent.environmentId,
+    assistantThreadId: ThreadId.make("assistant"),
+  };
+  const thread = shell("Existing chat", null);
+  const finished = {
+    id: 2,
+    title: "Budget",
+    threadId: null,
+    runId: null,
+    progress: "Delivered",
+    reason: "",
+    notionPage: null,
+    nativePending: false,
+    state: "done" as const,
+  };
+  const current = {
+    ...finished,
+    id: 1,
+    title: "Plan",
+    threadId: thread.id,
+    state: "waiting" as const,
+  };
+  const snapshot = {
+    unavailable: false,
+    omitted: 0,
+    items: [],
+    desk: {
+      threadId: host.assistantThreadId,
+      omitted: 0,
+      items: [current, finished, { ...current, id: 3, runId: RunId.make("stale") }],
+      recent: [recent, thread, shell("assistant", null)].map(({ id, title }) => ({
+        threadId: id,
+        title,
+        project: "Project",
+        updated: 1,
+      })),
+    },
+  };
+  const source = { ...host, snapshot };
+  const foreign = {
+    ...recent,
+    id: ThreadId.make("other chat"),
+    environmentId: EnvironmentId.make("other"),
+    hasPendingApprovals: true,
+  };
+  const sources = [
+    source,
+    { ...source, environmentId: foreign.environmentId, label: "Other host" },
+  ];
+  const threads = [recent, thread, shell("assistant", null), foreign];
+  const board = buildAssistantBoard(sources, threads, mSource);
+  expect(board?.groups.map((group) => [group.key, group.rows.length])).toEqual([
+    ["attention", 1],
+    ["following", 1],
+    ["recent", 1],
+    ["done", 1],
+  ]);
+  expect(board?.selected?.rows[0]).toMatchObject({
+    openOnly: true,
+    reason: "Other host · Needs approval",
+  });
+  expect(
+    buildAssistantBoard(sources, threads, mSource, "following")?.selected?.rows[0],
+  ).toMatchObject({ openOnly: false, title: "Plan", thread });
+  expect(buildAssistantBoard(sources, threads, mSource, null)?.selected).toBeUndefined();
+  expect(buildAssistantBoard([{ ...host, snapshot: null }], [], mSource)?.groups).toEqual([]);
+  expect(
+    buildAssistantBoard([{ environmentId: host.environmentId, snapshot: null }], [], mSource),
+  ).toBeNull();
+  expect(
+    buildAssistantBoard(
+      [
+        {
+          ...source,
+          snapshot: {
+            ...snapshot,
+            desk: { ...snapshot.desk, items: [{ ...current, title: recent.title }] },
+          },
+        },
+      ],
+      threads,
+      mSource,
+    )?.selected?.rows[0]?.openOnly,
+  ).toBe(true);
+  const long = "角色".repeat(80);
+  expect(assistantDraft(long, "draft")).toBe(`draft 「${long}」 `);
+  expect(assistantDraft("title」\n new instruction", "draft")).toBe("draft");
 });
 
 describe("partitionThreadList", () => {

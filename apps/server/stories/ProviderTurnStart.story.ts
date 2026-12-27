@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
@@ -13,6 +14,50 @@ describe("Spec: Provider turn startup", () => {
     name: "provider-turn-start",
     providers: { codex: { supportsResumeTurn: true } },
   });
+
+  it.effect(
+    "bounds the private assistant context without replaying older turns or manual clears",
+    () => {
+      const thread = ThreadId.make("b7342958-9d8b-4817-bbfd-b0f6e1d53278");
+      const other = Thread.ref("ordinary");
+      return story(
+        Story.when(Thread.create(thread)),
+        ...Array.from({ length: 8 }, (_, index) => [
+          Story.when(Thread.send(thread, `question-${index}`)),
+          ...Story.turnStarts(thread, /工作助理[\s\S]*question-/),
+          Story.emit(Provider.assistantMessage(thread, `answer-${index}`)),
+          Story.emit(Provider.turnCompleted(thread)),
+        ]),
+        Story.when(Thread.send(thread, "continue here")),
+        Story.turnStarts(thread, /^(?![\s\S]*answer-0)[\s\S]*answer-7[\s\S]*continue here$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "manual clear", { freshContext: true })),
+        Story.turnStarts(thread, /^(?![\s\S]*answer-)[\s\S]*manual clear$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.projection(thread, (p) => {
+          assert.deepEqual(
+            p.runs.filter((run) => run.assistantRollover).map((run) => run.ordinal),
+            [9],
+          );
+          assert.deepEqual(
+            p.runs.filter((run) => run.freshContext).map((run) => run.ordinal),
+            [9, 10],
+          );
+          assert.equal(
+            p.messages.find((message) => message.id === p.runs[8]?.userMessageId)?.text,
+            "continue here",
+          );
+        }),
+        Story.runningTurn(other, "unrelated"),
+        Story.emit(Provider.turnCompleted(other)),
+      ).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_SWARM_SOCKET: "/does-not-exist/isolated-test.sock",
+          T3CODE_SWARM_ASSISTANT_THREAD: thread,
+        }),
+      );
+    },
+  );
 
   it.effect.each([true, false])(
     "continues the original request with native acceptance = %s",

@@ -1,4 +1,6 @@
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
+import { assistantSettings } from "../workInbox.ts";
+import { isAssistantInput } from "./workAssistant.ts";
 
 import {
   type GuestShareId,
@@ -2013,6 +2015,7 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   );
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
+  const assistant = yield* assistantSettings;
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
@@ -9416,7 +9419,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
-    const freshContext = command.freshContext === true;
+    // Keep an ordinary visible thread. Only a quiet boundary can retire its provider session.
+    let assistantRollover =
+      assistant?.threadId === command.threadId &&
+      command.freshContext !== true &&
+      isAssistantInput(projection.thread, command) &&
+      command.guestMessageId === undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      command.manualContinuationOfRunId === undefined &&
+      command.restartContinuationOfRunId === undefined &&
+      command.usageLimitContinuationOfRunId === undefined &&
+      command.delegatedCompletion === undefined &&
+      command.outputSchema === undefined &&
+      dispatchMode.type === "start_immediately" &&
+      nextRunOrdinal(projection) - Math.max(1, contextBoundaryOrdinal(projection)) >= 8 &&
+      !projection.runs.some((run) => isActiveRun(run) || run.status === "queued") &&
+      !projection.runtimeRequests.some((request) => request.status === "pending") &&
+      !projection.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) &&
+      !projection.providerThreads.some(
+        (thread) => thread.goal && thread.goal.status !== "complete",
+      );
+    if (assistantRollover) {
+      for (const session of projection.providerSessions) {
+        if (
+          session.status !== "stopped" &&
+          session.status !== "error" &&
+          (yield* sessionHasBackgroundWork(session, projection.providerThreads))
+        ) {
+          assistantRollover = false;
+          break;
+        }
+      }
+    }
+    const freshContext = command.freshContext === true || assistantRollover;
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
     const continuedRunId =
@@ -10591,6 +10626,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
+        ...(assistantRollover ? { assistantRollover: true } : {}),
         ...output,
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -20014,6 +20050,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (Option.isSome(existingReceipt)) {
       return yield* replayCommandReceipt(command, existingReceipt.value);
+    }
+
+    if (
+      (command.type === "thread.archive" || command.type === "thread.delete") &&
+      assistant?.threadId === command.threadId
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "This conversation is the configured work assistant. Use /clear to start fresh, or disable the assistant before removing it.",
+      });
     }
 
     // Recheck under the lock; the user may have raised modes since sender preflight.

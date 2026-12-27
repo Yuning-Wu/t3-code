@@ -5,8 +5,78 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import type { OpenThread } from "./HostPressurePill";
 
 export function WorkInboxHeader({
+  inbox,
+  onOpenThread,
+  onOpenAssistant,
+}: {
+  readonly inbox: WorkInbox;
+  readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
+  readonly onOpenAssistant: OpenThread;
+}) {
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const open = useAtomCommand(serverEnvironment.openWorkAssistant, { reportFailure: false });
+  const { assistant } = inbox;
+  if (assistant) {
+    const show = async () => {
+      if (opening) return;
+      setOpening(true);
+      setFailed(false);
+      const result = await open({
+        environmentId: assistant.environmentId,
+        input: { threadId: assistant.threadId, title: inbox.title, source: "mobile" },
+      });
+      setOpening(false);
+      if (result._tag === "Success") onOpenAssistant(result.value);
+      else setFailed(true);
+    };
+    return (
+      <View className="px-5">
+        <Pressable
+          accessibilityRole="button"
+          disabled={opening}
+          onPress={() => void show()}
+          className="min-h-12 flex-row items-center gap-2 active:opacity-60"
+        >
+          <SymbolView
+            name="bubble.left.and.bubble.right"
+            size={18}
+            tintColorClassName="accent-primary"
+            type="monochrome"
+          />
+          <Text className="flex-1 font-t3-medium text-base text-foreground">{inbox.title}</Text>
+          {inbox.items.length > 0 && (
+            <Text className="text-sm text-warning-foreground">
+              {inbox.needsYou} {inbox.items.length}
+            </Text>
+          )}
+          <SymbolView
+            name="chevron.right"
+            size={13}
+            tintColorClassName="accent-foreground-muted"
+            type="monochrome"
+          />
+        </Pressable>
+        {failed && (
+          <Text accessibilityRole="alert" className="pb-2 text-sm text-warning-foreground">
+            {inbox.failed}
+          </Text>
+        )}
+        {failed && inbox.items.length > 0 ? (
+          <NeedsYou inbox={inbox} onOpenThread={onOpenThread} />
+        ) : null}
+      </View>
+    );
+  }
+  return <NeedsYou inbox={inbox} onOpenThread={onOpenThread} />;
+}
+
+function NeedsYou({
   inbox,
   onOpenThread,
 }: {
@@ -22,7 +92,7 @@ export function WorkInboxHeader({
         className="min-h-11 flex-row items-center gap-2 active:opacity-60"
         onPress={() => setExpanded(!expanded)}
       >
-        <Text className="flex-1 font-t3-medium text-sm text-foreground">{inbox.title}</Text>
+        <Text className="flex-1 font-t3-medium text-sm text-foreground">{inbox.needsYou}</Text>
         <Text className="text-sm text-warning-foreground">{inbox.items.length || "!"}</Text>
         <SymbolView
           name="chevron.down"

@@ -15,6 +15,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -2323,6 +2324,13 @@ export const layerServerConfigWsRpc = (options: {
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
       const workInbox = yield* WorkInbox.WorkInbox;
+      const assistantThreadId =
+        workInbox.enabled &&
+        currentSession.scopes.includes(AuthTerminalOperateScope) &&
+        currentSession.scopes.includes(AuthOrchestrationReadScope) &&
+        currentSession.scopes.includes(AuthOrchestrationOperateScope)
+          ? workInbox.assistantThreadId
+          : undefined;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
@@ -2508,7 +2516,10 @@ export const layerServerConfigWsRpc = (options: {
           pastedSecretFiles: true,
           pastedSecretReferences: true,
           ...(workInbox.enabled && currentSession.scopes.includes(AuthTerminalOperateScope)
-            ? { workInbox: true }
+            ? {
+                workInbox: true,
+                ...(assistantThreadId && { workAssistantThreadId: assistantThreadId }),
+              }
             : {}),
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
@@ -2524,7 +2535,12 @@ export const layerServerConfigWsRpc = (options: {
       });
 
       return ServerConfigWsRpcGroup.of({
-        [WS_METHODS.subscribeWorkInbox]: () => workInbox.snapshots,
+        [WS_METHODS.subscribeWorkInbox]: () =>
+          assistantThreadId
+            ? workInbox.snapshots
+            : workInbox.snapshots.pipe(
+                Stream.map(({ unavailable, omitted, items }) => ({ unavailable, omitted, items })),
+              ),
         [WS_METHODS.serverGetConfig]: (_input) =>
           loadServerConfig({
             usageLimitsCommand: false,
@@ -5265,22 +5281,27 @@ export const makeWsRoute = <E, R>(
       const ackWindow = parseSocketAckWindow(
         url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
       );
+      const assistant = yield* WorkInbox.assistantSettings;
       const middleware = Layer.merge(
-        RpcAuthorization.layer(session.scopes, (method, payload) => {
-          // Usage event with the feature and its enum variant,
-          // credited to the connecting client's surface only.
-          const usage = featureUsage(method, payload);
-          return usage === undefined
-            ? Effect.void
-            : analytics
-                .record("feature.used", {
-                  ...usage,
-                  ...(clientAnalyticsProps.surface === undefined
-                    ? {}
-                    : { surface: clientAnalyticsProps.surface }),
-                })
-                .pipe(Effect.ignore);
-        }),
+        RpcAuthorization.layer(
+          session.scopes,
+          (method, payload) => {
+            // Usage event with the feature and its enum variant,
+            // credited to the connecting client's surface only.
+            const usage = featureUsage(method, payload);
+            return usage === undefined
+              ? Effect.void
+              : analytics
+                  .record("feature.used", {
+                    ...usage,
+                    ...(clientAnalyticsProps.surface === undefined
+                      ? {}
+                      : { surface: clientAnalyticsProps.surface }),
+                  })
+                  .pipe(Effect.ignore);
+          },
+          assistant?.threadId,
+        ),
         RpcInstrumentation.makeRpcInstrumentationLayer({
           userAgent: request.headers["user-agent"],
           surface: clientAnalyticsProps.surface,

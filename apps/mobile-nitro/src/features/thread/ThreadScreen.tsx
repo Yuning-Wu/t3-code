@@ -149,6 +149,7 @@ import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import { WorkAssistantBoard } from "./WorkAssistantBoard.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
@@ -466,6 +467,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const isWorkAssistant =
+    useAtomValue(serverEnvironment.workAssistantThreadIdAtom(environmentId)) === threadId;
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
@@ -1388,6 +1391,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 },
               })}
         />
+        {isWorkAssistant && !guestShare && hasComposer && canOperate ? (
+          <WorkAssistantBoard threadRef={threadRef} />
+        ) : null}
         <ThreadTimelinePane
           threadRef={threadRef}
           guestShare={guestShare}

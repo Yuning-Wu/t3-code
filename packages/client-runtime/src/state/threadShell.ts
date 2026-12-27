@@ -519,6 +519,8 @@ export function createEnvironmentThreadShellAtoms(input: {
   ) => Atom.Atom<ReadonlyArray<string> | null>;
   /** The environment's Thread groups setting. While off, its threads read as having no group. */
   readonly threadGroupsEnabledAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+  /** Dedicated entry in navigation. Direct reads and saved drafts must still resolve. */
+  readonly workAssistantThreadIdAtom?: (environmentId: EnvironmentId) => Atom.Atom<ThreadId | null>;
 }) {
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed thread. Replaced source objects can be collected.
@@ -1236,18 +1238,29 @@ export function createEnvironmentThreadShellAtoms(input: {
     ),
   ).pipe(Atom.withLabel("environment-any-hiding-thread-tags"));
 
+  const workAssistantKeysAtom = Atom.make((get) => {
+    const keys = new Set<string>();
+    if (input.workAssistantThreadIdAtom) {
+      for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+        const threadId = get(input.workAssistantThreadIdAtom(environmentId));
+        if (threadId) keys.add(threadKey({ environmentId, threadId }));
+      }
+    }
+    return keys;
+  }).pipe(Atom.withLabel("environment-work-assistant-keys"));
   /**
-   * threadShellsAtom without the threads the tag filter hides or moved copies whose continuation
+   * threadShellsAtom without the threads the tag filter or assistant entry hides or moved copies whose continuation
    * was archived or deleted, for pickers and palettes.
    */
   const visibleThreadShellsAtom = Atom.make((get) => {
     const threads = get(threadShellsAtom);
     const hidden = get(hiddenThreadKeysAtom);
+    const assistants = get(workAssistantKeysAtom);
     const movedCopies = get(movedCopyKeysAtom);
-    if (hidden.size === 0 && movedCopies.size === 0) return threads;
+    if (hidden.size === 0 && movedCopies.size === 0 && assistants.size === 0) return threads;
     return threads.filter((thread) => {
       const key = shellKey(thread);
-      return !hidden.has(key) && !movedCopies.has(key);
+      return !hidden.has(key) && !movedCopies.has(key) && !assistants.has(key);
     });
   }).pipe(
     Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
@@ -1292,6 +1305,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   // liveNavigationThreadShellsAtom so open recency stays current while searching.
   const liveNavigationThreadShellsAtom = Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
     const next: EnvironmentThreadShell[] = [];
+    const assistants = get(workAssistantKeysAtom);
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
     const liveDestinationCopies = get(movedCopyKeysAtom);
@@ -1302,6 +1316,8 @@ export function createEnvironmentThreadShellAtoms(input: {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         if (
           thread.archivedAt !== null ||
+          (assistants.size > 0 &&
+            assistants.has(threadKey({ environmentId, threadId: thread.id }))) ||
           isShownUnderParent({ environmentId, threadId: thread.id }, thread.lineage, underParent) ||
           (hidden.size > 0 && hidden.has(threadKey({ environmentId, threadId: thread.id }))) ||
           (liveDestinationCopies.size > 0 &&

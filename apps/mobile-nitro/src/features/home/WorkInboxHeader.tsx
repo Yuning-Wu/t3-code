@@ -1,4 +1,7 @@
 import type { WorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -9,6 +12,59 @@ import { useTheme } from "../../ui/theme.ts";
 
 export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
   const theme = useTheme();
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { assistant } = inbox;
+  if (assistant) {
+    const show = async () => {
+      if (opening) return;
+      setOpening(true);
+      setFailed(false);
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.openWorkAssistant,
+        {
+          environmentId: assistant.environmentId,
+          input: { threadId: assistant.threadId, title: inbox.title, source: "mobile" },
+        },
+        { reportFailure: false },
+      );
+      setOpening(false);
+      if (result._tag === "Success") openAppLink({ kind: "thread", ...result.value });
+      else setFailed(true);
+    };
+    return (
+      <View layout={{ paddingLeft: 20, paddingRight: 20 }}>
+        <Pressable
+          onPress={() => void show()}
+          layout={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48 }}
+        >
+          <Icon name="bubble.left.and.bubble.right" size={18} color={theme.primary} />
+          <Text fontSize={16} fontWeight="medium" color={theme.foreground} layout={{ flex: 1 }}>
+            {inbox.title}
+          </Text>
+          {inbox.items.length > 0 ? (
+            <Text
+              fontSize={14}
+              color={theme.warningForeground}
+            >{`${inbox.needsYou} ${inbox.items.length}`}</Text>
+          ) : null}
+          <Icon name="chevron.right" size={13} color={theme.muted} />
+        </Pressable>
+        {failed ? (
+          <Text fontSize={13} color={theme.warningForeground}>
+            {inbox.failed}
+          </Text>
+        ) : null}
+        {failed && inbox.items.length > 0 ? <NeedsYou inbox={inbox} /> : null}
+      </View>
+    );
+  }
+  return <NeedsYou inbox={inbox} />;
+}
+
+function NeedsYou({ inbox }: { readonly inbox: WorkInbox }) {
+  const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
   return (
     <View layout={{ paddingLeft: 20, paddingRight: 20 }}>
@@ -17,7 +73,7 @@ export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
         layout={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
       >
         <Text fontSize={14} fontWeight="medium" color={theme.foreground} layout={{ flex: 1 }}>
-          {inbox.title}
+          {inbox.needsYou}
         </Text>
         <Text fontSize={14} color={theme.warningForeground}>
           {String(inbox.items.length || "!")}

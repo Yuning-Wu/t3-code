@@ -1,4 +1,6 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import { WorkAssistantBoard } from "./WorkAssistantBoard";
+import { assistantDraft } from "@t3tools/client-runtime/state/thread-inbox";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -1896,6 +1898,34 @@ function ThreadDetailBody(
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
+      {showContent &&
+        !props.draftMode &&
+        props.serverConfig?.workAssistantThreadId === props.selectedThread.id && (
+          <WorkAssistantBoard
+            environmentId={props.environmentId}
+            top={navigationHeaderHeight}
+            compact={isKeyboardVisible}
+            onDiscuss={(title) => {
+              if (
+                !props.composerDraftKey ||
+                composerSlotHidden ||
+                !props.canOperateThread ||
+                props.isSavingQueuedEdit
+              )
+                return false;
+              const text = assistantDraft(
+                title,
+                getComposerDraftSnapshot(props.composerDraftKey).text,
+              );
+              props.onChangeDraftMessage(text);
+              requestAnimationFrame(() => {
+                composerEditorRef.current?.focus();
+                composerEditorRef.current?.setSelection({ start: text.length, end: text.length });
+              });
+              return true;
+            }}
+          />
+        )}
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(

@@ -12,11 +12,13 @@ The Apple Silicon build creates **T3 Code.app** with its own bundle identifier, 
 
 Use the [development guide](../docs/operations/00_development.md) to prepare the toolchain. To include T3 Connect, use the [public configuration](../docs/operations/02_connect-setup.md) from `.env.example` before building. Sign in separately for this environment. Build locally with `node scripts/build-desktop-artifact.ts --platform mac --arch arm64 --target dir`. Rebuild after reviewing and integrating source updates.
 
-## 等你处理
+## 工作助理和待答
 
-会话列表上方会汇总已连接环境里等你回答或批准的请求。筛选机器或项目时，列表随之缩小。点「打开会话」回原处处理，处理完自动移出。没有待处理项时入口隐藏。
+会话列表上方的「等你处理」汇总已连接环境里等你回答或批准的请求。筛选机器或项目时，列表随之缩小。没有待处理项时入口隐藏。可选的 Swarm 进展只在同机服务端配置 `T3CODE_SWARM_SOCKET` 后启用，值为机主专用 Unix socket 的绝对路径。只在 Swarm 跟踪的那套 T3 服务上设置。具有 `terminal:operate` 权限的客户端会收到待处理摘要和已关联的 Notion 入口。
 
-可选的 Swarm 进展只在同机服务端配置 `T3CODE_SWARM_SOCKET` 后启用，值为机主专用 Unix socket 的绝对路径。只在 Swarm 跟踪的那套 T3 服务上设置。具有 `terminal:operate` 权限的客户端会收到待处理摘要和已关联的 Notion 入口。取消配置并重启服务即可关闭。桌面和自托管网页使用本仓前端，手机需要本仓构建的应用。
+在同一机主的 Swarm 和 T3 服务设置相同的 `T3CODE_SWARM_ASSISTANT_THREAD`，使用独立、未占用且固定的 UUID。具备上述权限和会话读写权限时，原入口变为「工作助理」。首次点开在临时项目创建一个空对话，后续设备复用。点工作名可以带着标题提问，右侧箭头打开原处。审批和其他主机的待答直接打开原会话。最近活动只读标题和项目。
+
+普通本人对话满八轮后，在没有进行中工作时换用新的模型上下文，只补上最近两轮的短摘录和 Swarm 近况。手动清空上下文不带入旧对话。显式记忆由 Swarm 维护。助理启用时禁止把入口会话归档或删除。要移除它，先取消两端的助理设置并空闲重启，再从普通会话列表管理。桌面和自托管网页使用本仓前端，手机需要本仓构建的应用。
 
 ## Keyboard shortcuts
 

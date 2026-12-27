@@ -944,7 +944,7 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
   }),
 );
 
-it.effect("requires provider management to send /logout through chat", () =>
+it.effect("checks assistant permissions and provider management for /logout through chat", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
@@ -989,6 +989,27 @@ it.effect("requires provider management to send /logout through chat", () =>
       Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationOperateScope]))),
     );
     const dispatch = operator[ORCHESTRATION_V2_WS_METHODS.dispatchCommand];
+    const limited = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handler,
+          RpcAuthorization.layer(
+            [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+            undefined,
+            "thread",
+          ),
+        ),
+      ),
+    );
+    for (const command of [
+      message("assistant", "brief"),
+      { ...edit("assistant-edit"), text: "follow" },
+    ]) {
+      const error = yield* limited[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](command).pipe(
+        Effect.flip,
+      );
+      expect(error._tag).toBe("EnvironmentAuthorizationError");
+    }
     yield* dispatch(message("hello", "hello"));
     yield* dispatch({ ...message("attached", "/logout"), attachments });
     yield* dispatch({ ...edit("attached-edit"), attachments });

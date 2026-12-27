@@ -403,11 +403,31 @@ const requiredScopesForRpcCall = (
 export const layer = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
+  assistantThreadId?: string,
 ) =>
   Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
+    // A caller can address a known thread without opening the inbox. Apply its write boundary here too.
+    if (
+      assistantThreadId &&
+      (rpc._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand ||
+        rpc._tag === ORCHESTRATION_V2_WS_METHODS.launchThread) &&
+      typeof payload === "object" &&
+      payload !== null &&
+      (("threadId" in payload && payload.threadId === assistantThreadId) ||
+        ("targetThreadId" in payload && payload.targetThreadId === assistantThreadId) ||
+        ("parentThreadId" in payload && payload.parentThreadId === assistantThreadId))
+    ) {
+      for (const scope of [
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+        AuthTerminalOperateScope,
+      ] as const) {
+        if (!scopes.includes(scope)) return Effect.fail(rpcAuthorizationError(scope));
+      }
+    }
     return onAuthorized === undefined
       ? effect
       : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));

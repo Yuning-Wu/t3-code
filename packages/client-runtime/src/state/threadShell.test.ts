@@ -56,6 +56,9 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
   const threadFamilyAtom = (familyEnvironmentId: EnvironmentId, threadId: ThreadId) =>
     familyAtom(JSON.stringify([familyEnvironmentId, threadId]));
   const threadGroupsEnabledAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(true));
+  const workAssistantThreadIdAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<ThreadId | null>(null),
+  );
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -82,6 +85,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     shellStateAtom,
     threadFamilyAtom,
     threadGroupsEnabledAtom,
+    workAssistantThreadIdAtom,
     threads: createEnvironmentThreadShellAtoms({
       catalogValueAtom,
       snapshotAtom,
@@ -89,12 +93,35 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       shellStateAtom,
       threadFamilyAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
+      workAssistantThreadIdAtom,
       threadGroupsEnabledAtom,
     }),
   };
 }
 
 describe("v2 thread shell lists", () => {
+  it("only hides the assistant from its own machine's lists and keeps it addressable", () => {
+    const { registry, threads, workAssistantThreadIdAtom, snapshotAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    for (const id of [environmentId, remoteEnvironmentId]) {
+      registry.set(snapshotAtom(id), { ...v2ShellSnapshot, threads: [v2ThreadShell] });
+    }
+    const ref = { environmentId, threadId: v2ThreadShell.id };
+    registry.set(workAssistantThreadIdAtom(environmentId), ref.threadId);
+    for (const list of [
+      threads.visibleThreadShellsAtom,
+      threads.liveNavigationThreadShellsAtom,
+      threads.navigationThreadShellsAtom,
+    ]) {
+      expect(registry.get(list).map((item) => item.environmentId)).toEqual([remoteEnvironmentId]);
+    }
+    expect(registry.get(threads.quietThreadShellAtom(ref))?.id).toBe(ref.threadId);
+    registry.set(workAssistantThreadIdAtom(environmentId), null);
+    expect(registry.get(threads.visibleThreadShellsAtom)).toHaveLength(2);
+  });
+
   it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {
     const { registry, threads, snapshotAtom, threadGroupsEnabledAtom } = makeHarness([
       environmentId,

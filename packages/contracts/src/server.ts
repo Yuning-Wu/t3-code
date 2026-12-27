@@ -1207,21 +1207,42 @@ export const ServerFeatureFlags = Schema.Struct({
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
 /** A read-only work report. Only a matching environment and run can lead back to a thread. */
+const WorkInboxItem = {
+  id: PositiveInt,
+  title: Schema.String,
+  reason: Schema.String,
+  progress: Schema.String,
+  threadId: Schema.NullOr(ThreadId),
+  runId: Schema.NullOr(RunId),
+  nativePending: Schema.Boolean,
+  notionPage: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))),
+};
 export const WorkInboxSnapshot = Schema.Struct({
   unavailable: Schema.Boolean,
   omitted: NonNegativeInt,
-  items: Schema.Array(
+  items: Schema.Array(Schema.Struct(WorkInboxItem)).check(Schema.isMaxLength(50)),
+  /** Older clients only see items that need a response. No conversation or memory text is streamed. */
+  desk: Schema.optionalKey(
     Schema.Struct({
-      id: PositiveInt,
-      title: Schema.String,
-      reason: Schema.String,
-      progress: Schema.String,
-      threadId: Schema.NullOr(ThreadId),
-      runId: Schema.NullOr(RunId),
-      nativePending: Schema.Boolean,
-      notionPage: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))),
+      threadId: ThreadId,
+      omitted: NonNegativeInt,
+      items: Schema.Array(
+        Schema.Struct({
+          ...WorkInboxItem,
+          state: Schema.Literals(["running", "waiting", "idle", "unlinked", "done"]),
+        }),
+      ).check(Schema.isMaxLength(50)),
+      recent: Schema.Array(
+        Schema.Struct({
+          threadId: ThreadId,
+          title: Schema.String,
+          project: Schema.String,
+          updated: NonNegativeInt,
+        }),
+      ).check(Schema.isMaxLength(5)),
+      recentUnavailable: Schema.optionalKey(Schema.Boolean),
     }),
-  ).check(Schema.isMaxLength(50)),
+  ),
 });
 export type WorkInboxSnapshot = typeof WorkInboxSnapshot.Type;
 
@@ -1268,6 +1289,7 @@ export const ServerConfig = Schema.Struct({
   threadFindServerSkills: Schema.optionalKey(Schema.Boolean),
   featureFlags: Schema.optionalKey(ServerFeatureFlags),
   workInbox: Schema.optionalKey(Schema.Boolean),
+  workAssistantThreadId: Schema.optionalKey(ThreadId),
   /** Settings patches may carry `secretProviders`; older servers drop the key without an error. */
   secretProviderSettings: Schema.optionalKey(Schema.Boolean),
   /** Secret settings may point at a secret provider; older servers drop the reference. */
