@@ -238,7 +238,6 @@ import {
   CodexProviderCapabilities,
   type CodexAppServerClientFactoryShape,
   type CodexAppServerClientOpenInput,
-  enabledSkillNames,
 } from "./CodexAdapterSupport.ts";
 
 const CODEX_PROVIDER = CODEX_DRIVER_KIND;
@@ -558,7 +557,11 @@ function codexSkillMentionText(text: string): string {
   return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
 }
 
-function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
+function isCodexReviewCommand(text: string): boolean {
+  return text.trim() === "/review";
+}
+
+function mentionsCodexSkill(text: string, skillNames: Pick<ReadonlySet<string>, "has">): boolean {
   return text.matchAll(SKILL_MENTION_PATTERN).some((match) => skillNames.has(match[2] ?? ""));
 }
 
@@ -2633,6 +2636,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       return Effect.succeed(turnScopedSelectionTransition());
     }),
     needsOwnTurn: Effect.fn("CodexAdapter.needsOwnTurn")(function ({ text, providerThreadId }) {
+      if (isCodexReviewCommand(text)) return Effect.succeed(true);
       const skillNames = skillNamesByCwd.get(threadCwds.get(providerThreadId) ?? "");
       return Effect.succeed(skillNames !== undefined && mentionsCodexSkill(text, skillNames));
     }),
@@ -2906,19 +2910,27 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           text.matchAll(SKILL_MENTION_PATTERN).some((match) => match[2]?.includes(":"))
             ? pluginSkillsReady
             : Effect.void;
-        const readSkillNames = Effect.fn("CodexAdapter.readSkillNames")(
+        const readSkillPaths = Effect.fn("CodexAdapter.readSkillPaths")(
           function* (cwd: string | null, text: string) {
             yield* waitForMentionedPlugin(text);
             const response = yield* client
               .request("skills/list", { cwds: cwd === null ? [] : [cwd] })
               .pipe(Effect.timeout("5 seconds"));
-            const skillNames = enabledSkillNames(response.data.flatMap((entry) => entry.skills));
-            if (cwd !== null) skillNamesByCwd.set(cwd, skillNames);
-            return skillNames;
+            const entry =
+              response.data.find((item) => item.cwd === cwd) ??
+              (response.data.length === 1 ? response.data[0] : undefined);
+            // Match the picker: the first enabled entry wins. Codex ignores a bare
+            // $name when multiple skills share it, so retain its native path too.
+            const paths = new Map<string, string>();
+            for (const skill of entry?.skills ?? []) {
+              if (skill.enabled && !paths.has(skill.name)) paths.set(skill.name, skill.path);
+            }
+            if (cwd !== null) skillNamesByCwd.set(cwd, new Set(paths.keys()));
+            return paths;
           },
-          // A lookup that fails must not lose the steer.
+          // Keep the original text if discovery fails.
           Effect.catch(() =>
-            Effect.logDebug("Codex skills read failed.").pipe(Effect.as(new Set<string>())),
+            Effect.logDebug("Codex skills read failed.").pipe(Effect.as(new Map<string, string>())),
           ),
         );
         const now = yield* DateTime.now;
@@ -9608,6 +9620,42 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
+            const skillInputs: Array<CodexSchema.V2UserInput> = [];
+            const text = turnInput.message.text;
+            if (codexInput.length > 0 && text.search(SKILL_MENTION_PATTERN) !== -1) {
+              const paths = yield* readSkillPaths(turnInput.runtimePolicy.cwd, text);
+              for (const match of text.matchAll(SKILL_MENTION_PATTERN)) {
+                const name = match[2] ?? "";
+                const path = paths.get(name);
+                if (!path || mcpSession?.tools?.disabledSkills.includes(name)) continue;
+                skillInputs.push({ type: "skill", name, path });
+                paths.delete(name);
+              }
+            }
+            const review =
+              codexTurnTrigger(turnInput) === "user" &&
+              isCodexReviewCommand(text) &&
+              turnInput.message.attachments.length === 0 &&
+              !turnInput.message.carriedSteerMessageIds?.length;
+            if (review) {
+              // review/start inherits thread settings. Apply the same permissions and model
+              // as turn/start first, and fail closed if Codex cannot apply them. The generated
+              // thread/settings/update binding only exposes serviceTier.
+              yield* client.raw
+                .request("thread/settings/update", {
+                  threadId,
+                  cwd: turnStartParams.cwd,
+                  model: turnStartParams.model,
+                  approvalPolicy: turnStartParams.approvalPolicy,
+                  approvalsReviewer: turnStartParams.approvalsReviewer,
+                  sandboxPolicy: turnStartParams.sandboxPolicy,
+                  serviceTier: turnStartParams.serviceTier,
+                  effort: turnStartParams.effort,
+                  summary: turnStartParams.summary,
+                  collaborationMode: turnStartParams.collaborationMode,
+                })
+                .pipe(withAppServerDeadline("thread/settings/update"));
+            }
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);
@@ -9626,7 +9674,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(yield* Ref.get(settledTurns)),
               ...(yield* Ref.get(activeTurns)),
             ]);
-            return { pendingTurn, turnStartParams, previousTurns };
+            return { pendingTurn, turnStartParams, previousTurns, skillInputs, review };
           },
           (effect, threadId) => withRetryDeadline(effect, threadId),
         );
@@ -9639,11 +9687,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             continuesRestartGoal = false,
           ) {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
-            const { pendingTurn, turnStartParams, previousTurns } = yield* prepareNativeTurn(
-              threadId,
-              turnInput,
-              codexInput,
-            );
+            const { pendingTurn, turnStartParams, previousTurns, skillInputs, review } =
+              yield* prepareNativeTurn(threadId, turnInput, codexInput);
             const continuation = turnContinuations.get(threadId);
             // An orphan turn can start, and the goal can end or change, at any point before the
             // request. So this reads both again after each wait and marks the request sent in the
@@ -9692,21 +9737,28 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
             const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
-            const started = yield* client
-              .request("turn/start", {
-                ...turnStartParams,
-                input,
-                ...(turnTrigger === undefined ? {} : { turnTrigger }),
-                // Retries and continuations resend no prompt, so they carry no steers to confirm.
-                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
-                  ? {}
-                  : { clientUserMessageId: turnInput.message.messageId }),
-              })
-              .pipe(withAppServerDeadline("turn/start"), (request) =>
+            const start = review
+              ? client.request("review/start", {
+                  threadId,
+                  target: { type: "uncommittedChanges" },
+                  delivery: "inline",
+                })
+              : client.request("turn/start", {
+                  ...turnStartParams,
+                  input: input.length && skillInputs.length ? [...input, ...skillInputs] : input,
+                  ...(turnTrigger === undefined ? {} : { turnTrigger }),
+                  // Retries and continuations resend no prompt, so they carry no steers to confirm.
+                  ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
+                    ? {}
+                    : { clientUserMessageId: turnInput.message.messageId }),
+                });
+            const started = yield* start.pipe(
+              withAppServerDeadline(review ? "review/start" : "turn/start"),
+              (request) =>
                 continuation === undefined
                   ? request
                   : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
-              );
+            );
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
@@ -10603,11 +10655,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Codex loads skills only from turn/start; turn/steer ignores even a typed skill item.
               // Declining runs the message as the next turn.
               if (
-                turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
-                mentionsCodexSkill(
-                  turnInput.message.text,
-                  yield* readSkillNames(activeTurn.input.runtimePolicy.cwd, turnInput.message.text),
-                )
+                isCodexReviewCommand(turnInput.message.text) ||
+                (turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
+                  mentionsCodexSkill(
+                    turnInput.message.text,
+                    yield* readSkillPaths(
+                      activeTurn.input.runtimePolicy.cwd,
+                      turnInput.message.text,
+                    ),
+                  ))
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver: CODEX_PROVIDER,

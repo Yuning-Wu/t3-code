@@ -12,7 +12,11 @@ import "~/index.css";
 import { act, render } from "../../../test/render";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
-import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -88,6 +92,50 @@ function Column() {
     </>
   );
 }
+
+it("sends the Codex catalog tier ID when Fast is selected", async () => {
+  let selected: ReadonlyArray<ProviderOptionSelection> | undefined;
+  const traits: TraitsSelectionInput = {
+    provider: ProviderDriverKind.make("codex"),
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-test",
+    models: [
+      {
+        slug: "gpt-test",
+        name: "GPT Test",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            {
+              id: "serviceTier",
+              label: "Service Tier",
+              type: "select",
+              currentValue: "default",
+              options: [
+                { id: "default", label: "Standard", isDefault: true },
+                { id: "priority", label: "Fast" },
+              ],
+            },
+          ],
+        }),
+      },
+    ],
+    modelOptions: [],
+    onModelOptionsChange: (options) => {
+      selected = options;
+    },
+  };
+  await using screen = await render(
+    <ComposerPickerFooter
+      traits={traits}
+      runtimeMode="full-access"
+      runtimeModeOptions={[]}
+      onRuntimeModeChange={() => {}}
+    />,
+  );
+  await screen.getByRole("radio", { name: "Fast" }).click();
+  expect(selected).toContainEqual({ id: "serviceTier", value: "priority" });
+});
 
 it("draws an agent's reasoning as bars and keeps its mode out of the levels", async () => {
   await using screen = await render(<Column />, { router: false }); // no routes involved

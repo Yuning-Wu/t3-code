@@ -88,7 +88,11 @@ export function getProviderSlashCommandsForSlashMenu(
   driver: ServerProvider["driver"],
   showSkillsInSlashMenu = true,
 ): ReadonlyArray<ServerProviderSlashCommand> {
-  if (showSkillsInSlashMenu && getProviderClient(driver)?.nativeCommandsShadowSkills) {
+  // Codex commands are independent of skills, even when the skills menu is off.
+  if (
+    driver === "codex" ||
+    (showSkillsInSlashMenu && getProviderClient(driver)?.nativeCommandsShadowSkills)
+  ) {
     return slashCommands;
   }
 
