@@ -99,6 +99,17 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
     ).toEqual([{ name: "compact" }]);
   });
 
+  it("keeps Codex commands available when a skill has the same name", () => {
+    const driver = ProviderDriverKind.make("codex");
+    const skill = { name: "goal", path: "/goal/SKILL.md", enabled: true };
+    const commands = [{ name: "goal" }];
+    for (const showSkills of [true, false]) {
+      expect(getProviderSlashCommandsForSlashMenu(commands, [skill], driver, showSkills)).toEqual(
+        commands,
+      );
+    }
+  });
+
   it("prefers a matching native Antigravity command and keeps the skill as a fallback", () => {
     const driver = ProviderDriverKind.make("antigravity");
     const skill = { name: "review", path: "/review/SKILL.md", enabled: true };

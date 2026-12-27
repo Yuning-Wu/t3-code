@@ -231,6 +231,25 @@ describe("CodexAdapter assistant message streaming", () => {
 
 describe("CodexAdapter runtime policy", () => {
   it.effect.each([false, true])(
+    "passes Fast only outside subscription sharing (%s)",
+    (subscriptionSharing) =>
+      Effect.gen(function* () {
+        const params = yield* CodexAdapter.buildCodexTurnStartParams({
+          nativeThreadId: "native-tier",
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          modelSelection: {
+            ...CODEX_TEST_MODEL_SELECTION,
+            options: [{ id: "serviceTier", value: "priority" }],
+          },
+          subscriptionSharing,
+        });
+        if (subscriptionSharing) assert.notProperty(params, "serviceTier");
+        else assert.equal(params.serviceTier, "priority");
+      }),
+  );
+
+  it.effect.each([false, true])(
     "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
     (hasT3Mcp) =>
       Effect.gen(function* () {
@@ -1620,6 +1639,106 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             : []),
         ],
       );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "routes a standalone /review to an inline Codex review with current thread settings",
+    () =>
+      Effect.gen(function* () {
+        const { adapter, thread, controller } = yield* openCodexHarness({
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method !== "review/start") return fallback();
+              const { threadId } = params as { threadId: string };
+              const turnId = "review-turn";
+              return ctrl
+                .schedule(
+                  ctrl
+                    .emitTurnStarted({ threadId, turnId })
+                    .pipe(Effect.andThen(ctrl.completeTurn({ threadId, turnId }))),
+                )
+                .pipe(
+                  Effect.as({
+                    reviewThreadId: threadId,
+                    turn: { id: turnId, startedAt: 1_782_622_440 },
+                  }),
+                );
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("/review ", {
+          creationSource: "web",
+          modelSelection: {
+            ...CODEX_TEST_MODEL_SELECTION,
+            options: [{ id: "serviceTier", value: "priority" }],
+          },
+        });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const requests = controller.requests();
+        const review = requests.find((r) => r.method === "review/start");
+        assert.isDefined(review);
+        const settings = requests.find((r) => r.method === "thread/settings/update");
+        assert.isDefined(settings);
+        assert.isBelow(requests.indexOf(settings), requests.indexOf(review));
+        assert.deepInclude(settings.params, {
+          model: CODEX_TEST_MODEL_SELECTION.model,
+          serviceTier: "priority",
+          sandboxPolicy: { type: "dangerFullAccess" },
+        });
+        assert.deepInclude(review.params, {
+          delivery: "inline",
+          target: { type: "uncommittedChanges" },
+        });
+        assert.isFalse(requests.some((r) => r.method === "turn/start"));
+        assert.isTrue(
+          yield* adapter.needsOwnTurn!({
+            text: "/review",
+            providerThreadId: thread.currentProviderThread().id,
+          }),
+        );
+        const ordinary = yield* thread.startTurn("Explain /review", { creationSource: "web" });
+        yield* ordinary.awaitTerminal();
+        assert.isTrue(controller.requests().some((r) => r.method === "turn/start"));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("binds a duplicate skill name to the first enabled picker entry on turn/start", () =>
+    Effect.gen(function* () {
+      const name = "zebra-probe";
+      const path = "/workspace/.agents/skills/zebra-probe/SKILL.md";
+      const skill = { name, path, description: "Probe", enabled: true, scope: "repo" };
+      const { thread, controller } = yield* openCodexHarness({
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "skills/list"
+              ? Effect.succeed({
+                  data: [
+                    {
+                      cwd: "/workspace",
+                      errors: [],
+                      skills: [
+                        { ...skill, path: "/disabled/SKILL.md", enabled: false },
+                        skill,
+                        { ...skill, path: "/personal/SKILL.md", scope: "user" },
+                        { ...skill, name: "disabled", enabled: false },
+                      ],
+                    },
+                  ],
+                })
+              : fallback(),
+        },
+      });
+      const text =
+        "Use $zebra-probe twice $zebra-probe with [demo file.txt](demo%20file.txt) $disabled $unknown";
+      const turn = yield* thread.startTurn(text);
+      yield* turn.awaitTerminal();
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      assert.isDefined(start);
+      assert.deepEqual((start.params as { input: unknown }).input, [
+        { type: "text", text },
+        { type: "skill", name, path },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

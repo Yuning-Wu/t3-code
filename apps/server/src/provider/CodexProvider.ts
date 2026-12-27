@@ -1162,6 +1162,10 @@ const emptyCodexModelsFromSettings = (codexSettings: CodexSettings): ServerProvi
 const CODEX_SLASH_COMMANDS: ServerProvider["slashCommands"] = [
   COMPACT_SLASH_COMMAND,
   {
+    name: "review",
+    description: "Review uncommitted changes in this thread (send /review by itself)",
+  },
+  {
     name: "goal",
     description: "Set a goal Codex keeps working toward until it is done",
     input: { hint: "Objective, or pause, resume, clear" },
