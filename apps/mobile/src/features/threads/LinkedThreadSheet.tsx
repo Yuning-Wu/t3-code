@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
+import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
@@ -167,6 +168,7 @@ function LinkedThreadEntry(props: {
 }) {
   const { entry } = props;
   const styles = useMarkdownPreviewStyles();
+  const m = useMessages();
   if (entry.type === "activity-group") {
     return (
       <View className="gap-1.5">
@@ -178,7 +180,12 @@ function LinkedThreadEntry(props: {
   }
   // A message the agent sent with a tool reads as its own words, as on the thread screen.
   if (entry.type === "sent-message") {
-    return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
+    return (
+      <SelectableMarkdownText
+        markdown={markdownWithCodexArtifactTemplateNames(entry.text, m)}
+        textStyle={styles.nativeTextStyle}
+      />
+    );
   }
   if (entry.type !== "message") return null;
   if (isThreadMoveMessage(entry.message)) {
@@ -198,7 +205,10 @@ function LinkedThreadEntry(props: {
       </Text>
     </View>
   ) : (
-    <SelectableMarkdownText markdown={entry.message.text} textStyle={styles.nativeTextStyle} />
+    <SelectableMarkdownText
+      markdown={markdownWithCodexArtifactTemplateNames(entry.message.text, m)}
+      textStyle={styles.nativeTextStyle}
+    />
   );
 }
 

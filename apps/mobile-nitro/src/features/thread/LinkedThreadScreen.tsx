@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
+import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -40,6 +41,7 @@ function LinkedThreadEntry(props: {
   readonly environmentId: EnvironmentId;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const { entry } = props;
   if (entry.type === "activity-group") {
     return (
@@ -58,7 +60,9 @@ function LinkedThreadEntry(props: {
       </View>
     );
   }
-  if (entry.type === "sent-message") return <Markdown text={entry.text} />;
+  if (entry.type === "sent-message") {
+    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
+  }
   if (entry.type !== "message") return null;
   if (isThreadMoveMessage(entry.message)) {
     return (
@@ -86,7 +90,7 @@ function LinkedThreadEntry(props: {
       </Text>
     </View>
   ) : (
-    <Markdown text={entry.message.text} />
+    <Markdown text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)} />
   );
 }
 
