@@ -139,6 +139,7 @@ it("shows only tasks and live requests, keeping ambiguous chat titles out of dra
         { ...finished, id: 4, title: "Test", state: "running" as const },
         { ...finished, id: 5, title: "Schedule", state: "idle" as const },
         { ...finished, id: 6, title: "Legacy", state: "unlinked" as const },
+        { ...finished, id: 7, title: "Build", state: "idle" as const, queued: true },
       ],
       recent: [recent, thread, shell("assistant", null)].map(({ id, title }) => ({
         threadId: id,
@@ -165,6 +166,7 @@ it("shows only tasks and live requests, keeping ambiguous chat titles out of dra
     ["attention", 1],
     ["waiting", 1],
     ["running", 1],
+    ["queued", 1],
     ["idle", 2],
     ["done", 1],
   ]);

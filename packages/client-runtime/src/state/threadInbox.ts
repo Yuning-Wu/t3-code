@@ -151,7 +151,7 @@ export function assistantEnvironmentKey(
   ]);
 }
 
-type AssistantState = "running" | "waiting" | "idle" | "done";
+type AssistantState = "running" | "queued" | "waiting" | "idle" | "done";
 
 // Titles are untrusted data. A tap only quotes a name in an editable draft, never sends a message.
 export function assistantDraft(title: string, current = "") {
@@ -178,6 +178,7 @@ export function buildAssistantBoard(
   if (!inbox?.assistant) return null;
   const tasks: Record<AssistantState, WorkInboxRow[]> = {
     running: [],
+    queued: [],
     waiting: [],
     idle: [],
     done: [],
@@ -209,7 +210,8 @@ export function buildAssistantBoard(
         continue;
       }
       working.add(item.threadId);
-      tasks[item.state === "unlinked" ? "idle" : item.state].push({
+      const state = item.state === "unlinked" ? "idle" : item.state;
+      tasks[item.queued && state === "idle" ? "queued" : state].push({
         key: JSON.stringify([environmentId, item.id]),
         title: item.title,
         thread,
@@ -240,6 +242,7 @@ export function buildAssistantBoard(
     { key: "attention", label: inbox.needsYou, rows: inbox.items },
     { key: "waiting", label: m(msg("Waiting on others")), rows: tasks.waiting },
     { key: "running", label: m(msg("Agent working")), rows: tasks.running },
+    { key: "queued", label: m(msg("Queued")), rows: tasks.queued },
     { key: "idle", label: m(msg("To do")), rows: tasks.idle },
     { key: "done", label: m(msg("Completed")), rows: tasks.done },
   ] as const;
@@ -271,11 +274,13 @@ export function buildAssistantBoard(
     needsInput: first?.key === "attention",
     overview: m(msg("Work overview")),
     hint: groups.some((group) => group.rows.some((row) => !row.openOnly))
-      ? m(msg("Select a task to discuss it. Use the arrow to open the original."))
+      ? m(msg("Send new work here. Select a task to discuss it, or use the arrow to open it."))
       : null,
     empty:
       warning ??
-      (host.snapshot ? m(msg("Ask about your work or add a task.")) : m(msg("Loading…"))),
+      (host.snapshot
+        ? m(msg("Send a task to run in the background while you keep chatting."))
+        : m(msg("Loading…"))),
     warning,
     openLabel: inbox.openLabel,
     taskLabel: inbox.taskLabel,

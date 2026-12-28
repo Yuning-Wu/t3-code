@@ -18,6 +18,7 @@ const decodeContext = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       result: Schema.Struct({
+        canSubmit: Schema.optionalKey(Schema.Boolean),
         preferences: Schema.Array(Schema.Tuple([Schema.String, Schema.String])).check(
           Schema.isMaxLength(6),
         ),
@@ -98,8 +99,9 @@ export const readAssistantContext = Effect.fn("WorkInbox.assistantContext")(func
     }),
   );
   if (reply._tag === "None") return null;
-  const data = yield* encodeJson(reply.value.result).pipe(Effect.orElseSucceed(() => ""));
-  return data && data.length <= 4500 ? data : null;
+  const { canSubmit, ...summary } = reply.value.result;
+  const data = yield* encodeJson(summary).pipe(Effect.orElseSucceed(() => ""));
+  return data && data.length <= 4500 ? { data, canSubmit: canSubmit === true } : null;
 });
 
 const make = Effect.gen(function* () {

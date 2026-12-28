@@ -1234,6 +1234,7 @@ export const WorkInboxSnapshot = Schema.Struct({
         Schema.Struct({
           ...WorkInboxItem,
           state: Schema.Literals(["running", "waiting", "idle", "unlinked", "done"]),
+          queued: Schema.optionalKey(Schema.Boolean),
         }),
       ).check(Schema.isMaxLength(50)),
       recent: Schema.Array(
