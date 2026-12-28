@@ -132,7 +132,14 @@ it("keeps the assistant available while quiet and separates recent activity from
     desk: {
       threadId: host.assistantThreadId,
       omitted: 0,
-      items: [current, finished, { ...current, id: 3, runId: RunId.make("stale") }],
+      items: [
+        current,
+        finished,
+        { ...current, id: 3, runId: RunId.make("stale") },
+        { ...finished, id: 4, title: "Test", state: "running" as const },
+        { ...finished, id: 5, title: "Schedule", state: "idle" as const },
+        { ...finished, id: 6, title: "Legacy", state: "unlinked" as const },
+      ],
       recent: [recent, thread, shell("assistant", null)].map(({ id, title }) => ({
         threadId: id,
         title,
@@ -156,7 +163,9 @@ it("keeps the assistant available while quiet and separates recent activity from
   const board = buildAssistantBoard(sources, threads, mSource);
   expect(board?.groups.map((group) => [group.key, group.rows.length])).toEqual([
     ["attention", 1],
-    ["following", 1],
+    ["running", 1],
+    ["waiting", 1],
+    ["idle", 2],
     ["recent", 1],
     ["done", 1],
   ]);
@@ -165,9 +174,17 @@ it("keeps the assistant available while quiet and separates recent activity from
     reason: "Other host · Needs approval",
   });
   expect(
-    buildAssistantBoard(sources, threads, mSource, "following")?.selected?.rows[0],
+    buildAssistantBoard(sources, threads, mSource, "waiting")?.selected?.rows[0],
   ).toMatchObject({ openOnly: false, title: "Plan", thread });
   expect(buildAssistantBoard(sources, threads, mSource, null)?.selected).toBeUndefined();
+  const history = [
+    {
+      ...host,
+      snapshot: { ...snapshot, desk: { ...snapshot.desk, items: [finished], recent: [] } },
+    },
+  ];
+  expect(buildAssistantBoard(history, [], mSource)?.selected).toBeUndefined();
+  expect(buildAssistantBoard(history, [], mSource, "done")?.selected?.key).toBe("done");
   expect(buildAssistantBoard([{ ...host, snapshot: null }], [], mSource)?.groups).toEqual([]);
   expect(
     buildAssistantBoard([{ environmentId: host.environmentId, snapshot: null }], [], mSource),

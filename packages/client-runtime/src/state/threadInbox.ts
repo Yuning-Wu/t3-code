@@ -128,7 +128,7 @@ export function buildWorkInbox(
     assistant,
     title: assistant ? m(msg("Work assistant")) : m(msg("Needs you")),
     failed: m(msg("Couldn't open the assistant. Try again.")),
-    needsYou: m(msg("Needs you")),
+    needsYou: assistant ? m(msg("Needs my input")) : m(msg("Needs you")),
     openLabel: m(msg("Open thread")),
     taskLabel: m(msg("Open in Notion")),
     warning: incomplete.length
@@ -151,14 +151,8 @@ export function assistantEnvironmentKey(
   ]);
 }
 
-const stateLabels = {
-  running: msg("In progress"),
-  waiting: msg("Waiting"),
-  idle: msg("Chat idle"),
-  unlinked: msg("No linked chat"),
-  done: msg("Completed"),
-};
-export type AssistantTab = "auto" | "attention" | "following" | "recent" | "done" | null;
+type AssistantState = "running" | "waiting" | "idle" | "done";
+export type AssistantTab = "auto" | "attention" | AssistantState | "recent" | null;
 
 // Titles are untrusted data. A tap only quotes a name in an editable draft, never sends a message.
 export function assistantDraft(title: string, current = "") {
@@ -184,9 +178,13 @@ export function buildAssistantBoard(
   });
   const inbox = buildWorkInbox({ sources: scoped, threads, labels, projectFiltered: false }, m);
   if (!inbox?.assistant) return null;
-  const following: WorkInboxRow[] = [],
-    recent: WorkInboxRow[] = [],
-    done: WorkInboxRow[] = [];
+  const tasks: Record<AssistantState, WorkInboxRow[]> = {
+    running: [],
+    waiting: [],
+    idle: [],
+    done: [],
+  };
+  const recent: WorkInboxRow[] = [];
   const visible = new Map(
     threads
       .filter(
@@ -209,13 +207,13 @@ export function buildAssistantBoard(
         continue;
       }
       working.add(item.threadId);
-      (item.state === "done" ? done : following).push({
+      tasks[item.state === "unlinked" ? "idle" : item.state].push({
         key: JSON.stringify([environmentId, item.id]),
         title: item.title,
         thread,
         environment: null,
-        reason: m(stateLabels[item.state]),
-        progress: item.progress || (item.state === "waiting" ? item.reason : ""),
+        reason: item.progress.startsWith(item.reason) ? "" : item.reason,
+        progress: item.progress,
         notionUrl: item.notionPage ? `https://app.notion.com/p/${item.notionPage}` : null,
       });
     }
@@ -242,9 +240,11 @@ export function buildAssistantBoard(
   }
   const all = [
     { key: "attention", label: inbox.needsYou, rows: inbox.items },
-    { key: "following", label: m(msg("Following")), rows: following },
+    { key: "running", label: m(msg("Agent working")), rows: tasks.running },
+    { key: "waiting", label: m(msg("Waiting on others")), rows: tasks.waiting },
+    { key: "idle", label: m(msg("To do")), rows: tasks.idle },
     { key: "recent", label: m(msg("Recent chats")), rows: recent },
-    { key: "done", label: m(msg("Completed")), rows: done },
+    { key: "done", label: m(msg("Completed")), rows: tasks.done },
   ] as const;
   const names = new Set<string>();
   const duplicates = new Set<string>();
@@ -265,7 +265,9 @@ export function buildAssistantBoard(
       })),
     }));
   const selected =
-    tab === null ? undefined : (groups.find((group) => group.key === tab) ?? groups[0]);
+    tab === null
+      ? undefined
+      : (groups.find((group) => group.key === tab) ?? groups.find((group) => group.key !== "done"));
   return {
     groups,
     selected,
