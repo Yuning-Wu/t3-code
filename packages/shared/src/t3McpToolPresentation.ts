@@ -231,6 +231,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "capabilities",
   ),
   delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
+  delegate_team: tool(["Delegate", "Delegating", "Delegated", "independent tasks"], "delegate"),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
   task_cancel: tool(
     ["Cancel", "Canceling", "Requested cancellation of", "a delegated task"],

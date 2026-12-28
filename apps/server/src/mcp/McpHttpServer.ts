@@ -1160,6 +1160,7 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
  */
 const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
   "delegate_task",
+  "delegate_team",
   "create_threads",
   "t3_thread_launch",
   "t3_thread_send",

@@ -342,6 +342,32 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
 
+/** One local parallel step. Each child has its own normal task receipt and completion. */
+export const OrchestratorMcpDelegateTeamInput = Schema.Struct({
+  clientRequestId: OrchestratorMcpClientRequestId.check(Schema.isMaxLength(128)),
+  goal: TrimmedNonEmptyString.check(Schema.isMaxLength(2_000)).annotate({
+    description:
+      "Shared outcome and constraints. Each member sees this, the titles and its own task.",
+  }),
+  members: Schema.Array(
+    Schema.Struct({
+      title: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+      role: Schema.Literals(["research", "design", "review", "test", "implementation"]),
+      task: TrimmedNonEmptyString.check(Schema.isMaxLength(12_000)),
+    }),
+  ).check(Schema.isMinLength(2), Schema.isMaxLength(3)),
+});
+export type OrchestratorMcpDelegateTeamInput = typeof OrchestratorMcpDelegateTeamInput.Type;
+
+export const OrchestratorMcpDelegateTeamResult = Schema.Struct({
+  members: Schema.Array(
+    Schema.Union([
+      Schema.Struct({ title: Schema.String, receipt: OrchestratorMcpDelegateTaskResult }),
+      Schema.Struct({ title: Schema.String, error: Schema.String }),
+    ]),
+  ),
+});
+
 export const OrchestratorMcpTaskStatusInput = Schema.Struct({
   taskId: NodeId,
 });

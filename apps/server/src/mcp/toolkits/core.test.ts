@@ -778,6 +778,17 @@ it.effect("hides act-as-caller tools from a client caller", () =>
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(error.message).toContain("Tool 'delegate_task' not found");
+    const teamError = yield* server
+      .callTool({ name: "delegate_team", arguments: {} })
+      .pipe(
+        Effect.flip,
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(teamError.message).toContain("Tool 'delegate_team' not found");
   }).pipe(Effect.provide(layerOrchestratorServer())),
 );
 

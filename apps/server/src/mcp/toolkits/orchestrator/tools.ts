@@ -17,6 +17,8 @@ import {
   OrchestratorMcpCreateThreadsResult,
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpDelegateTeamInput,
+  OrchestratorMcpDelegateTeamResult,
   OrchestratorMcpDeleteScheduledTaskInput,
   OrchestratorMcpDeleteScheduledTaskResult,
   OrchestratorMcpEnvironmentTarget,
@@ -107,6 +109,20 @@ const DelegateTaskTool = Tool.make("delegate_task", {
   dependencies,
 })
   .annotate(Tool.Title, "Delegate a child task")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const DelegateTeamTool = Tool.make("delegate_team", {
+  description:
+    "After orchestrator_capabilities, start 2–3 independent local tasks concurrently on your model. Give distinct titles, scope and acceptance criteria. No parent history or secrets. Implementation gets a worktree from HEAD, other roles use plan mode. Each receipt follows delegate_task rules. Check partial errors before any retry.",
+  parameters: OrchestratorMcpDelegateTeamInput,
+  success: OrchestratorMcpDelegateTeamResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Delegate independent tasks")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
@@ -405,6 +421,7 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
+  DelegateTeamTool,
   TaskStatusTool,
   TaskCancelTool,
   WorkflowStopTool,
