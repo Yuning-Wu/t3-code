@@ -3827,6 +3827,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             />
             {showThreadList && (
               <WorkInboxButton
+                activeThread={routeThreadRef}
                 environmentIds={connectedEnvironmentIds}
                 labels={environmentLabelById}
                 threads={visibleThreads}

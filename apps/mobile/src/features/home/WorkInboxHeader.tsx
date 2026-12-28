@@ -44,7 +44,7 @@ export function WorkInboxHeader({
           className="min-h-12 flex-row items-center gap-2 active:opacity-60"
         >
           <SymbolView
-            name="bubble.left.and.bubble.right"
+            name="square.grid.2x2"
             size={18}
             tintColorClassName="accent-primary"
             type="monochrome"

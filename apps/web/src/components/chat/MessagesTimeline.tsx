@@ -385,6 +385,7 @@ interface MessagesTimelineProps {
   /** The footer's content grew, such as a new queued turn or status line. */
   onFooterGrow?: () => void;
   findOpen?: boolean;
+  emptyPlaceholder?: ReactNode;
   hideEmptyPlaceholder?: boolean;
   /** Composer space to center the empty state against; held steady through collapse. */
   emptyPlaceholderInset: number;
@@ -505,6 +506,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   liveFollowEnabled,
   onViewportAttach,
   onFooterGrow,
+  emptyPlaceholder,
   hideEmptyPlaceholder = false,
   emptyPlaceholderInset,
   topFadeEnabled = false,
@@ -1918,21 +1920,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
               {footerStatus}
             </div>
           )}
-          {hideEmptyPlaceholder ? null : (
-            <Empty size="compact">
-              <EmptyMedia variant="icon">
-                <MessageSquareIcon />
-              </EmptyMedia>
-              <EmptyHeader>
-                <EmptyTitle>
-                  <T>No messages yet</T>
-                </EmptyTitle>
-                <EmptyDescription>
-                  <T>Send a message to start the conversation.</T>
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
+          {hideEmptyPlaceholder
+            ? null
+            : (emptyPlaceholder ?? (
+                <Empty size="compact">
+                  <EmptyMedia variant="icon">
+                    <MessageSquareIcon />
+                  </EmptyMedia>
+                  <EmptyHeader>
+                    <EmptyTitle>
+                      <T>No messages yet</T>
+                    </EmptyTitle>
+                    <EmptyDescription>
+                      <T>Send a message to start the conversation.</T>
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ))}
         </div>
       </>
     );

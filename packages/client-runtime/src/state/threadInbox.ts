@@ -152,7 +152,6 @@ export function assistantEnvironmentKey(
 }
 
 type AssistantState = "running" | "waiting" | "idle" | "done";
-export type AssistantTab = "auto" | "attention" | AssistantState | "recent" | null;
 
 // Titles are untrusted data. A tap only quotes a name in an editable draft, never sends a message.
 export function assistantDraft(title: string, current = "") {
@@ -165,7 +164,6 @@ export function buildAssistantBoard(
   sources: readonly InboxSource[],
   threads: readonly EnvironmentThreadShell[],
   m: M,
-  tab: AssistantTab = "auto",
 ) {
   // The host is first in assistantEnvironmentKey. Other machines' native prompts stay local.
   const host = sources[0];
@@ -184,7 +182,8 @@ export function buildAssistantBoard(
     idle: [],
     done: [],
   };
-  const recent: WorkInboxRow[] = [];
+  // A recent chat with the same title still makes a draft ambiguous, even off the board.
+  const names = new Set<string>();
   const visible = new Map(
     threads
       .filter(
@@ -192,13 +191,16 @@ export function buildAssistantBoard(
       )
       .map((thread) => [JSON.stringify([thread.environmentId, thread.id]), thread]),
   );
-  let incomplete = false;
+  let incomplete =
+    host.snapshot !== null && host.snapshot.desk?.threadId !== host.assistantThreadId;
   for (const { environmentId, snapshot, assistantThreadId } of scoped) {
     const desk = snapshot?.desk;
     if (!desk || desk.threadId !== assistantThreadId || snapshot?.unavailable) continue;
-    incomplete ||= desk.omitted > 0 || desk.recentUnavailable === true;
+    incomplete ||= desk.omitted > 0;
     const working = new Set(snapshot?.items.map((item) => item.threadId));
+    const listed = new Set(snapshot?.items.map((item) => item.id));
     for (const item of desk.items) {
+      if (listed.has(item.id)) continue;
       const thread =
         item.threadId === null ? null : visible.get(JSON.stringify([environmentId, item.threadId]));
       if (thread && resolveThreadRequest(thread)) continue;
@@ -212,7 +214,11 @@ export function buildAssistantBoard(
         title: item.title,
         thread,
         environment: null,
-        reason: item.progress.startsWith(item.reason) ? "" : item.reason,
+        reason:
+          item.progress.startsWith(item.reason) ||
+          (item.state === "idle" && item.reason === "原会话空闲")
+            ? ""
+            : item.reason,
         progress: item.progress,
         notionUrl: item.notionPage ? `https://app.notion.com/p/${item.notionPage}` : null,
       });
@@ -227,26 +233,16 @@ export function buildAssistantBoard(
         item.threadId === desk.threadId
       )
         continue;
-      recent.push({
-        key,
-        thread,
-        title: item.title,
-        environment: null,
-        reason: item.project,
-        progress: "",
-        notionUrl: null,
-      });
+      names.add(item.title);
     }
   }
   const all = [
     { key: "attention", label: inbox.needsYou, rows: inbox.items },
-    { key: "running", label: m(msg("Agent working")), rows: tasks.running },
     { key: "waiting", label: m(msg("Waiting on others")), rows: tasks.waiting },
+    { key: "running", label: m(msg("Agent working")), rows: tasks.running },
     { key: "idle", label: m(msg("To do")), rows: tasks.idle },
-    { key: "recent", label: m(msg("Recent chats")), rows: recent },
     { key: "done", label: m(msg("Completed")), rows: tasks.done },
   ] as const;
-  const names = new Set<string>();
   const duplicates = new Set<string>();
   for (const group of all)
     for (const row of group.rows) {
@@ -261,20 +257,28 @@ export function buildAssistantBoard(
       rows: group.rows.map((row) => ({
         ...row,
         openOnly: row.openOnly || duplicates.has(row.title) || !assistantDraft(row.title),
-        reason: [row.environment, row.reason].filter(Boolean).join(" · "),
+        detail: [row.environment, row.reason, row.progress].filter(Boolean).join(" · "),
       })),
     }));
-  const selected =
-    tab === null
-      ? undefined
-      : (groups.find((group) => group.key === tab) ?? groups.find((group) => group.key !== "done"));
+  const first = groups[0];
+  const warning = inbox.warning ?? (incomplete ? m(msg("Some reports are unavailable")) : null);
   return {
     groups,
-    selected,
-    hint: m(msg("Choose a task to discuss or ask “What needs my decision today?”")),
+    summary: groups
+      .filter((group) => group === first || (first?.key !== "attention" && group.key !== "done"))
+      .map((group) => `${group.label} ${group.rows.length}`)
+      .join("  ·  "),
+    needsInput: first?.key === "attention",
+    overview: m(msg("Work overview")),
+    hint: groups.some((group) => group.rows.some((row) => !row.openOnly))
+      ? m(msg("Select a task to discuss it. Use the arrow to open the original."))
+      : null,
+    empty:
+      warning ??
+      (host.snapshot ? m(msg("Ask about your work or add a task.")) : m(msg("Loading…"))),
+    warning,
     openLabel: inbox.openLabel,
     taskLabel: inbox.taskLabel,
-    warning: inbox.warning ?? (incomplete ? m(msg("Some reports are unavailable")) : null),
     title: inbox.title,
   };
 }

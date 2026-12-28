@@ -1645,6 +1645,7 @@ function ThreadRouteContent(
     selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
       ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  const isWorkAssistant = serverConfig?.workAssistantThreadId === selectedThread.id;
   return (
     <>
       {inspectorHeader}
@@ -1670,7 +1671,7 @@ function ThreadRouteContent(
             <ThreadRouteHeader
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
               title={selectedThread.title}
-              project={selectedThreadProject}
+              project={isWorkAssistant ? null : selectedThreadProject}
               statusLabel={threadStatusLabel}
               statusAccent={syncingMessages}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}

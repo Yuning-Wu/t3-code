@@ -15,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, LayoutGridIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -57,6 +57,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
+  isWorkAssistant?: boolean;
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
@@ -89,6 +90,7 @@ function resolveRenameCommit(input: {
 export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
+  isWorkAssistant,
   activeThreadTitle,
   activeThreadLinkOrigin,
   isServerThread,
@@ -330,7 +332,11 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {isWorkAssistant ? (
+          <WorkspaceBreadcrumbItem>
+            <LayoutGridIcon aria-hidden className="size-4 text-primary" />
+          </WorkspaceBreadcrumbItem>
+        ) : activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               {onNewThreadInProject === undefined ? (

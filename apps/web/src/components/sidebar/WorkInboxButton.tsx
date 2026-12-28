@@ -10,7 +10,7 @@ import {
   ArrowUpRightIcon,
   ChevronRightIcon,
   InboxIcon,
-  MessagesSquareIcon,
+  LayoutGridIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 
@@ -30,6 +30,7 @@ import {
 } from "../ui/dialog";
 
 export function WorkInboxButton(props: {
+  readonly activeThread: ScopedThreadRef | null;
   readonly environmentIds: readonly EnvironmentId[];
   readonly labels: ReadonlyMap<EnvironmentId, string>;
   readonly threads: readonly EnvironmentThreadShell[];
@@ -55,6 +56,9 @@ export function WorkInboxButton(props: {
   if (!inbox) return null;
   const { title, items, warning, assistant } = inbox;
   if (assistant) {
+    const current =
+      props.activeThread?.environmentId === assistant.environmentId &&
+      props.activeThread.threadId === assistant.threadId;
     const show = async () => {
       if (opening) return;
       setOpening(true);
@@ -71,13 +75,14 @@ export function WorkInboxButton(props: {
     return (
       <div className="mt-1 px-2">
         <Button
-          variant="ghost"
+          variant={current ? "secondary" : "ghost"}
+          aria-current={current ? "page" : undefined}
           size="sm-touch"
           className="w-full"
           disabled={opening}
           onClick={() => void show()}
         >
-          <MessagesSquareIcon aria-hidden />
+          <LayoutGridIcon aria-hidden className="text-primary" />
           <span className="flex-1 truncate text-start">{title}</span>
           {warning && (
             <TriangleAlertIcon aria-label={warning} className="text-warning-foreground" />

@@ -100,7 +100,7 @@ it("keeps decisions on their own machine and run, and never revives a resolved n
   expect(offline?.items[0]?.notionUrl).toBeNull();
 });
 
-it("keeps the assistant available while quiet and separates recent activity from tracked work", () => {
+it("shows only tasks and live requests, keeping ambiguous chat titles out of drafts", () => {
   const recent = shell("Discuss this", null);
   const host = {
     environmentId: recent.environmentId,
@@ -163,28 +163,54 @@ it("keeps the assistant available while quiet and separates recent activity from
   const board = buildAssistantBoard(sources, threads, mSource);
   expect(board?.groups.map((group) => [group.key, group.rows.length])).toEqual([
     ["attention", 1],
-    ["running", 1],
     ["waiting", 1],
+    ["running", 1],
     ["idle", 2],
-    ["recent", 1],
     ["done", 1],
   ]);
-  expect(board?.selected?.rows[0]).toMatchObject({
+  expect(board?.groups[0]?.rows[0]).toMatchObject({
     openOnly: true,
-    reason: "Other host · Needs approval",
+    detail: "Other host · Needs approval",
   });
-  expect(
-    buildAssistantBoard(sources, threads, mSource, "waiting")?.selected?.rows[0],
-  ).toMatchObject({ openOnly: false, title: "Plan", thread });
-  expect(buildAssistantBoard(sources, threads, mSource, null)?.selected).toBeUndefined();
+  expect(board?.summary).toBe("Needs my input 1");
+  expect(board?.groups[1]?.rows[0]).toMatchObject({ openOnly: false, title: "Plan", thread });
+  const promoted = buildAssistantBoard(
+    [
+      {
+        ...host,
+        snapshot: { ...snapshot, items: [current], desk: { ...snapshot.desk, items: [current] } },
+      },
+    ],
+    threads,
+    mSource,
+  );
+  expect(promoted?.groups.map((group) => group.key)).toEqual(["attention"]);
   const history = [
     {
       ...host,
       snapshot: { ...snapshot, desk: { ...snapshot.desk, items: [finished], recent: [] } },
     },
   ];
-  expect(buildAssistantBoard(history, [], mSource)?.selected).toBeUndefined();
-  expect(buildAssistantBoard(history, [], mSource, "done")?.selected?.key).toBe("done");
+  expect(buildAssistantBoard(history, [], mSource)?.summary).toBe("Completed 1");
+  const quiet = {
+    ...host,
+    snapshot: {
+      ...snapshot,
+      desk: {
+        ...snapshot.desk,
+        recentUnavailable: true,
+        items: [{ ...current, state: "idle" as const, reason: "原会话空闲", progress: "" }],
+      },
+    },
+  };
+  const idle = buildAssistantBoard([quiet], threads, mSource);
+  expect(idle?.warning).toBeNull();
+  expect(idle?.summary).toBe("To do 1");
+  expect(idle?.groups[0]?.rows[0]?.detail).toBe("");
+  expect(
+    buildAssistantBoard([{ ...host, snapshot: { ...snapshot, unavailable: true } }], [], mSource)
+      ?.empty,
+  ).toBe("Some reports are unavailable");
   expect(buildAssistantBoard([{ ...host, snapshot: null }], [], mSource)?.groups).toEqual([]);
   expect(
     buildAssistantBoard([{ environmentId: host.environmentId, snapshot: null }], [], mSource),
@@ -202,7 +228,7 @@ it("keeps the assistant available while quiet and separates recent activity from
       ],
       threads,
       mSource,
-    )?.selected?.rows[0]?.openOnly,
+    )?.groups[0]?.rows[0]?.openOnly,
   ).toBe(true);
   const long = "角色".repeat(80);
   expect(assistantDraft(long, "draft")).toBe(`draft 「${long}」 `);

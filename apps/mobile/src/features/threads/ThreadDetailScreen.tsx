@@ -1924,6 +1924,8 @@ function ThreadDetailBody(
         !props.draftMode &&
         props.serverConfig?.workAssistantThreadId === props.selectedThread.id && (
           <WorkAssistantBoard
+            key={props.selectedThread.id}
+            welcome={!latestRun}
             environmentId={props.environmentId}
             top={navigationHeaderHeight}
             compact={isKeyboardVisible}

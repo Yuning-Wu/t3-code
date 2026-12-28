@@ -39,7 +39,7 @@ export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
           onPress={() => void show()}
           layout={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48 }}
         >
-          <Icon name="bubble.left.and.bubble.right" size={18} color={theme.primary} />
+          <Icon name="square.grid.2x2" size={18} color={theme.primary} />
           <Text fontSize={16} fontWeight="medium" color={theme.foreground} layout={{ flex: 1 }}>
             {inbox.title}
           </Text>

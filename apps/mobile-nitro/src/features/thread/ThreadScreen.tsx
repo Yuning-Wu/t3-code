@@ -1251,9 +1251,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     gitMenu.busy ??
     (syncingMessages
       ? m(msg("Syncing messages…"))
-      : environmentLabel !== undefined
-        ? `${projectTitle} · ${environmentLabel}`
-        : projectTitle);
+      : isWorkAssistant
+        ? (environmentLabel ?? "")
+        : environmentLabel !== undefined
+          ? `${projectTitle} · ${environmentLabel}`
+          : projectTitle);
   const header =
     titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(
@@ -1444,7 +1446,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               })}
         />
         {isWorkAssistant && !guestShare && hasComposer && canOperate ? (
-          <WorkAssistantBoard threadRef={threadRef} />
+          <WorkAssistantBoard key={threadId} threadRef={threadRef} welcome={!latestRun} />
         ) : null}
         <ThreadTimelinePane
           threadRef={threadRef}

@@ -2252,6 +2252,13 @@ export default function ChatView(props: ChatViewProps) {
 
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
+  const discussTask = useStableCallback((text: string) => {
+    const inserted =
+      composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true }) ?? false;
+    if (inserted) scheduleComposerFocusStable();
+    else toastManager.add({ type: "error", title: gt`Unable to add to chat` });
+    return inserted;
+  });
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -4198,6 +4205,19 @@ export default function ChatView(props: ChatViewProps) {
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
+  const isWorkAssistant =
+    !embedded && isServerThread && serverConfig?.workAssistantThreadId === activeThread.id;
+  const showAssistantWelcome =
+    isWorkAssistant && activeMessageCount === 0 && !activeThreadShell?.latestRun;
+  const assistantBoard = isWorkAssistant ? (
+    <WorkAssistantBoard
+      key={activeThreadKey}
+      environmentId={activeThread.environmentId}
+      welcome={showAssistantWelcome}
+      onDiscuss={discussTask}
+    />
+  ) : null;
+
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
@@ -4251,6 +4271,7 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
+              isWorkAssistant={isWorkAssistant}
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={
                 activeThreadShell?.linkOrigin == null
@@ -4274,20 +4295,7 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        {!embedded && isServerThread && serverConfig?.workAssistantThreadId === activeThread.id && (
-          <WorkAssistantBoard
-            key={activeThreadKey}
-            environmentId={activeThread.environmentId}
-            onDiscuss={(text) => {
-              const inserted =
-                composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true }) ??
-                false;
-              if (inserted) scheduleComposerFocusStable();
-              else toastManager.add({ type: "error", title: gt`Unable to add to chat` });
-              return inserted;
-            }}
-          />
-        )}
+        {!showAssistantWelcome && assistantBoard}
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
             findOptions={{
@@ -4450,6 +4458,7 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
+                  emptyPlaceholder={showAssistantWelcome ? assistantBoard : null}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
