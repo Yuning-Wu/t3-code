@@ -378,6 +378,16 @@ const make = Effect.gen(function* () {
         ...(workspace === undefined ? {} : { workspace }),
       })
       .pipe(
+        Effect.tap(({ created }) => {
+          // A replay confirmed an existing thread without consuming this relay's upload.
+          const id = bundle?.attachmentId ?? input.scratch;
+          if (created || id === undefined || !uploadOwners.owns(id, uploadOwner))
+            return Effect.void;
+          return pendingUpload(id, uploadOwner).pipe(
+            Effect.flatMap(({ cleanupPendingUpload }) => cleanupPendingUpload),
+            Effect.ignore,
+          );
+        }),
         Effect.mapError((error) =>
           error._tag === "OrchestratorMcpFailure"
             ? toHandoffError(error)

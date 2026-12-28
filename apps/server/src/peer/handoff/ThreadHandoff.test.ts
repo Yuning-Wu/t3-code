@@ -541,14 +541,8 @@ const makeLaptop = (
       config,
       handoff,
       exportPackage: (input: Parameters<typeof handoff.exportPackage>[0]) =>
-        handoff
-          .exportPackage(input)
-          .pipe(
-            Effect.provideService(ServerConfig.ServerConfig, config),
-            Effect.provide(Layer.succeedContext(laptopSigner)),
-          ),
-      completeHandoff: (input: Parameters<typeof handoff.complete>[0]) =>
-        handoff.complete(input).pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
+        handoff.exportPackage(input).pipe(Effect.provide(Layer.succeedContext(laptopSigner))),
+      completeHandoff: handoff.complete,
     };
   });
 
@@ -2286,6 +2280,78 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+const relayBundle = (
+  a: Effect.Success<ReturnType<typeof makeLaptop>>,
+  b: Effect.Success<ReturnType<typeof serveBox>>,
+  exported: Effect.Success<ReturnType<typeof a.exportPackage>>,
+) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const bundle = exported.importInput.bundle;
+    if (!bundle) return yield* Effect.die("missing bundle");
+    const archive = resolveAttachmentPathById({
+      attachmentsDir: a.config.attachmentsDir,
+      attachmentId: bundle.attachmentId,
+    });
+    if (!archive) return yield* Effect.die("missing archive");
+    const uploads = yield* b.attachmentsDir;
+    yield* fileSystem.makeDirectory(uploads, { recursive: true });
+    const attachmentId = createPendingAttachmentId("bundle");
+    const upload = path.join(uploads, `${attachmentId}.bundle`);
+    yield* fileSystem.copyFile(archive, upload);
+    yield* b.recordUpload(attachmentId, "ws:sender");
+    const result = yield* b.importFromClient(
+      { ...exported.importInput, bundle: { ...bundle, attachmentId } },
+      "ws:sender",
+    );
+    expect(yield* fileSystem.exists(upload)).toBe(false);
+    return result;
+  });
+
+it.live("concurrent client relays and a retry after a lost receipt land only once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* seedThread(a, laptopRepo);
+      const move = {
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+        viaClient: true,
+      };
+      const other = yield* a.handoff.start({ ...move, projectId: ProjectId.make("project:other") });
+      yield* a.completeHandoff({ threadId, handoffId: other.handoffId, failure: "Wrong project" });
+      const first = yield* a.handoff.start(move);
+      const input = { threadId, handoffId: first.handoffId };
+      const [one, two] = yield* Effect.all([a.exportPackage(input), a.exportPackage(input)], {
+        concurrency: "unbounded",
+      });
+      expect(two.importInput.bundle).toEqual(one.importInput.bundle);
+      expect(one.importInput.source.handoffId).toBe(first.handoffId);
+      const landed = yield* relayBundle(a, b, one);
+
+      // Another relay reported failure before the successful import was acknowledged.
+      yield* a.completeHandoff({ ...input, failure: "Upload failed" });
+      const retry = yield* a.handoff.start(move);
+      const again = { threadId, handoffId: retry.handoffId };
+      const exported = yield* a.exportPackage(again);
+      yield* a.completeHandoff({ ...input, failure: "Late failure" }).pipe(Effect.flip);
+      const confirmed = yield* relayBundle(a, b, exported);
+      expect(confirmed).toMatchObject({ created: false, threadId: landed.threadId });
+      yield* a.completeHandoff({ ...again, destinationThreadId: confirmed.threadId });
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+        state: "departed",
+        threadId: landed.threadId,
+      });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live.each([false, true])(
   "shows a pending handoff request and relays an unlinked move in full-access (continue: %s)",
   (continueOnArrival) =>
@@ -2389,29 +2455,7 @@ it.live.each([false, true])(
         yield* fileSystem.writeFileString(path.join(folder, "design.txt"), "handoff");
         const exported = yield* a.exportPackage({ threadId, handoffId });
         expect(exported.archive?.kind).toBe("bundle");
-        if (exported.archive === null || exported.importInput.bundle === undefined) {
-          return yield* Effect.die("expected git bundle archive");
-        }
-        const sourceArchivePath = resolveAttachmentPathById({
-          attachmentsDir: a.config.attachmentsDir,
-          attachmentId: exported.importInput.bundle.attachmentId,
-        });
-        if (sourceArchivePath === null) return yield* Effect.die("missing exported archive");
-
-        const destAttachmentId = createPendingAttachmentId("bundle");
-        const boxAttachmentsDir = yield* b.attachmentsDir;
-        yield* fileSystem.makeDirectory(boxAttachmentsDir, { recursive: true });
-        const destArchivePath = path.join(boxAttachmentsDir, `${destAttachmentId}.bundle`);
-        yield* fileSystem.copyFile(sourceArchivePath, destArchivePath);
-        yield* b.recordUpload(destAttachmentId, "ws:client-session");
-
-        const imported = yield* b.importFromClient(
-          {
-            ...exported.importInput,
-            bundle: { ...exported.importInput.bundle, attachmentId: destAttachmentId },
-          },
-          "ws:client-session",
-        );
+        const imported = yield* relayBundle(a, b, exported);
 
         expect(
           yield* fileSystem.readFileString(

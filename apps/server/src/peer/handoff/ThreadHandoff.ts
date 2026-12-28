@@ -43,6 +43,7 @@ import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
 import { ASSET_ROUTE_PREFIX } from "../../assets/AssetAccess.ts";
@@ -179,17 +180,13 @@ export class ThreadHandoff extends Context.Service<
     readonly exportPackage: (input: {
       readonly threadId: ThreadId;
       readonly handoffId: string;
-    }) => Effect.Effect<
-      ThreadHandoffExportResult,
-      ThreadHandoffError,
-      ServerConfig.ServerConfig | AssetSigner.AssetSigner
-    >;
+    }) => Effect.Effect<ThreadHandoffExportResult, ThreadHandoffError, AssetSigner.AssetSigner>;
     readonly complete: (input: {
       readonly threadId: ThreadId;
       readonly handoffId: string;
       readonly destinationThreadId?: ThreadId | undefined;
       readonly failure?: string | undefined;
-    }) => Effect.Effect<void, ThreadHandoffError, ServerConfig.ServerConfig>;
+    }) => Effect.Effect<void, ThreadHandoffError>;
     /**
      * Declines the request `turnItemId`, cancels a move still waiting for its turn to end, or
      * clears a failed one, so its notice closes on every client.
@@ -314,7 +311,8 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
 };
 
 const make = Effect.gen(function* () {
-  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const config = yield* ServerConfig.ServerConfig;
+  const { baseDir } = config;
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -1459,7 +1457,10 @@ const make = Effect.gen(function* () {
   const start: ThreadHandoff["Service"]["start"] = Effect.fn("ThreadHandoff.start")(
     function* (input) {
       const records = yield* threads
-        .getThreadRecords(input.threadId, ["runs"])
+        .getThreadRecords(input.threadId, ["runs"], {
+          runStatuses: ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+          latestRunLimit: 1,
+        })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
       if (thread.archivedAt !== null) {
@@ -1590,7 +1591,24 @@ const make = Effect.gen(function* () {
             message: SUBAGENTS_STILL_WORK,
           });
         }
-        const moving: OrchestrationV2ThreadHandoff = { state: "departing", ...base };
+        const retry =
+          input.viaClient &&
+          request === undefined &&
+          thread.handoff?.state === "failed" &&
+          thread.handoff.environmentId === input.environmentId
+            ? thread.handoff.clientRetry
+            : undefined;
+        const latest = records.runs.at(-1);
+        const sameMove =
+          retry !== undefined &&
+          retry.projectId === projectId &&
+          retry.latestRunId === (latest?.id ?? null) &&
+          latest?.status !== "rolled_back";
+        const moving: OrchestrationV2ThreadHandoff = {
+          state: "departing",
+          ...base,
+          ...(sameMove ? { clientImportId: retry.importId } : {}),
+        };
         yield* setHandoff(input.threadId, current, moving, "departing", undefined, request?.id);
         if (request === undefined) {
           yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
@@ -1610,6 +1628,7 @@ const make = Effect.gen(function* () {
       readonly sizeBytes: number;
     } | null;
   }
+  const clientMoves = yield* KeyedLock.make<ThreadId>();
   const clientExports = new Map<string, CachedClientExport>();
   const clientExportKey = (threadId: ThreadId, handoffId: string) => `${threadId}:${handoffId}`;
   const cleanupClientExport = (threadId: ThreadId, handoffId: string) => {
@@ -1619,25 +1638,16 @@ const make = Effect.gen(function* () {
     if (cached?.archiveMeta === null || cached?.archiveMeta === undefined) {
       return Effect.void;
     }
-    return Effect.serviceOption(ServerConfig.ServerConfig).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.void,
-          onSome: (config) =>
-            deletePendingAttachment(cached.archiveMeta!.attachmentId).pipe(
-              Effect.provideService(ServerConfig.ServerConfig, config),
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.ignore,
-            ),
-        }),
-      ),
+    return deletePendingAttachment(cached.archiveMeta.attachmentId).pipe(
+      Effect.provideService(ServerConfig.ServerConfig, config),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.ignore,
     );
   };
 
-  const exportPackage: ThreadHandoff["Service"]["exportPackage"] = Effect.fn(
-    "ThreadHandoff.exportPackage",
-  )(function* (input) {
-    const config = yield* ServerConfig.ServerConfig;
+  const getClientExport = Effect.fn("ThreadHandoff.getClientExport")(function* (
+    input: Parameters<ThreadHandoff["Service"]["exportPackage"]>[0],
+  ) {
     const { thread } = yield* threads
       .getThreadRecords(input.threadId, [])
       .pipe(Effect.mapError(notFound));
@@ -1652,6 +1662,7 @@ const make = Effect.gen(function* () {
         message: "This thread has no active client handoff to export.",
       });
     }
+    const importId = handoff.clientImportId ?? handoff.handoffId;
     const key = clientExportKey(input.threadId, input.handoffId);
     const existing = clientExports.get(key);
     if (
@@ -1662,25 +1673,7 @@ const make = Effect.gen(function* () {
           attachmentId: existing.archiveMeta.attachmentId,
         }) !== null)
     ) {
-      const archive =
-        existing.archiveMeta === null
-          ? null
-          : {
-              kind: existing.archiveMeta.kind,
-              relativeUrl: yield* signHandoffAttachmentUrl({
-                attachmentId: existing.archiveMeta.attachmentId,
-                fileName: existing.archiveMeta.fileName,
-                mimeType: existing.archiveMeta.mimeType,
-              }),
-              fileName: existing.archiveMeta.fileName,
-              mimeType: existing.archiveMeta.mimeType,
-              sizeBytes: existing.archiveMeta.sizeBytes,
-            };
-      return {
-        handoffId: input.handoffId,
-        importInput: existing.importInput,
-        archive,
-      };
+      return existing;
     }
 
     const built = yield* Effect.scoped(
@@ -1737,10 +1730,7 @@ const make = Effect.gen(function* () {
             child.worktreePath !== cwd &&
             !checkouts.has(child.worktreePath)
           ) {
-            checkouts.set(
-              child.worktreePath,
-              movedBranch(handoff.handoffId, checkouts.size, child.branch),
-            );
+            checkouts.set(child.worktreePath, movedBranch(importId, checkouts.size, child.branch));
           }
         }
         const requested = [
@@ -1830,7 +1820,7 @@ const make = Effect.gen(function* () {
           const packed = yield* git
             .pack({
               cwd,
-              handoffId: handoff.handoffId,
+              handoffId: importId,
               outDir: tempDir,
               trackedFolders,
               extras: requested,
@@ -1862,7 +1852,7 @@ const make = Effect.gen(function* () {
         );
         const importInput: OrchestratorMcpThreadImportInput = {
           ...(thread.group ? { group: thread.group } : {}),
-          source: yield* moveSource(input.threadId, handoff.handoffId, cwd, lfs, extras),
+          source: yield* moveSource(input.threadId, importId, cwd, lfs, extras),
           ...(projectId === undefined
             ? archiveMeta === null
               ? {}
@@ -1884,31 +1874,33 @@ const make = Effect.gen(function* () {
     );
 
     clientExports.set(key, built);
-    const archive =
-      built.archiveMeta === null
-        ? null
-        : {
-            kind: built.archiveMeta.kind,
-            relativeUrl: yield* signHandoffAttachmentUrl({
-              attachmentId: built.archiveMeta.attachmentId,
-              fileName: built.archiveMeta.fileName,
-              mimeType: built.archiveMeta.mimeType,
-            }),
-            fileName: built.archiveMeta.fileName,
-            mimeType: built.archiveMeta.mimeType,
-            sizeBytes: built.archiveMeta.sizeBytes,
-          };
-    return {
-      handoffId: input.handoffId,
-      importInput: built.importInput,
-      archive,
-    };
+    return built;
   });
+
+  const exportPackage: ThreadHandoff["Service"]["exportPackage"] = Effect.fn(
+    "ThreadHandoff.exportPackage",
+  )(
+    function* (input) {
+      const { importInput, archiveMeta } = yield* getClientExport(input);
+      const archive =
+        archiveMeta === null
+          ? null
+          : {
+              kind: archiveMeta.kind,
+              relativeUrl: yield* signHandoffAttachmentUrl(archiveMeta),
+              fileName: archiveMeta.fileName,
+              mimeType: archiveMeta.mimeType,
+              sizeBytes: archiveMeta.sizeBytes,
+            };
+      return { handoffId: input.handoffId, importInput, archive };
+    },
+    (effect, input) => clientMoves.withLock(input.threadId, effect),
+  );
 
   const complete: ThreadHandoff["Service"]["complete"] = Effect.fn("ThreadHandoff.complete")(
     function* (input) {
-      const { thread } = yield* threads
-        .getThreadRecords(input.threadId, [])
+      const { thread, runs } = yield* threads
+        .getThreadRecords(input.threadId, ["runs"], { latestRunLimit: 1 })
         .pipe(Effect.mapError(notFound));
       const handoff = thread.handoff;
       if (handoff?.state === "departed" && handoff.handoffId === input.handoffId) {
@@ -1936,6 +1928,9 @@ const make = Effect.gen(function* () {
             environmentId: handoff.environmentId,
             label: handoff.label,
             threadId: input.destinationThreadId,
+            ...(handoff.clientImportId === undefined
+              ? {}
+              : { clientImportId: handoff.clientImportId }),
           },
           "departed",
         );
@@ -1947,8 +1942,14 @@ const make = Effect.gen(function* () {
         environmentId: handoff.environmentId,
         label: handoff.label,
         lastError: input.failure ?? "The destination environment could not import the thread.",
+        clientRetry: {
+          importId: handoff.clientImportId ?? handoff.handoffId,
+          projectId: handoff.projectId,
+          latestRunId: runs.at(-1)?.id ?? null,
+        },
       });
     },
+    (effect, input) => clientMoves.withLock(input.threadId, effect),
   );
 
   const cancel: ThreadHandoff["Service"]["cancel"] = Effect.fn("ThreadHandoff.cancel")(
@@ -1991,6 +1992,7 @@ const make = Effect.gen(function* () {
         handoff.handoffId,
       );
     },
+    (effect, input) => clientMoves.withLock(input.threadId, effect),
   );
 
   const adopt: ThreadHandoff["Service"]["adopt"] = Effect.fn("ThreadHandoff.adopt")(
@@ -2087,7 +2089,7 @@ const make = Effect.gen(function* () {
     const expected = yield* importedThreadId(crypto, {
       environmentId: hereId,
       threadId,
-      handoffId: move.handoffId,
+      handoffId: move.clientImportId ?? move.handoffId,
     });
     if (move.threadId !== expected) return;
     const { thread: target } = yield* forwarding.readThread(scopeFor(thread), move.environmentId, {

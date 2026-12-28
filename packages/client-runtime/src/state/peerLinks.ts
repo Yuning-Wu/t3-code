@@ -283,8 +283,8 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
     },
   ): Effect.Effect<void> => {
     const relayKey = `${input.sourceEnvironmentId}:${input.threadId}:${input.handoffId}`;
-    if (inFlightClientRelays.has(relayKey)) return Effect.void;
     return Effect.suspend(() => {
+      if (inFlightClientRelays.has(relayKey)) return Effect.void;
       inFlightClientRelays.add(relayKey);
       return Effect.gen(function* () {
         const exported = yield* Effect.exit(

@@ -230,6 +230,8 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     label: Schema.String,
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
+    /** A retry has its own command receipts but still addresses the original import. */
+    clientImportId: Schema.optionalKey(TrimmedNonEmptyString),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
     sentScratch: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
@@ -238,6 +240,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
   Schema.Struct({
     state: Schema.Literal("departed"),
     handoffId: TrimmedNonEmptyString,
+    clientImportId: Schema.optionalKey(TrimmedNonEmptyString),
     environmentId: EnvironmentId,
     label: Schema.String,
     threadId: ThreadId,
@@ -248,6 +251,13 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     environmentId: EnvironmentId,
     label: Schema.String,
     lastError: Schema.String,
+    clientRetry: Schema.optionalKey(
+      Schema.Struct({
+        importId: TrimmedNonEmptyString,
+        projectId: Schema.optional(ProjectId),
+        latestRunId: Schema.NullOr(RunId),
+      }),
+    ),
   }),
 ]);
 export type OrchestrationV2ThreadHandoff = typeof OrchestrationV2ThreadHandoff.Type;
