@@ -36,6 +36,7 @@ import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
+  threadBackgroundWait,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useMarkThreadVisited, useThreadActions } from "../../hooks/useThreadActions";
 import { settleAndAdvance } from "../../settleAndAdvance";
@@ -722,6 +723,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           environmentId,
           threadId: activeThread.id,
           tasks: activeBackgroundTasks,
+          wait: threadBackgroundWait(activeThread),
           turnItems,
           locale,
           // Interrupt stops the active run first, not this work; the composer owns that Stop.

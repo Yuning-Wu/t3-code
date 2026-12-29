@@ -41,6 +41,7 @@ import {
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
   isBackgroundWorkRefusal,
+  splitPendingBackgroundWork,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -191,7 +192,7 @@ import {
   ThreadInspectorPreviewContext,
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
-import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { BackgroundWorkLines, ThreadWaitRow } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
@@ -287,6 +288,11 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
   mergeBack: null;
+  wait: {
+    readonly threadRef: ScopedThreadRef;
+    readonly title: string;
+    readonly startedAtMs: number | null;
+  };
   lifecycle: { readonly threadRef: ScopedThreadRef; readonly lifecycle: ThreadLifecycle };
 };
 
@@ -329,6 +335,11 @@ const samePendingGuestRow = (
   right: { readonly data: Rows["pendingGuest"] },
 ) => left.data.guestName === right.data.guestName && left.data.message === right.data.message;
 
+const sameWaitRow = (
+  left: { readonly data: Rows["wait"] },
+  right: { readonly data: Rows["wait"] },
+) => left.data.title === right.data.title && left.data.startedAtMs === right.data.startedAtMs;
+
 const renderers = {
   ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, renderEntry])) as Record<
     EntryCellType,
@@ -347,6 +358,9 @@ const renderers = {
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
   ),
   mergeBack: () => <PendingMergeBackRow />,
+  wait: ({ item }: { readonly item: { readonly data: Rows["wait"] } }) => (
+    <ThreadWaitRow {...item.data} />
+  ),
   lifecycle: ({ item }: { readonly item: { readonly data: Rows["lifecycle"] } }) => (
     <ThreadLifecycleRow {...item.data} />
   ),
@@ -1282,6 +1296,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : { title, subtitle };
 
   const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
+  const work = useMemo(
+    () =>
+      shell?.pendingBackgroundTasks.length
+        ? splitPendingBackgroundWork(shell, accessory === "background", m)
+        : null,
+    [shell, accessory, m],
+  );
   const openThreadReview = useCallback(
     () =>
       canUseInspectorColumn
@@ -1346,11 +1367,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             onClose={accessory === "side-chats" ? hideAccessory : null}
           />
         ) : null}
-        {backgroundTasks.length > 0 ? (
+        {shell && work ? (
           <BackgroundWorkLines
             threadRef={threadRef}
+            tasks={shell.pendingBackgroundTasks}
+            work={work}
             canOperate={canOperate}
-            showBackground={accessory === "background"}
             onClose={accessory === "background" ? hideAccessory : null}
           />
         ) : null}
@@ -1375,7 +1397,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [
       accessory,
       approval,
-      backgroundTasks.length,
       canOperate,
       canUseInspectorColumn,
       environmentId,
@@ -1389,6 +1410,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       sideChatsShown,
       threadRef,
       toggleAgentsInspector,
+      work,
     ],
   );
 
@@ -1465,6 +1487,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) : null}
         <ThreadTimelinePane
           threadRef={threadRef}
+          waitTitle={accessory === "background" ? null : (work?.background?.title ?? null)}
+          waitStartedAtMs={work?.waitStartedAtMs ?? null}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
@@ -1561,6 +1585,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
 interface ThreadTimelinePaneProps {
   readonly threadRef: ScopedThreadRef;
+  readonly waitTitle: string | null;
+  readonly waitStartedAtMs: number | null;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
@@ -1586,6 +1612,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const {
     threadRef,
     guestShare,
+    waitTitle,
+    waitStartedAtMs,
     shellPreparing,
     hasWorktree,
     syncingMessages,
@@ -1694,6 +1722,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           worktreeSetup: sameWorktreeSetupRow,
           pendingGuest: samePendingGuestRow,
           mergeBack: () => true,
+          wait: sameWaitRow,
           lifecycle: (left, right) => left.data.lifecycle === right.data.lifecycle,
         },
       }),
@@ -1942,6 +1971,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         },
       });
     }
+    if (waitTitle !== null && projection !== null) {
+      listed.push({
+        type: "wait",
+        key: `wait:${threadId}`,
+        data: { threadRef, title: waitTitle, startedAtMs: waitStartedAtMs },
+      });
+    }
     if (lifecycle !== null && projection !== null) {
       listed.push({
         type: "lifecycle",
@@ -2090,6 +2126,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           );
         }
         if (previous.type === "mergeBack" || item.type === "mergeBack") return false;
+        if (previous.type === "wait" || item.type === "wait") {
+          return previous.type !== "wait" || item.type !== "wait" || !sameWaitRow(previous, item);
+        }
         if (previous.type === "lifecycle" || item.type === "lifecycle") {
           return (
             previous.type !== "lifecycle" ||
@@ -2141,6 +2180,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     openAtLastUserMessage,
     latestRun,
     lifecycle,
+    waitTitle,
+    waitStartedAtMs,
     loadError,
     locale,
     m,

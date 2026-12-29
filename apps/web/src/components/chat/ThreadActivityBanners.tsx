@@ -16,14 +16,17 @@ import {
   presentProviderGoal,
   providerGoalControls,
   type RunStopPresentation,
+  type threadBackgroundWait,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
+import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, T, Var } from "gt-react";
 import {
   CircleDashedIcon,
   CircleStopIcon,
+  ClockIcon,
   GitBranchIcon,
   MessageCircleIcon,
   ShieldQuestionIcon,
@@ -270,6 +273,7 @@ interface BackgroundWorkNowInput {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+  readonly wait?: ReturnType<typeof threadBackgroundWait>;
   readonly turnItems: ThreadStructure["turnItems"];
   readonly locale: string | undefined;
   readonly stopDisabled: boolean;
@@ -288,7 +292,8 @@ function backgroundWorkNowItem(
   resolve: MessageResolver,
 ): ThreadNowItem | null {
   const { onOpenThread } = input;
-  const presentation = presentPendingBackgroundWork(input.tasks, resolve);
+  const wait = forUser ? null : input.wait;
+  const presentation = presentPendingBackgroundWork(wait?.tasks ?? input.tasks, resolve);
   if (presentation === null) return null;
   const rows = presentation.items.map((task) => {
     const itemKey =
@@ -322,11 +327,13 @@ function backgroundWorkNowItem(
     .filter((row) => row.activity)
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
-  const startedAtMs = only?.startedAtMs ?? null;
+  const startedAtMs = wait?.startedAtMs ?? only?.startedAtMs ?? null;
   return {
     id: `${forUser ? "user-action" : "background-work"}:${input.threadId}`,
     icon: forUser ? (
       <UserExclamationIcon className="text-info-foreground" />
+    ) : presentation.waiting ? (
+      <ClockIcon />
     ) : rows.every(isCommand) ? (
       <TerminalIcon />
     ) : (
@@ -358,7 +365,7 @@ function backgroundWorkNowItem(
       ))
     ) : only ? (
       only.activity
-    ) : newest ? (
+    ) : wait && rows.every(isPullRequestWatchTask) ? null : newest ? (
       <>
         {newest.label}: {newest.activity}
       </>
@@ -379,21 +386,23 @@ function backgroundWorkNowItem(
           />
         )}
         <BackgroundWorkDetailsTrigger
+          compact={wait != null && !input.stopping}
           environmentId={input.environmentId}
           threadId={input.threadId}
           tasks={input.tasks}
           turnItems={input.turnItems}
           lineLabel={forUser ? undefined : only?.task.label}
-        />
-        {input.showStop ? (
-          <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
-            {input.stopping ? (
-              <T>Stopping...</T>
-            ) : (
-              <T context="verb, stops background work">Stop</T>
-            )}
-          </InlineButton>
-        ) : null}
+        >
+          {input.showStop ? (
+            <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
+              {input.stopping ? (
+                <T>Stopping...</T>
+              ) : (
+                <T context="verb, stops background work">Stop</T>
+              )}
+            </InlineButton>
+          ) : null}
+        </BackgroundWorkDetailsTrigger>
       </>
     ),
     details: (

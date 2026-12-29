@@ -34,6 +34,7 @@ import {
   deriveThreadWait,
   isGenericBackgroundCommandLabel,
   isPullRequestWatchTask,
+  taskHoldsCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -59,6 +60,7 @@ import {
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
+import { resolveThreadListStatus, threadStatusTimerStart } from "./threadStatus.ts";
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
 import type { M } from "gt-i18n";
@@ -882,6 +884,30 @@ function joinWithAnd(parts: ReadonlyArray<string>, resolve: M): string {
   return resolve(msg`${{ items }} and ${{ last: parts.at(-1)! }}`);
 }
 
+function watchReference(item: Pick<PendingBackgroundWorkItem, "kind" | "taskId">) {
+  return item.kind === "monitor" && isPullRequestWatchTask(item)
+    ? /#\d+$/u.exec(item.taskId)?.[0]
+    : undefined;
+}
+
+function watchReferences(items: ReadonlyArray<Pick<PendingBackgroundWorkItem, "kind" | "taskId">>) {
+  const watches = new Map<string, string>();
+  for (const item of items) {
+    const reference = watchReference(item);
+    if (reference !== undefined) watches.set(item.taskId, reference);
+  }
+  return watches;
+}
+
+function watchList(watches: ReadonlyMap<string, string>, resolve: M) {
+  const numbers = [...watches.values()];
+  const references =
+    new Set(numbers).size === numbers.length
+      ? numbers
+      : [...watches.keys()].map((taskId) => taskId.slice(taskId.indexOf(":") + 1));
+  return joinWithAnd(references, resolve);
+}
+
 export function compactBackgroundWorkLabels<Label>(
   items: ReadonlyArray<{
     readonly taskId: string;
@@ -892,20 +918,10 @@ export function compactBackgroundWorkLabels<Label>(
 ) {
   if (items.length < 2) return items;
 
-  const watches = new Map<string, string>();
-  for (const item of items) {
-    if (item.kind !== "monitor" || !isPullRequestWatchTask(item)) continue;
-    const reference = /#\d+$/u.exec(item.taskId)?.[0];
-    if (reference !== undefined) watches.set(item.taskId, reference);
-  }
+  const watches = watchReferences(items);
   if (watches.size < 2) return items;
 
-  const numbers = [...watches.values()];
-  const references =
-    new Set(numbers).size === numbers.length
-      ? numbers
-      : [...watches.keys()].map((taskId) => taskId.slice(taskId.indexOf(":") + 1));
-  const list = joinWithAnd(references, resolve);
+  const list = watchList(watches, resolve);
   const label = resolve(msg`Watching pull requests ${{ references: list }}`);
   const first = watches.keys().next().value;
   return items.flatMap<{ readonly taskId: string; readonly label: Label | string }>((item) => {
@@ -1037,7 +1053,8 @@ export function presentPendingBackgroundWork(
   const waiting = backgroundWorkHoldsCompletion(tasks);
   const items = tasks
     .map((task): PendingBackgroundWorkItem => {
-      const description = task.description?.trim();
+      const reference = task.awaited ? watchReference(task) : undefined;
+      const description = reference ? `PR ${reference}` : task.description?.trim();
       const commandLabel =
         description !== undefined && (task.kind === "command" || task.kind === "monitor")
           ? commandDisplayText(description)
@@ -1082,6 +1099,13 @@ export function presentPendingBackgroundWork(
       : backgroundWorkSingleTitle(only.kind, waiting, resolve);
     return { title, items, waiting };
   }
+  if (waiting && tasks.every((task) => task.awaited && isPullRequestWatchTask(task))) {
+    const watches = watchReferences(items);
+    if (watches.size === items.length) {
+      const label = `PR ${watchList(watches, resolve)}`;
+      return { title: resolve(msg`Waiting · ${{ label }}`), items, waiting };
+    }
+  }
   const counts = new Map<BackgroundWorkKind, number>();
   for (const item of items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
   const groups = joinWithAnd(
@@ -1095,16 +1119,33 @@ export function presentPendingBackgroundWork(
   };
 }
 
-/**
- * Awaited work only the user can finish, such as unlocking a phone, apart from the thread's own
- * background work. The thread reads as Input because of `userAction`, so it is shown on its own.
- */
+/** The idle interval since the last reply, not the age of a watch that may span several turns. */
+export function threadBackgroundWait(thread: EnvironmentThreadShell) {
+  if (thread.runtime?.status !== "idle" || resolveThreadListStatus(thread) !== "waiting") {
+    return null;
+  }
+  const tasks = thread.pendingBackgroundTasks.filter(
+    (task) => task.needsUserAction !== true && taskHoldsCompletion(task),
+  );
+  if (tasks.length === 0) return null;
+  const start = Date.parse(threadStatusTimerStart("waiting", thread) ?? "");
+  return { tasks, startedAtMs: Number.isFinite(start) ? start : null };
+}
+
+/** The collapsed line names only work holding the thread open. User actions always get their own line. */
 export function splitPendingBackgroundWork(
-  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  thread: EnvironmentThreadShell,
+  expanded: boolean,
   resolve: M = mSource,
 ) {
+  const tasks = thread.pendingBackgroundTasks;
+  const wait = threadBackgroundWait(thread);
   const forUser = presentPendingBackgroundWork(
     tasks.filter((task) => task.needsUserAction === true),
+    resolve,
+  );
+  const background = presentPendingBackgroundWork(
+    expanded ? tasks.filter((task) => task.needsUserAction !== true) : (wait?.tasks ?? []),
     resolve,
   );
   return {
@@ -1122,10 +1163,8 @@ export function splitPendingBackgroundWork(
               }}`,
             ),
           },
-    background: presentPendingBackgroundWork(
-      tasks.filter((task) => task.needsUserAction !== true),
-      resolve,
-    ),
+    waitStartedAtMs: wait?.startedAtMs ?? null,
+    background,
   };
 }
 

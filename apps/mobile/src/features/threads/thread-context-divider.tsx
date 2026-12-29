@@ -1,9 +1,13 @@
-import { useGT } from "gt-react-native";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { ShimmeringWorkContent } from "./thread-work-log";
+import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 export function ThreadContextDivider(props: {
   label: string;
@@ -55,6 +59,9 @@ export interface ThreadStatusLineModel {
   readonly key: string;
   readonly icon: AppSymbolName;
   readonly label: string;
+  readonly timer?:
+    | { readonly environmentId: EnvironmentId; readonly startedAtMs: number }
+    | undefined;
   readonly accessibilityLabel?: string;
   /** Tapping the label opens the state's detail. */
   readonly onOpen?: () => void;
@@ -66,6 +73,19 @@ export interface ThreadStatusLineModel {
   };
 }
 
+function StatusElapsed({
+  environmentId,
+  startedAtMs,
+}: NonNullable<ThreadStatusLineModel["timer"]>) {
+  const now = toServerClock(environmentId, useVisibleSecondClock(true));
+  const messages = useMessages();
+  return (
+    <Text className="ms-1 shrink-0 text-xs tabular-nums text-foreground-muted">
+      {formatWholeSecondsDuration(now - startedAtMs, messages)}
+    </Text>
+  );
+}
+
 /** A thread state that closes the feed with its one action, left-aligned as on web. */
 export function ThreadStatusLine(props: {
   readonly line: ThreadStatusLineModel;
@@ -75,14 +95,36 @@ export function ThreadStatusLine(props: {
   const gt = useGT();
   const { line } = props;
   const { action } = line;
+  const compact = line.key === "background" && !action && !props.onClose;
   const body = (
     <>
       <SymbolView name={line.icon} size={13} tintColor={props.iconColor} type="monochrome" />
-      <Text className="shrink font-t3-medium text-xs text-foreground-muted" numberOfLines={1}>
+      <Text
+        className={
+          compact
+            ? "shrink font-t3-medium text-xs text-foreground-secondary"
+            : "shrink font-t3-medium text-xs text-foreground-muted"
+        }
+        numberOfLines={1}
+      >
         {line.label}
       </Text>
+      {line.timer ? <StatusElapsed {...line.timer} /> : null}
+      {compact ? <SymbolView name="chevron.right" size={10} tintColor={props.iconColor} /> : null}
     </>
   );
+  if (compact && line.onOpen) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={line.accessibilityLabel ?? line.label}
+        onPress={line.onOpen}
+        className="min-h-11 flex-row items-center gap-1.5 px-1 active:opacity-60"
+      >
+        {body}
+      </Pressable>
+    );
+  }
   return (
     <View
       className={

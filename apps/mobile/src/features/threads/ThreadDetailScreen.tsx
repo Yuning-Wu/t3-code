@@ -903,8 +903,12 @@ function ThreadDetailBody(
     }
     setGoalCommandPending(false);
   };
-  const tasks = props.selectedThread.pendingBackgroundTasks;
-  const { userAction, background } = splitPendingBackgroundWork(tasks, messages);
+  const backgroundExpanded = props.onCloseBackground !== undefined;
+  const { userAction, background, waitStartedAtMs } = splitPendingBackgroundWork(
+    props.selectedThread,
+    backgroundExpanded,
+    messages,
+  );
   const extensionStatus = props.extensionStatuses?.length
     ? {
         label: `Pi · ${props.extensionStatuses.map((status) => status.text).join(" · ")}`,
@@ -921,11 +925,14 @@ function ThreadDetailBody(
     if (work === null || contentPresentationKind !== "ready") return null;
     return {
       key,
-      icon: key === "user-action" ? "user.exclamation" : work.waiting ? "person.2" : "terminal",
+      icon: key === "user-action" ? "user.exclamation" : work.waiting ? "clock" : "terminal",
       label: work.title,
-      // The user's title already names its tasks.
+      timer:
+        key === "background" && waitStartedAtMs !== null
+          ? { environmentId: props.environmentId, startedAtMs: waitStartedAtMs }
+          : undefined,
       accessibilityLabel:
-        key === "user-action"
+        key === "user-action" || work.items.length === 1
           ? work.title
           : `${work.title}: ${compactBackgroundWorkLabels(work.items, messages)
               .map((item) => item.label)
@@ -948,9 +955,8 @@ function ThreadDetailBody(
         : undefined,
     };
   };
-  // The background line shows only while its toggle is on; the user's line always shows.
-  const backgroundLine = props.onCloseBackground ? workLine("background", background, true) : null;
-  const userActionLine = workLine("user-action", userAction, backgroundLine === null);
+  const backgroundLine = workLine("background", background, backgroundExpanded);
+  const userActionLine = workLine("user-action", userAction, !backgroundLine?.action);
   const lifecycleLine = ((): ThreadStatusLineModel | null => {
     if (contentPresentationKind !== "ready" || !(lifecycleSnoozed || settled || woke)) return null;
     const actionLabel = lifecycleSnoozed
@@ -992,7 +998,11 @@ function ThreadDetailBody(
       },
     };
   })();
-  const statusLines = [userActionLine, lifecycleLine].filter((line) => line !== null);
+  const statusLines = [
+    userActionLine,
+    backgroundExpanded ? null : backgroundLine,
+    lifecycleLine,
+  ].filter((line) => line !== null);
   const goalPresentation =
     props.selectedThread.goal !== null && contentPresentationKind === "ready"
       ? presentProviderGoal(

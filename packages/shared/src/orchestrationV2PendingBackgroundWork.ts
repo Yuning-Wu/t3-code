@@ -161,7 +161,7 @@ export function backgroundWorkHoldsCompletion(
   return tasks.some(taskHoldsCompletion);
 }
 
-function taskHoldsCompletion(task: Pick<PendingBackgroundWorkTask, "kind" | "awaited">) {
+export function taskHoldsCompletion(task: Pick<PendingBackgroundWorkTask, "kind" | "awaited">) {
   return task.awaited === true || backgroundWorkKindHoldsCompletion(task.kind);
 }
 

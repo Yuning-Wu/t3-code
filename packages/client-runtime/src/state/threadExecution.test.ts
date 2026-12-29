@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   TurnItemId,
   NodeId,
   MessageId,
@@ -22,7 +23,8 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
-import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { presentThreadShell } from "./models.ts";
+import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
   canResumeThread,
   deriveLatestThreadRun,
@@ -33,6 +35,7 @@ import {
   isBackgroundWorkStopPending,
   presentPendingBackgroundWork,
   presentRunStop,
+  splitPendingBackgroundWork,
   threadRuntimeHasInterruptibleRun,
   deriveThreadPendingBackgroundTasks,
 } from "./threadExecution.ts";
@@ -715,6 +718,37 @@ describe("usageLimitNoticeResetAt", () => {
 });
 
 describe("presentPendingBackgroundWork", () => {
+  it("keeps a watched PR visible after a follow-up reply, but not when only passive work remains", () => {
+    const watch = {
+      taskId: "pull-request-watch:github.com/example/repo#4355",
+      kind: "monitor",
+      description: "Watching pull request #4355",
+    } as const;
+    const server = { taskId: "server", kind: "command", description: "dev server" } as const;
+    const afterReply = (pending: boolean) =>
+      presentThreadShell(EnvironmentId.make("test"), {
+        ...v2ThreadShell,
+        latestRunId: RunId.make("follow-up"),
+        latestRunCompletedAt: now,
+        status: "completed",
+        pendingBackgroundTasks: [server, pending ? { ...watch, awaited: true } : watch],
+      });
+    const thread = afterReply(true);
+    const collapsed = splitPendingBackgroundWork(thread, false);
+    expect(collapsed.background?.title).toBe("Waiting · PR #4355");
+    expect(collapsed.waitStartedAtMs).toBe(now.epochMilliseconds);
+    const pair = [
+      { ...watch, awaited: true },
+      { ...watch, awaited: true, taskId: "pull-request-watch:github.com/example/repo#7" },
+    ] as const;
+    expect(presentPendingBackgroundWork(pair)?.title).toBe("Waiting · PR #4355 and #7");
+    expect(splitPendingBackgroundWork(thread, true).background?.items).toHaveLength(2);
+    expect(
+      splitPendingBackgroundWork({ ...thread, connectionPhase: "offline" }, false).background,
+    ).toBeNull();
+    expect(splitPendingBackgroundWork(afterReply(false), false).background).toBeNull();
+  });
+
   it("falls back to generic command copy instead of rendering placeholder titles like Ran command", () => {
     const placeholder = presentPendingBackgroundWork([
       { taskId: "cmd-1", kind: "command", description: "Ran command" },

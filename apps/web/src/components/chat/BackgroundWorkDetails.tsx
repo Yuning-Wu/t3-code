@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useId, useState, type ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";
@@ -176,7 +177,12 @@ function PendingSubagentRow({
   );
 }
 
-export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
+export function BackgroundWorkDetailsTrigger(
+  props: BackgroundWorkCommonProps & {
+    readonly compact: boolean;
+    readonly children: React.ReactNode;
+  },
+) {
   const gt = useGT();
   const { open, setOpen, panelId } = useThreadNowDisclosure();
   const streamsOutput = useCommandOutputStreaming(props.environmentId);
@@ -211,16 +217,33 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
   }
   const repeatsLine =
     !!only && !only.addsToLine && (!only.outputItemId || only.outputItemId !== outputSeenFor);
+  // A command may have no details to open. Keep its Stop reachable on the line.
+  const compact = props.compact && !only && !open;
   return (
-    <InlineButton
-      aria-expanded={open}
-      aria-controls={panelId}
-      // Expanding details that only repeat the line is noise, unless the line is cut off or already open.
-      className={!open && repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : undefined}
-      onClick={() => setOpen(!open)}
-    >
-      {open ? <T>Hide</T> : <T>Details</T>}
-    </InlineButton>
+    <>
+      <InlineButton
+        aria-expanded={open}
+        aria-controls={panelId}
+        tone={compact ? "muted" : "default"}
+        // Expanding details that only repeat the line is noise, unless the line is cut off or already open.
+        className={!open && repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        {compact ? (
+          <>
+            <span className="sr-only">
+              <T>Details</T>
+            </span>
+            <ChevronRightIcon aria-hidden className="rtl:rotate-180" />
+          </>
+        ) : open ? (
+          <T>Hide</T>
+        ) : (
+          <T>Details</T>
+        )}
+      </InlineButton>
+      {compact ? null : props.children}
+    </>
   );
 }
 

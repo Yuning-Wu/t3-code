@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type {
   EnvironmentThreadShell,
@@ -15,7 +16,7 @@ import {
   makeBackgroundWorkTurnItemsSelector,
   type PendingBackgroundWorkItem,
   presentPendingBackgroundWork,
-  splitPendingBackgroundWork,
+  type splitPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -32,7 +33,11 @@ import {
   type PendingBackgroundWorkTask,
   pullRequestWatchTaskId,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import {
+  formatDuration,
+  formatLiveDuration,
+  formatWholeSecondsDuration,
+} from "@t3tools/shared/orchestrationTimingCopy";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -41,13 +46,9 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import {
-  m as mNow,
-  type MessageResolver,
-  useFormattingLocale,
-  useMessages,
-} from "../../i18n/messages.ts";
-import { useElapsedClock } from "../../lib/useSecondClock.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useElapsedClock, useSecondClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
@@ -87,14 +88,6 @@ const COMMAND_LINES = 4;
 const COMMAND_CHARS = 160;
 const OUTPUT_LINES = 12;
 const OUTPUT_CHARS = 2000;
-
-function usePendingBackgroundWork(threadRef: ScopedThreadRef, resolve: MessageResolver) {
-  const tasks = useAtomValue(
-    environmentThreadShells.threadShellAtom(threadRef),
-    (shell) => shell?.pendingBackgroundTasks,
-  );
-  return { tasks: tasks ?? [], presentation: presentPendingBackgroundWork(tasks ?? [], resolve) };
-}
 
 /** The sheet's three sections: agents (those asking for input first), other work, watched pull requests. */
 function backgroundWorkSections(input: {
@@ -691,21 +684,62 @@ export function ThreadBackgroundWorkScreen() {
   );
 }
 
-/**
- * apps/mobile's background status lines above the composer: work only the user can finish, then
- * (while `showBackground`) what still runs, each opening the list. One Stop interrupts the whole
- * run, so both lines share its state and only one offers it. An accepted Stop stays pending
- * while those tasks are listed, for a while.
- */
+export function ThreadWaitRow(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly title: string;
+  readonly startedAtMs: number | null;
+}) {
+  const theme = useTheme();
+  const focused = useIsFocused();
+  const m = useMessages();
+  const now = useSecondClock(focused && props.startedAtMs !== null);
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  return (
+    <Pressable
+      accessibilityTitle={props.title}
+      onPress={() => navigation.push("ThreadBackgroundWork", props.threadRef)}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 16,
+        minHeight: 44,
+      }}
+    >
+      <Icon name="clock" size={13} color={theme.iconSubtle} />
+      <Text
+        fontSize={12}
+        fontWeight="medium"
+        color={theme.secondary}
+        numberOfLines={1}
+        layout={{ flexShrink: 1 }}
+      >
+        {props.title}
+      </Text>
+      {focused && props.startedAtMs !== null ? (
+        <Text fontSize={12} color={theme.muted} layout={{ marginLeft: 4 }}>
+          {formatWholeSecondsDuration(
+            toServerClock(props.threadRef.environmentId, now) - props.startedAtMs,
+            m,
+          )}
+        </Text>
+      ) : null}
+      <Icon name="chevron.right" size={10} color={theme.iconSubtle} />
+    </Pressable>
+  );
+}
+
+/** One Stop interrupts the whole run, so only one line offers it. */
 export function BackgroundWorkLines(props: {
   readonly threadRef: ScopedThreadRef;
+  readonly tasks: ReadonlyArray<PendingBackgroundWorkTask>;
+  readonly work: ReturnType<typeof splitPendingBackgroundWork>;
   readonly canOperate: boolean;
-  readonly showBackground: boolean;
   readonly onClose: (() => void) | null;
 }) {
-  const m = useMessages();
-  const { tasks } = usePendingBackgroundWork(props.threadRef, m);
-  const { userAction, background } = splitPendingBackgroundWork(tasks, m);
+  const { tasks, work } = props;
+  const { userAction } = work;
+  const background = props.onClose ? work.background : null;
   const [stop, setStop] = useState<{
     readonly taskIds: ReadonlyArray<string>;
     readonly accepted: boolean;
@@ -745,7 +779,6 @@ export function BackgroundWorkLines(props: {
       );
     }
   };
-  const showBackground = props.showBackground && background !== null;
   const stopControl = { pending, canOperate: props.canOperate, onStop: () => void runStop() };
 
   return (
@@ -755,14 +788,14 @@ export function BackgroundWorkLines(props: {
           threadRef={props.threadRef}
           icon="user.exclamation"
           title={userAction.title}
-          stop={showBackground ? null : stopControl}
+          stop={background ? null : stopControl}
           onClose={null}
         />
       )}
-      {showBackground ? (
+      {background ? (
         <BackgroundWorkLine
           threadRef={props.threadRef}
-          icon={background.waiting ? "person.2" : "terminal"}
+          icon={background.waiting ? "clock" : "terminal"}
           title={background.title}
           stop={stopControl}
           onClose={props.onClose}
