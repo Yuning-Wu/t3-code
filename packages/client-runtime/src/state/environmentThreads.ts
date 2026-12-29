@@ -569,8 +569,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   committed.acceptsBoundedSnapshots === true,
                 ),
               )
-            : // The consumer may still be waiting out its delay; an expanded thread queues
-              // only cache repairs, which must survive leaving the thread.
+            : // Flush the last unexpanded page or a pending repair, never the expanded history.
               queuedSnapshot !== undefined && queuedSnapshot !== savedSnapshot
               ? persist(queuedSnapshot)
               : Effect.void,
@@ -1599,7 +1598,26 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 ];
               },
             );
-            if (applied._tag === "loaded") yield* remember();
+            if (applied._tag === "loaded") {
+              // A running thread defers saving until close. Keep the page and its own
+              // cursor together before remember() replaces it with the expanded history.
+              const { data, history } = committed.state;
+              if (
+                !history.expanded &&
+                !committed.persisted &&
+                Option.isSome(data) &&
+                queuedSnapshot?.projection !== data.value
+              ) {
+                queuedSnapshot = snapshotToPersist(
+                  committed.sequence,
+                  committed.eventLogId,
+                  data.value,
+                  history,
+                  committed.acceptsBoundedSnapshots === true,
+                );
+              }
+              yield* remember();
+            }
             return applied;
           }),
         );

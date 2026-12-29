@@ -94,6 +94,29 @@ const BASE_PROJECTION: OrchestrationV2ThreadProjection = {
   thread: { ...v2Projection.thread, title: "Cached thread" },
 };
 
+const RUNNING_PROJECTION: OrchestrationV2ThreadProjection = {
+  ...BASE_PROJECTION,
+  runs: [
+    {
+      id: RunId.make("run-running"),
+      threadId: THREAD_ID,
+      ordinal: 1,
+      providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+      modelSelection: BASE_PROJECTION.thread.modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make("message-running"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "running",
+      requestedAt: v2Now,
+      startedAt: v2Now,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    },
+  ],
+};
+
 const TEST_DEFECT = { defect: "Malformed snapshot" } as const;
 const decodeProjectedTurnItem = Schema.decodeEffect(
   Schema.toCodecJson(OrchestrationV2ProjectedTurnItem),
@@ -891,6 +914,64 @@ describe("EnvironmentThreads", () => {
           ...(hasEarlierUserMessage ? { hasEarlierUserMessage: true } : {}),
         }),
       );
+    it.effect("opens the last unexpanded page of a running thread before the server replies", () =>
+      Effect.gen(function* () {
+        const tail = command("tail", "completed", 0, 2);
+        const older = command("older-command", "completed", 0, 1);
+        const closed = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const harness = yield* makeHarness({
+              socketSnapshots: true,
+              completionMarker: true,
+              historyHttpClient: HttpClient.make((request) =>
+                Effect.succeed(historyPage(request, [localRow(older, 0)], null)),
+              ),
+            });
+            yield* Queue.offer(harness.inputs, {
+              ...snapshot({ ...cachedItem(tail), runs: RUNNING_PROJECTION.runs }, 6),
+              historyCursor: "before-tail",
+              hasMoreHistory: true,
+            });
+            yield* Queue.offer(harness.inputs, { kind: "synchronized", eventLogId: "log-1" });
+            yield* Queue.offer(harness.inputs, titleUpdated("Before paging", 7));
+            yield* awaitThreadState(harness.observed, (state) => state.sequence === 7);
+            expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+            yield* Queue.offer(harness.inputs, titleUpdated("After paging", 8));
+            const expanded = yield* awaitThreadState(
+              harness.observed,
+              (state) => state.sequence === 8,
+            );
+            expect(expanded.history.expanded).toBe(true);
+            expect(Option.getOrThrow(expanded.data).visibleTurnItems).toHaveLength(2);
+            expect(yield* Ref.get(harness.savedThreads)).toHaveLength(0);
+            return harness;
+          }),
+        );
+        const saved = yield* Ref.get(closed.savedThreads);
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({
+          snapshotSequence: 7,
+          eventLogId: "log-1",
+          historyCursor: "before-tail",
+          hasMoreHistory: true,
+        });
+        const reopened = yield* makeHarness({
+          loadCached: Effect.succeedSome(saved[0]!),
+          completionMarker: true,
+        });
+        yield* awaitSubscriptionCount(reopened, 1);
+        const initial = yield* SubscriptionRef.get(reopened.threadState);
+        const projection = Option.getOrThrow(initial.data);
+        expect(projection.thread.title).toBe("Before paging");
+        expect(projection.visibleTurnItems.map((row) => row.sourceItemId)).toEqual([tail.id]);
+        expect(yield* Ref.get(reopened.lastSubscribeAfterSequence)).toBe(7);
+        yield* Queue.offer(reopened.inputs, titleUpdated("After paging", 8));
+        yield* Queue.offer(reopened.inputs, synchronized());
+        const live = yield* awaitThreadState(reopened.observed, (state) => state.status === "live");
+        expect(Option.getOrThrow(live.data).thread.title).toBe("After paging");
+      }),
+    );
+
     it.effect("loads a long unwrapped turn through its user message and resumes failed pages", () =>
       Effect.gen(function* () {
         const prompt = {
@@ -2427,29 +2508,7 @@ describe("EnvironmentThreads", () => {
     Effect.gen(function* () {
       const scope = yield* Scope.make();
       const harness = yield* makeHarness().pipe(Effect.provideService(Scope.Scope, scope));
-      const running: OrchestrationV2ThreadProjection = {
-        ...BASE_PROJECTION,
-        runs: [
-          {
-            id: RunId.make("run-running"),
-            threadId: THREAD_ID,
-            ordinal: 1,
-            providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
-            modelSelection: BASE_PROJECTION.thread.modelSelection,
-            providerThreadId: null,
-            userMessageId: MessageId.make("message-running"),
-            rootNodeId: null,
-            activeAttemptId: null,
-            status: "running",
-            requestedAt: v2Now,
-            startedAt: v2Now,
-            completedAt: null,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        ],
-      };
-      yield* Queue.offer(harness.inputs, snapshot(running, 4));
+      yield* Queue.offer(harness.inputs, snapshot(RUNNING_PROJECTION, 4));
       yield* Queue.offer(harness.inputs, titleUpdated("Streaming update", 5));
       yield* awaitThreadState(
         harness.observed,

@@ -3753,7 +3753,7 @@ it.effect.each(["thread", "shell"] as const)(
 // a snapshot. The shell cases are a client that just loaded the HTTP snapshot of a pruned
 // database: it gets the marker, and the project identities only when it does not name them.
 it.effect.each([
-  { scope: "thread", knowsIdentities: false, isRepository: true, kinds: [] },
+  { scope: "thread", knowsIdentities: false, isRepository: true, kinds: ["synchronized"] },
   {
     scope: "shell",
     knowsIdentities: false,
@@ -3808,13 +3808,25 @@ it.effect.each([
         updatedAt: now,
       });
       const subscription = Effect.gen(function* () {
+        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
         if (scope === "thread") {
-          return yield* subscribeOrchestrationV2Thread({
+          const stream = yield* subscribeOrchestrationV2Thread({
             threadId,
             afterSequence: last!.sequence,
-          }).pipe(Effect.as([]));
+            requestCompletionMarker: true,
+          }).pipe(
+            Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+              ...events,
+              prunedThroughSequence: Effect.die("An unchanged thread needs no pruning check"),
+              getAgentReplayStats: () => Effect.die("An unchanged thread has no replay"),
+            }),
+          );
+          return yield* stream.pipe(
+            Stream.takeUntil((item) => item.kind === "synchronized"),
+            Stream.map((item) => item.kind),
+            Stream.runCollect,
+          );
         }
-        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
         const stream = yield* subscribeOrchestrationV2Shell({
           afterSequence: last!.sequence,
           requestCompletionMarker: true,

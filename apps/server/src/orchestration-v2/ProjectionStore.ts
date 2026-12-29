@@ -4948,10 +4948,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       WHERE run_id = live.run_id AND status = 'superseded'
                     )
                   ORDER BY +live.ordinal ASC LIMIT 1
+                ), live_tail AS MATERIALIZED (
+                  SELECT live_item.ordinal
+                  FROM orchestration_v2_projection_turn_items AS live_item
+                  WHERE live_item.run_id = (SELECT run_id FROM live_run)
+                    -- Check ownership on the window index. The run index alone can
+                    -- include another thread, and checking the table reads tool payloads.
+                    AND EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_turn_items AS owner
+                        INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+                      WHERE owner.thread_id = ${threadId} AND owner.ordinal = live_item.ordinal
+                        AND owner.inline_work_output >= 0 AND owner.rowid = live_item.rowid
+                    )
+                    AND live_item.ordinal >= ${boundary.ordinal}
+                    AND live_item.ordinal <= COALESCE(
+                      (
+                        SELECT ordinal FROM orchestration_v2_projection_turn_items
+                        WHERE thread_id = ${threadId}
+                          AND turn_item_id = ${window.anchorItemId ?? null}
+                        LIMIT 1
+                      ),
+                      9223372036854775807
+                    )
+                  ORDER BY live_item.ordinal DESC
+                  LIMIT ${tailRows}
                 ), visible_tail AS (
                   SELECT ordinal FROM (
                     SELECT ordinal FROM eligible
-                    WHERE ordinal >= ${boundary.ordinal}
+                    -- UNION deduplicates ordinals. Only a full tail of distinct live
+                    -- rows can rule out older conversation rows before qualifying them.
+                    WHERE ordinal >= COALESCE((
+                      SELECT MIN(ordinal) FROM live_tail HAVING COUNT(DISTINCT ordinal) = ${tailRows}
+                    ), ${boundary.ordinal})
                       AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
                       ${
                         deferTurnEnabled
@@ -4977,27 +5005,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ORDER BY ordinal DESC
                     LIMIT ${tailRows}
                   )
-                  UNION
-                  SELECT ordinal FROM (
-                    SELECT live_item.ordinal
-                    FROM orchestration_v2_projection_turn_items AS live_item
-                    -- The unary plus keeps this on the run index, whose ordinal order ends
-                    -- the walk at the limit.
-                    WHERE live_item.run_id = (SELECT run_id FROM live_run)
-                      AND +live_item.thread_id = ${threadId}
-                      AND live_item.ordinal >= ${boundary.ordinal}
-                      AND live_item.ordinal <= COALESCE(
-                        (
-                          SELECT ordinal FROM orchestration_v2_projection_turn_items
-                          WHERE thread_id = ${threadId}
-                            AND turn_item_id = ${window.anchorItemId ?? null}
-                          LIMIT 1
-                        ),
-                        9223372036854775807
-                      )
-                    ORDER BY live_item.ordinal DESC
-                    LIMIT ${tailRows}
-                  )
+                  UNION SELECT ordinal FROM live_tail
                   ORDER BY ordinal DESC
                   LIMIT ${tailRows}
                 ), turn AS (

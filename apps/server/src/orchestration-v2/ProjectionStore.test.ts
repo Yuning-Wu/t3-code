@@ -6569,6 +6569,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         // Nothing below the newest 502 rows is read to find the tail.
         const fullSteps = liveSteps();
         assert.isAbove(fullSteps, 0);
+        // Old conversation rows are expensive to qualify, even when the live rows
+        // alone already fill the tail. Changing their type must not add a scan.
+        copy
+          .prepare(`UPDATE orchestration_v2_projection_turn_items
+          SET type = 'assistant_message' WHERE thread_id = ? AND ordinal BETWEEN 2 AND 498`)
+          .run(threadId);
+        assert.isAtMost(liveSteps(), fullSteps * 1.1);
         deleteOrdinals(2, 498);
         assert.isAtMost(fullSteps, liveSteps() * 1.1);
         // The rows themselves are read only from the newest page, not from all 502.
@@ -6588,6 +6595,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .map((row) => String(row.detail));
         assert.isTrue(
           plan.some((detail) => detail.includes("turn_items_conversation_idx")),
+          plan.join("\n"),
+        );
+        assert.isTrue(
+          plan.some((detail) => detail.includes("live_item USING COVERING INDEX")),
           plan.join("\n"),
         );
       }
