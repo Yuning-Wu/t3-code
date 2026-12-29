@@ -813,19 +813,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rememberedPosition?.atEnd !== false &&
     lastUserMessageRowIndex(rows) >= 0;
   const opensAwayFromEnd = rememberedPosition?.atEnd === false || anchorLastUserMessage;
-  // A shrinking bottom inset is a layout settle: it can reveal an earlier row whose measured
-  // height the animated follow only chases, so the end follows instantly until new rows land.
-  const [insetShrink, setInsetShrink] = useState({
-    inset: contentInsetEndAdjustment,
-    rows: null as ReadonlyArray<MessagesTimelineRow> | null,
-  });
-  if (insetShrink.inset !== contentInsetEndAdjustment) {
-    setInsetShrink({
-      inset: contentInsetEndAdjustment,
-      rows: contentInsetEndAdjustment < insetShrink.inset ? rows : insetShrink.rows,
-    });
-  }
-  const insetSettling = insetShrink.rows === rows;
   const readAloudSettings = useClientSettings((settings) => settings.readAloud);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
   useEffect(
@@ -1210,6 +1197,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timelineRowHistoryEndOrdinal,
     (row) => (row.kind === "turn-fold" && !row.expanded ? row.runId : undefined),
   );
+  const historyHasMore = historyControls?.hasMoreHistory ?? false;
+  const historyLoading = historyControls?.loading ?? false;
+  const historyError = historyControls?.error ?? null;
+  const firstHistoryRow = rows[0];
+  const historyLeadingItemId =
+    firstHistoryRow === undefined
+      ? null
+      : firstHistoryRow.kind === "work" || firstHistoryRow.kind === "work-live"
+        ? (firstHistoryRow.groupedEntries[0]?.id ?? firstHistoryRow.id)
+        : firstHistoryRow.id;
   const historyAutoLoadSuppressed =
     restoringThreadPosition ||
     settlingListIdentity !== null ||
@@ -1220,6 +1217,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   );
   const autoLoadThreadKeyRef = useRef(listIdentityKey);
+  const pendingUpwardNavigationRef = useRef(false);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
   const headerSizeRef = useRef(0);
   const handleListMetricsChange = useStableCallback((metrics: { readonly headerSize: number }) => {
@@ -1243,6 +1241,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       contentSize: scrollNode.scrollHeight,
       timestampMs: performance.now(),
       suppressed: historyAutoLoadSuppressed,
+      followingEnd: liveFollowEnabled,
     };
     const gaps: ThreadHistoryAutoLoadGap[] = [];
     if (gapSeamsByRow.size > 0 && historyControls?.onLoadGap) {
@@ -1260,18 +1259,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
         }
       }
     }
-    const firstRow = rows[0];
-    const leadingItemId =
-      firstRow === undefined
-        ? null
-        : firstRow.kind === "work" || firstRow.kind === "work-live"
-          ? (firstRow.groupedEntries[0]?.id ?? firstRow.id)
-          : firstRow.id;
     const boundary: ThreadHistoryAutoLoadBoundary = {
-      hasMoreHistory: historyControls?.hasMoreHistory ?? false,
-      loading: historyControls?.loading ?? false,
-      error: historyControls?.error ?? null,
-      leadingItemId,
+      hasMoreHistory: historyHasMore,
+      loading: historyLoading,
+      error: historyError,
+      leadingItemId: historyLeadingItemId,
       gaps,
     };
     const next = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
@@ -1280,7 +1272,35 @@ const ConversationTimeline = memo(function ConversationTimeline({
       boundary,
     });
     historyAutoLoadRef.current = next.state;
+    // A short first page has no scroll range. Honor an upward gesture once
+    // the prepend has settled, so its temporary end offsets cannot re-arm follow.
+    if (
+      type === "layout-settled" &&
+      pendingUpwardNavigationRef.current &&
+      liveFollowEnabled &&
+      !viewport.suppressed &&
+      viewport.contentSize > viewport.viewportSize
+    ) {
+      navigateTimeline();
+      listRef.current?.anchorVisibleContent();
+      pendingUpwardNavigationRef.current = false;
+    }
+    if (
+      viewport.suppressed ||
+      !liveFollowEnabled ||
+      next.state.phase === "idle" ||
+      next.state.phase === "paused-error"
+    ) {
+      pendingUpwardNavigationRef.current = false;
+    }
     if (next.effect?.type === "load" && historyControls) {
+      if (
+        type === "intent-up" &&
+        liveFollowEnabled &&
+        viewport.contentSize <= viewport.viewportSize
+      ) {
+        pendingUpwardNavigationRef.current = true;
+      }
       if (next.effect.target.kind === "top") {
         historyControls.onLoadEarlier();
       } else {
@@ -1302,16 +1322,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
   const handleScrollStable = useStableCallback(handleScroll);
-  const historyHasMore = historyControls?.hasMoreHistory ?? false;
-  const historyLoading = historyControls?.loading ?? false;
-  const historyError = historyControls?.error ?? null;
-  const firstHistoryRow = rows[0];
-  const historyLeadingItemId =
-    firstHistoryRow === undefined
-      ? null
-      : firstHistoryRow.kind === "work" || firstHistoryRow.kind === "work-live"
-        ? (firstHistoryRow.groupedEntries[0]?.id ?? firstHistoryRow.id)
-        : firstHistoryRow.id;
   const historyGapsSignature =
     historyControls?.gaps?.map((gap) => `${gap.seamItemId}:${gap.ordinal}`).join(",") ?? "";
   const syncHistoryAutoLoadStable = useStableCallback(
@@ -1326,6 +1336,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }) => {
       if (autoLoadThreadKeyRef.current !== snapshot.threadKey) {
         autoLoadThreadKeyRef.current = snapshot.threadKey;
+        pendingUpwardNavigationRef.current = false;
         cancelAutoLoadSettleFrame();
         historyAutoLoadRef.current = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
           type: "reset",
@@ -1419,6 +1430,41 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     handleScroll();
   });
+  // The last page or replay batch can clear its loading flag as it lands. Keep its
+  // measurements instant too, or Legend queues animated pins for each page.
+  const catchingUp = syncing || historyLoading;
+  const pinInputs = {
+    catchingUp,
+    inset: contentInsetEndAdjustment,
+    leading: historyLeadingItemId,
+    gaps: historyGapsSignature,
+    count: timelineEntries.length,
+  };
+  const [pin, setPin] = useState({
+    ...pinInputs,
+    instantRows: null as ReadonlyArray<MessagesTimelineRow> | null,
+  });
+  const windowChanged = pin.leading !== historyLeadingItemId || pin.gaps !== historyGapsSignature;
+  if (
+    pin.catchingUp !== catchingUp ||
+    pin.inset !== contentInsetEndAdjustment ||
+    windowChanged ||
+    pin.count !== timelineEntries.length ||
+    (pin.instantRows !== null && pin.instantRows !== rows)
+  ) {
+    setPin({
+      ...pinInputs,
+      instantRows:
+        pin.catchingUp ||
+        windowChanged ||
+        timelineEntries.length > pin.count + 1 ||
+        contentInsetEndAdjustment < pin.inset ||
+        pin.instantRows === rows
+          ? rows
+          : null,
+    });
+  }
+  const instantPin = catchingUp || pin.instantRows === rows;
   const maintainScrollAtEnd =
     citationPositioning ||
     (restoringThreadPosition && opensAwayFromEnd) ||
@@ -1426,13 +1472,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !liveFollowEnabled ||
     fullscreenAppRowId !== null
       ? false
-      : isWorking &&
-          !syncing &&
-          !prefersReducedMotion &&
-          settlingListIdentity === null &&
-          !insetSettling
+      : isWorking && !instantPin && !prefersReducedMotion && settlingListIdentity === null
         ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
         : TIMELINE_MAINTAIN_SCROLL_AT_END;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replace an in-flight smooth pin before Legend retargets it to the new history
+  useLayoutEffect(() => {
+    if (
+      maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END ||
+      restoringThreadPosition ||
+      !instantPin
+    )
+      return;
+    const list = listRef.current;
+    const state = list?.getState();
+    if (!list || !state?.isFollowingEnd || state.data !== rows) return;
+    const node = list.getScrollableNode();
+    if (node && node.scrollHeight - node.clientHeight - node.scrollTop > 1) {
+      void list.scrollToEnd({ animated: false });
+    }
+  }, [instantPin, listRef, maintainScrollAtEnd, restoringThreadPosition, rows]);
   // Legend animates every end pin of an animated list and queues resize pins behind a running
   // smooth scroll, so narrowing the timeline or shrinking its height pushes the live end away.
   // The scroll observer fires before Legend's item ResizeObserver, so also pin after rewrapped
@@ -1701,6 +1759,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
+      if (
+        navigation.source === "command" ||
+        ("direction" in navigation && navigation.direction === "down")
+      ) {
+        pendingUpwardNavigationRef.current = false;
+      }
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&
         navigation.direction === "up" &&

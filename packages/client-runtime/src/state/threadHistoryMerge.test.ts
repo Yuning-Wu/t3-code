@@ -1698,6 +1698,19 @@ describe("threadHistoryAutoLoad", () => {
     });
     expect(anchored.effect).toBeNull();
     expect(anchored.state.phase).toBe("idle");
+
+    // A smooth end pin moves partway through the same gap before it reaches the bottom.
+    const following = transitionThreadHistoryAutoLoad(state, {
+      type: "scroll",
+      viewport: viewport({
+        scrollOffset: 6_800,
+        contentSize: 10_000,
+        timestampMs: 1_050,
+        followingEnd: true,
+      }),
+      boundary: boundary({ hasMoreHistory: false, leadingItemId: "item-40", gaps }),
+    });
+    expect(following.effect).toBeNull();
   });
 
   it("loads detached gaps in scroll direction and never lets a visible gap below viewportTop starve top", () => {

@@ -26,6 +26,8 @@ export interface ThreadHistoryAutoLoadViewport {
   readonly timestampMs: number;
   /** True during initial positioning, thread-switch restore, find navigation, or citation jumps. */
   readonly suppressed: boolean;
+  /** A programmatic end pin can cross a gap without the reader navigating toward it. */
+  readonly followingEnd?: boolean;
 }
 
 export interface ThreadHistoryScrollSample {
@@ -269,6 +271,7 @@ function pickAutoLoadTarget(input: {
     return null;
   }
 
+  if (viewport.followingEnd) return null;
   const lowerReach = Math.min(viewportTop, prevTop);
   let bestGap: { readonly seamItemId: string; readonly distance: number } | null = null;
   for (const gap of boundary.gaps) {

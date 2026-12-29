@@ -554,6 +554,78 @@ describe("MessagesTimeline work rows", () => {
     expect(screen.text()).toContain("Interim findings");
   });
 
+  it("keeps the live end in view without fetching a gap while catching up", async () => {
+    setup();
+    const runId = RunId.make("catch-up");
+    const props = {
+      ...baseProps(),
+      isWorking: true,
+      runningRunId: runId,
+      latestRun: { runId, status: "running" as const, startedAt: CREATED_AT, completedAt: null },
+    };
+    const prompt = message("Check the pending tasks", { runId }, "prompt");
+    const replies = Array.from({ length: 40 }, (_, index) => {
+      const id = `update-${index}`;
+      return {
+        ...message(
+          `Progress ${index}\n\n${"Detail line\n\n".repeat(3)}`,
+          { role: "assistant", runId },
+          id,
+        ),
+        projectedItem: v2Item("assistant_message", { id, ordinal: 100 + index }),
+      };
+    });
+    const onLoadGap = vi.fn(async () => {});
+    const timeline = (start: number, end: number, syncing = false, loading = false) => (
+      <div style={{ height: 480, width: 720 }}>
+        <MessagesTimeline
+          {...props}
+          syncing={syncing}
+          timelineEntries={[prompt, ...replies.slice(start, end)]}
+          historyControls={{
+            hasMoreHistory: true,
+            loading,
+            error: null,
+            onLoadEarlier: () => {},
+            gaps: [{ seamItemId: `update-${start}`, ordinal: 100 + start }],
+            onLoadGap,
+          }}
+        />
+      </div>
+    );
+    await using screen = await renderElement(timeline(20, 22, true));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => expect(distance()).toBeLessThan(2));
+    using scrollTo = vi.spyOn(viewport, "scrollTo");
+    const smooth = expect.objectContaining({ behavior: "smooth" });
+    // A cached tail is replaced in the same commit that marks the thread live.
+    await screen.rerender(timeline(20, 38));
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(1000);
+      expect(distance()).toBeLessThan(2);
+    });
+    expect(scrollTo).not.toHaveBeenCalledWith(smooth);
+    expect(onLoadGap).not.toHaveBeenCalled();
+
+    // A page can land during a smooth live pin, or as its loading flag clears.
+    await screen.rerender(timeline(20, 39));
+    await vi.waitFor(() => expect(scrollTo).toHaveBeenCalledWith(smooth));
+    scrollTo.mockClear();
+    const previousEnd = viewport.scrollTop;
+    await screen.rerender(timeline(10, 39, false, true));
+    expect(distance()).toBeLessThan(2);
+    await screen.rerender(timeline(0, 39));
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(previousEnd + 1000);
+      expect(distance()).toBeLessThan(2);
+    });
+    expect(scrollTo).not.toHaveBeenCalledWith(smooth);
+    expect(onLoadGap).not.toHaveBeenCalled();
+    await screen.rerender(timeline(0, 40));
+    await vi.waitFor(() => expect(scrollTo).toHaveBeenCalledWith(smooth));
+  });
+
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
@@ -1654,10 +1726,12 @@ describe("MessagesTimeline citations", () => {
     entries,
     routeThreadKey,
     citationRequest,
+    historyControls,
   }: {
     entries: Entry[];
     routeThreadKey: string;
     citationRequest: NonNullable<TimelineProps["citationRequest"]> | null;
+    historyControls?: TimelineProps["historyControls"];
   }) {
     const [staticProps] = useState(baseProps);
     const listRef = useRef<LegendListRef | null>(null);
@@ -1689,6 +1763,7 @@ describe("MessagesTimeline citations", () => {
           routeThreadKey={routeThreadKey}
           displayThreadKey={routeThreadKey}
           timelineEntries={entries}
+          historyControls={historyControls}
           citationRequest={citationRequest}
           citationHistory={{ _tag: "found" }}
           liveFollowEnabled={follow.timelineLiveFollowEnabled}
@@ -1705,6 +1780,40 @@ describe("MessagesTimeline citations", () => {
       </div>
     );
   }
+
+  it("holds a short page after scrolling up for history until the reader returns to the end", async () => {
+    setup();
+    const { routeThreadKey } = baseProps();
+    const onLoadEarlier = vi.fn();
+    const entries = Array.from({ length: 40 }, (_, index) =>
+      message(`Question ${index}\n\n${"Detail ".repeat(50)}`, {}, `question-${index}`),
+    );
+    const timeline = (start: number, end: number, loading = false) => (
+      <CitationFollowTimeline
+        entries={entries.slice(start, end)}
+        routeThreadKey={routeThreadKey}
+        citationRequest={null}
+        historyControls={{ hasMoreHistory: start > 0, loading, error: null, onLoadEarlier }}
+      />
+    );
+    await using screen = await renderElement(timeline(29, 30));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await expect.element(screen.getByText("Question 29")).toBeVisible();
+    expect(viewport.scrollHeight).toBe(viewport.clientHeight);
+    await userEvent.wheel(viewport, { delta: { x: 0, y: -400 } });
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+    await screen.rerender(timeline(29, 30, true));
+    await screen.rerender(timeline(0, 30));
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(1000));
+    await screen.rerender(timeline(0, 36));
+    const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+    expect(distance()).toBeGreaterThan(300);
+    await userEvent.wheel(viewport, { delta: { x: 0, y: viewport.scrollHeight } });
+    await vi.waitFor(() => expect(distance()).toBeLessThan(2));
+    await screen.rerender(timeline(0, 40));
+    await vi.waitFor(() => expect(distance()).toBeLessThan(2));
+  });
 
   it("releases follow when a diagonal wheel over the minimap scrolls the timeline up", async () => {
     setup();
