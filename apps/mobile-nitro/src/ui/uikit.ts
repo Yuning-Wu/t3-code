@@ -29,6 +29,29 @@ export function waitForScrollIdle(): Promise<void> {
   return native.waitForScrollIdle();
 }
 
+/** Keep one native waiter per list. A streaming update replaces the pending rows without
+ * retaining every earlier version until the user's scroll finishes. */
+export function createScrollIdleScheduler() {
+  let waiting = false;
+  let pending: (() => void) | undefined;
+  const flush = () => {
+    waiting = false;
+    const submit = pending;
+    pending = undefined;
+    submit?.();
+  };
+  return (submit: () => void) => {
+    pending = submit;
+    if (!waiting) {
+      waiting = true;
+      void waitForScrollIdle().then(flush, flush);
+    }
+    return () => {
+      if (pending === submit) pending = undefined;
+    };
+  };
+}
+
 /** A native action sheet; resolves the chosen index, or -1. */
 export function chooseOption(
   title: string,

@@ -1552,6 +1552,7 @@ describe("threadHistoryAutoLoad", () => {
     contentSize: 3_200,
     timestampMs: 1_000,
     suppressed: false,
+    followingEnd: false,
     ...overrides,
   });
 
@@ -1674,7 +1675,7 @@ describe("threadHistoryAutoLoad", () => {
   it("loads top history on explicit intent-up when already resting at offset 0", () => {
     const result = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
       type: "intent-up",
-      viewport: viewport({ scrollOffset: 0, contentSize: 600 }),
+      viewport: viewport({ scrollOffset: 0, contentSize: 600, followingEnd: true }),
       boundary: boundary(),
     });
     expect(result.effect).toEqual({ type: "load", target: { kind: "top" } });

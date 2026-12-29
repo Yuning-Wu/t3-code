@@ -1565,7 +1565,14 @@ describe("EnvironmentThreads", () => {
     );
   });
 
-  it.effect.each(["complete", "replacement snapshot", "retry", "a cancelled Home jump"] as const)(
+  const jumpScenarios = [
+    "complete",
+    "replacement snapshot",
+    "live target",
+    "retry",
+    "a cancelled Home jump",
+  ] as const;
+  it.effect.each(jumpScenarios)(
     "holds the pages of a jump until its target loads, then handles %s",
     (mode) =>
       Effect.gen(function* () {
@@ -1624,15 +1631,21 @@ describe("EnvironmentThreads", () => {
         const releaseTarget = yield* Deferred.make<void>();
         const targetInterrupted = yield* Deferred.make<void>();
         let targetRequests = 0;
+        const cursors: Array<string | null> = [];
         const harness = yield* makeHarness({
           historyHttpClient: HttpClient.make((request, url) =>
             Effect.gen(function* () {
+              cursors.push(url.searchParams.get("cursor"));
               expect(url.searchParams.get("throughEntryId")).toBe(
                 throughStart ? null : prompt.messageId,
               );
               expect(url.searchParams.get("deferWork")).toBe("1");
               expect(url.searchParams.get("view")).toBeNull();
-              if (url.searchParams.get("cursor") === "jump-cursor")
+              if (url.searchParams.get("cursor") === "jump-cursor") {
+                if (mode === "replacement snapshot" || mode === "live target") {
+                  yield* Deferred.succeed(targetStarted, undefined);
+                  yield* Deferred.await(releaseTarget);
+                }
                 return HttpClientResponse.fromWeb(
                   request,
                   Response.json({
@@ -1642,6 +1655,7 @@ describe("EnvironmentThreads", () => {
                     hasMoreHistory: true,
                   }),
                 );
+              }
               expect(url.searchParams.get("cursor")).toBe("next-cursor");
               if (targetRequests++ === 0) {
                 yield* Deferred.succeed(targetStarted, undefined);
@@ -1683,7 +1697,7 @@ describe("EnvironmentThreads", () => {
           )
           .pipe(Effect.forkScoped);
         yield* Deferred.await(targetStarted);
-        // The first page is in hand, and the timeline has not moved for it.
+        // The jump hasn't moved the timeline, even when it already has the first page.
         const held = yield* SubscriptionRef.get(harness.threadState);
         expect(held.history).toMatchObject({ loading: true, historyCursor: "jump-cursor" });
         expect(Option.getOrThrow(held.data).visibleTurnItems).toEqual(
@@ -1709,10 +1723,38 @@ describe("EnvironmentThreads", () => {
             (state) => state.history.historyCursor === null,
           );
         }
+        if (mode === "live target") {
+          const live = yield* decodeProjectedTurnItem(
+            projected({ ...prompt, ordinal: 48 }, 0),
+          ).pipe(Effect.orDie);
+          yield* Queue.offer(harness.inputs, {
+            kind: "event",
+            sequence: 15,
+            event: {
+              id: EventId.make("live-target"),
+              type: "turn-item.updated",
+              threadId: THREAD_ID,
+              occurredAt: v2Now,
+              payload: live.item,
+            },
+          });
+          yield* awaitThreadState(harness.observed, (state) => state.sequence === 15);
+        }
         yield* Deferred.succeed(releaseTarget, undefined);
         const result = yield* Fiber.join(loading);
+        if (mode === "live target") {
+          expect(result).toEqual({ _tag: "loaded" });
+          expect(cursors).toEqual(["jump-cursor"]);
+          const state = yield* SubscriptionRef.get(harness.threadState);
+          expect(state.history).toMatchObject({ loading: false, historyCursor: "jump-cursor" });
+          expect(
+            Option.getOrThrow(state.data).visibleTurnItems.map((row) => row.sourceItemId),
+          ).toEqual([prompt.id]);
+          return;
+        }
         if (mode === "replacement snapshot") {
           expect(result).toEqual({ _tag: "noop" });
+          expect(cursors).toEqual(["jump-cursor"]);
           const state = yield* SubscriptionRef.get(harness.threadState);
           expect(Option.getOrThrow(state.data).visibleTurnItems).toEqual(
             BASE_PROJECTION.visibleTurnItems,
@@ -1737,6 +1779,10 @@ describe("EnvironmentThreads", () => {
           Option.getOrThrow(complete.data).visibleTurnItems.map((row) => row.sourceItemId),
         ).toEqual([prompt.id, message.id, activity.id]);
         expect(Option.getOrThrow(complete.data).turnItems).toHaveLength(3);
+        // A second navigation can arrive after the first has already loaded its target.
+        const count = cursors.length;
+        expect(yield* harness.loadEarlier(prompt.messageId)).toEqual({ _tag: "loaded" });
+        expect(cursors).toHaveLength(count);
       }),
   );
 
@@ -1841,6 +1887,7 @@ describe("EnvironmentThreads", () => {
         },
       });
 
+      expect(yield* harness.loadEarlier(recent.id, { detach: true })).toEqual({ _tag: "loaded" });
       const lateUpdate = yield* decodeProjectedTurnItem(projected(late)).pipe(Effect.orDie);
       yield* Queue.offer(harness.inputs, {
         kind: "event",

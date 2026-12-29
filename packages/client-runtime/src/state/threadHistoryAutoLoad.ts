@@ -27,7 +27,7 @@ export interface ThreadHistoryAutoLoadViewport {
   /** True during initial positioning, thread-switch restore, find navigation, or citation jumps. */
   readonly suppressed: boolean;
   /** A programmatic end pin can cross a gap without the reader navigating toward it. */
-  readonly followingEnd?: boolean;
+  readonly followingEnd: boolean;
 }
 
 export interface ThreadHistoryScrollSample {

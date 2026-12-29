@@ -63,6 +63,11 @@ describe("threadsThatWentIdle", () => {
     );
     expect(ids(first)).toEqual([]);
 
+    // A streaming title or progress update doesn't change the run or require a cache refresh.
+    const progress = threadsThatWentIdle(first.seen, [thread("a", "working")], now);
+    expect(progress.seen).toBe(first.seen);
+    expect(ids(progress)).toEqual([]);
+
     const second = threadsThatWentIdle(
       first.seen,
       [thread("a", "idle"), thread("b", "idle"), thread("new", "idle")],

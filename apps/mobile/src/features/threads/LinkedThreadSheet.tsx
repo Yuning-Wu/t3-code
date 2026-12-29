@@ -371,6 +371,7 @@ export function LinkedThreadView(props: {
         viewportSize: currentMetrics.viewportSize,
         contentSize: currentMetrics.contentSize,
         timestampMs: nowTimestampMs(),
+        followingEnd: atEnd.current,
         suppressed: !hasInitializedScrollRef.current,
       },
       boundary: {

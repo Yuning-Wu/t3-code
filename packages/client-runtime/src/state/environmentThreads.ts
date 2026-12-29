@@ -1272,11 +1272,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const reachesTarget = (item: OrchestrationV2TurnItem) =>
       item.id === throughEntryId || ("messageId" in item && item.messageId === throughEntryId);
     if (current.status === "deleted" || Option.isNone(current.data)) return { _tag: "noop" };
-    const alreadyLoaded =
-      jumping && current.data.value.visibleTurnItems.some(({ item }) => reachesTarget(item));
+    // Jumps queue behind other loads. Once the target is here, an older cursor can only
+    // take us farther away from it, potentially all the way to the start of the thread.
+    const jumpTargetLoaded = (latest: EnvironmentThreadState) =>
+      jumping &&
+      gapSeamItemId === undefined &&
+      Option.exists(latest.data, (data) =>
+        data.visibleTurnItems.some(({ item }) => reachesTarget(item)),
+      );
+    if (jumpTargetLoaded(current)) return { _tag: "loaded" };
     const targetRunId = range?.runId ?? null;
     const allDeferredTurnAnchors =
-      jumping && !alreadyLoaded && gapSeamItemId === undefined
+      jumping && gapSeamItemId === undefined
         ? current.data.value.visibleTurnItems
             .filter(
               (row) =>
@@ -1364,7 +1371,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             yield* clearLoadingIfCurrent();
             return { _tag: "noop" } as const;
           }
-          if (latest.data.value.visibleTurnItems.some(({ item }) => reachesTarget(item))) {
+          if (jumpTargetLoaded(latest)) {
             yield* clearLoadingIfCurrent();
             return { _tag: "loaded" } as const;
           }
@@ -1376,11 +1383,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (!isCurrent(latest)) {
             return expanded._tag === "loaded" ? ({ _tag: "loaded" } as const) : staleResult(latest);
           }
-          if (
-            latest.status !== "deleted" &&
-            Option.isSome(latest.data) &&
-            latest.data.value.visibleTurnItems.some(({ item }) => reachesTarget(item))
-          ) {
+          if (latest.status !== "deleted" && jumpTargetLoaded(latest)) {
             yield* clearLoadingIfCurrent();
             return { _tag: "loaded" } as const;
           }
@@ -1410,6 +1413,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const held: Array<OrchestrationV2ThreadHistoryPage> = [];
       let activeCursor: string = requestCursor;
       let fetchCursor: string = activeCursor;
+      let lastCheckedData: EnvironmentThreadState["data"] = current.data;
       let continuationBudget = EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET;
       while (true) {
         const preparedOption = yield* SubscriptionRef.get(supervisor.prepared);
@@ -1428,6 +1432,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           signer: dpopSigner,
           remoteAuthorization,
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
+        // A snapshot can replace the cursor during the fetch. Stop before a fallback
+        // snapshot or another page, even when a jump is holding its pages off screen.
+        const afterFetch = yield* SubscriptionRef.get(state);
+        // A replay or replacement can deliver the citation first. Only scan new projections.
+        if (afterFetch.data !== lastCheckedData && jumpTargetLoaded(afterFetch)) {
+          yield* clearLoadingIfCurrent();
+          return { _tag: "loaded" } as const;
+        }
+        if (!isCurrent(afterFetch)) return staleResult(afterFetch);
+        lastCheckedData = afterFetch.data;
         // Transport errors carry the request URL and cursor; the fetch span keeps them.
         if (Result.isFailure(pageResult)) return yield* failLoad(HISTORY_LOAD_ERROR);
         const page = pageResult.success;

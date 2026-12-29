@@ -4636,7 +4636,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
-  const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A reused feed must never let the previous thread's timer hide the new rows.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the current list if its native end measurement stalls
+  useEffect(() => {
+    if (!settling || loadedListKey !== feedThreadKey) return;
+    const timer = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+    return () => clearTimeout(timer);
+  }, [feedThreadKey, loadedListKey, settling]);
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -4658,16 +4664,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   );
   const autoLoadThreadKeyRef = useRef(feedThreadKey);
+  const shortPageStartRef = useRef<string | null>(null);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
   const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
   const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending native list measurements on unmount
   useEffect(
     () => () => {
-      if (landingFallback.current !== null) clearTimeout(landingFallback.current);
       if (autoLoadSettleFrameRef.current !== null) {
         cancelAnimationFrame(autoLoadSettleFrameRef.current);
         autoLoadSettleFrameRef.current = null;
@@ -4905,6 +4911,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     loadedListKey !== feedThreadKey ||
     jumpToMessageId !== null ||
     anchoredEndSpace !== undefined;
+  const historyLeadingItemId = props.feed[0]?.id ?? null;
+  const loadEarlier = () => {
+    const state = listRef.current?.getState();
+    shortPageStartRef.current =
+      state?.dataKey === feedThreadKey && state.isAtStart && state.isAtEnd
+        ? historyLeadingItemId
+        : null;
+    props.historyControls?.onLoadEarlier();
+  };
   const dispatchHistoryAutoLoad = (
     type: "scroll" | "intent-up" | "sync" | "layout-settled",
     nativeEvent?: NativeScrollEvent,
@@ -4925,6 +4940,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       viewportSize,
       contentSize,
       timestampMs: nowTimestampMs(),
+      followingEnd: listState.isFollowingEnd,
       suppressed:
         historyAutoLoadSuppressed ||
         reflowAnchorRef.current !== null ||
@@ -4950,7 +4966,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       hasMoreHistory: props.historyControls?.hasMoreHistory ?? false,
       loading: props.historyControls?.loading ?? false,
       error: props.historyControls?.error ?? null,
-      leadingItemId: props.feed[0]?.id ?? null,
+      leadingItemId: historyLeadingItemId,
       gaps,
     };
     const next = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
@@ -4961,7 +4977,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     historyAutoLoadRef.current = next.state;
     if (next.effect?.type === "load" && props.historyControls) {
       if (next.effect.target.kind === "top") {
-        props.historyControls.onLoadEarlier();
+        loadEarlier();
       } else {
         void props.historyControls.onLoadGap(next.effect.target.seamItemId);
       }
@@ -5033,7 +5049,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [listRef, handleHeaderSizeChange, handleMetricsChange, handleTotalSizeChange]);
   const historyHasMore = props.historyControls?.hasMoreHistory ?? false;
   const historyError = props.historyControls?.error ?? null;
-  const historyLeadingItemId = props.feed[0]?.id ?? null;
   const syncHistoryAutoLoad = useEffectEvent(
     (snapshot: {
       readonly threadKey: string;
@@ -5046,6 +5061,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }) => {
       if (autoLoadThreadKeyRef.current !== snapshot.threadKey) {
         autoLoadThreadKeyRef.current = snapshot.threadKey;
+        shortPageStartRef.current = null;
         isDraggingRef.current = false;
         reflowScrollPendingRef.current = false;
         if (autoLoadSettleFrameRef.current !== null) {
@@ -5059,6 +5075,25 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         historyAutoLoadRef.current = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
           type: "reset",
         }).state;
+      }
+      // On a page that fits, releasing a pull can re-arm end following before the
+      // network responds. Hold the reading position only after a successful prepend.
+      if (snapshot.suppressed || snapshot.error !== null) shortPageStartRef.current = null;
+      if (!snapshot.loading && shortPageStartRef.current !== null) {
+        const previousStart = shortPageStartRef.current;
+        shortPageStartRef.current = null;
+        const list = listRef.current;
+        const state = list?.getState();
+        if (
+          list &&
+          state?.dataKey === snapshot.threadKey &&
+          snapshot.leadingItemId !== previousStart &&
+          props.feed.some((row) => row.id === previousStart) &&
+          state.contentLength > state.scrollLength - contentTopInsetOffset
+        ) {
+          if (state.isFollowingEnd) list.cancelScroll();
+          list.anchorVisibleContent();
+        }
       }
       dispatchHistoryAutoLoad("sync");
       if (historyAutoLoadRef.current.phase === "settling") {
@@ -5649,8 +5684,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onReady={() => {
               setLoadedListKey(feedThreadKey);
               reportMetrics(true);
-              // Never leave the feed hidden if end following stalls short of the end.
-              landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
             }}
             onLayout={handleMetricsChange}
             onMetricsChange={({ headerSize }) => {
@@ -5661,6 +5694,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
+              shortPageStartRef.current = null;
               isDraggingRef.current = true;
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
@@ -5694,7 +5728,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   <WorktreePreparingHeader />
                 ) : null}
                 {props.historyControls ? (
-                  <ThreadFeedLoadEarlierControl {...props.historyControls} />
+                  <ThreadFeedLoadEarlierControl
+                    {...props.historyControls}
+                    onLoadEarlier={loadEarlier}
+                  />
                 ) : null}
               </>
             }

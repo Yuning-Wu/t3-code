@@ -45,6 +45,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  resolveThreadSyncPhase,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -152,9 +153,9 @@ import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
   confirm,
   copyText,
+  createScrollIdleScheduler,
   isListScrolling,
   showAlert,
-  waitForScrollIdle,
 } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
@@ -458,20 +459,24 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
  * connected, shown once that has lasted `SYNCING_SHOW_DELAY_MS`. A thread that reads live can
  * still be behind while its socket has not answered since the app came back.
  */
-function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
+function useThreadSyncPhase(threadRef: ScopedThreadRef, hasDetail: boolean, hasShell: boolean) {
   const { environmentId, threadId } = threadRef;
-  // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
-  const status = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
-    const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
-    return Option.isSome(state.error) ? null : state.status;
-  });
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
   const connected =
     useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
-  const checkingIn =
-    hasDetail &&
-    connected &&
-    (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
+  const phase = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
+    const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
+    const hasError = Option.isSome(state.error);
+    // Without a cached conversation the timeline already shows the full load error.
+    if (hasError ? !hasDetail : !connected) return null;
+    return resolveThreadSyncPhase({
+      detailExists: hasDetail,
+      shellExists: hasShell || hasDetail,
+      status: unconfirmed && state.status === "live" ? "synchronizing" : state.status,
+      hasError,
+    });
+  });
+  const checkingIn = phase !== null;
   const [shown, setShown] = useState(false);
   if (!checkingIn && shown) setShown(false);
   useEffect(() => {
@@ -479,7 +484,7 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
     return () => clearTimeout(timer);
   }, [checkingIn]);
-  return checkingIn && shown;
+  return shown ? phase : null;
 }
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
@@ -506,8 +511,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
-  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const syncPhase = useThreadSyncPhase(threadRef, thread !== null, shell !== null);
+  const syncingMessages = syncPhase === "syncing";
   const isWorkAssistant =
     useAtomValue(serverEnvironment.workAssistantThreadIdAtom(environmentId)) === threadId;
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
@@ -1249,15 +1255,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const title = shell?.title ?? params.title;
   // A running git action shows here, like apps/mobile's progress toast.
+  const syncLabel =
+    syncPhase === "loading"
+      ? m(msg("Loading messages…"))
+      : syncPhase === "failed"
+        ? m(msg("Could not sync messages"))
+        : syncingMessages
+          ? m(msg("Syncing messages…"))
+          : null;
   const subtitle =
     gitMenu.busy ??
-    (syncingMessages
-      ? m(msg("Syncing messages…"))
-      : isWorkAssistant
-        ? (environmentLabel ?? "")
-        : environmentLabel !== undefined
-          ? `${projectTitle} · ${environmentLabel}`
-          : projectTitle);
+    syncLabel ??
+    (isWorkAssistant
+      ? (environmentLabel ?? "")
+      : environmentLabel !== undefined
+        ? `${projectTitle} · ${environmentLabel}`
+        : projectTitle);
   const header =
     titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(
@@ -1668,6 +1681,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>(() =>
     openAtLastUserMessage ? undefined : null,
   );
+  const [afterScroll] = useState(createScrollIdleScheduler);
   const [rows] = useState(
     () =>
       new ListDataSource<Rows>({
@@ -2087,13 +2101,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       })
     ) {
       if (rows.itemCount > 0 && isListScrolling()) {
-        void waitForScrollIdle().then(() => {
-          if (!cancelled) {
-            rows.replaceData(listed);
-            schedulePrewarm();
-          }
+        const cancelSubmit = afterScroll(() => {
+          rows.replaceData(listed);
+          schedulePrewarm();
         });
         return () => {
+          cancelSubmit();
           cancelled = true;
           if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
         };
@@ -2137,6 +2150,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     preparingWorktree,
     projection,
     revealedMessageId,
+    afterScroll,
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,

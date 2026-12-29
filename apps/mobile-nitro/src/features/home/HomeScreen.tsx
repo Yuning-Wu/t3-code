@@ -166,7 +166,7 @@ import {
   useSearchField,
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import { createScrollIdleScheduler, impactHaptic, isListScrolling } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
@@ -1449,6 +1449,7 @@ function ChatsContent() {
                 };
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const [afterScroll] = useState(createScrollIdleScheduler);
   const [noticeClearance, setNoticeClearance] = useState(0);
   // Only subscribe to the top safe area on iOS when rows could fit in one screen (shelf gap),
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
@@ -1698,13 +1699,7 @@ function ChatsContent() {
       if (includesThread) markFirstThreadRowsSubmitted();
     };
     if (changed && rows.itemCount > 0 && isListScrolling()) {
-      let cancelled = false;
-      void waitForScrollIdle().then(() => {
-        if (!cancelled) submit();
-      });
-      return () => {
-        cancelled = true;
-      };
+      return afterScroll(submit);
     }
     submit();
   }, [
@@ -1739,6 +1734,7 @@ function ChatsContent() {
     hiddenSettledCount,
     olderSettledState,
     showMoreSettled,
+    afterScroll,
     rows,
     inSidebar,
   ]);

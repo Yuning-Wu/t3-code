@@ -224,7 +224,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           }}
         />
       )}
-      <ScrollPage gap={12} paddingTop={12} paddingBottom={12} paddingHorizontal={20}>
+      <ScrollPage lazy gap={12} paddingTop={12} paddingBottom={12} paddingHorizontal={20}>
         {view === null || projection === null ? (
           failure === null ? (
             <View

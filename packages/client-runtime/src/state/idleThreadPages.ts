@@ -35,8 +35,8 @@ export function threadsThatWentIdle(
   readonly seen: ReadonlyMap<string, SeenThread>;
   readonly idle: ReadonlyArray<ScopedThreadRef>;
 } {
-  const next = new Map(seen);
-  const listed = new Set(Array.from(seen.values(), (thread) => thread.environmentId));
+  let next: Map<string, SeenThread> | undefined;
+  let listed: Set<EnvironmentId> | undefined;
   const idle: ListedThread[] = [];
   for (const thread of threads) {
     const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
@@ -45,20 +45,25 @@ export function threadsThatWentIdle(
     const runId = thread.latestRun?.runId ?? null;
     const finished = (thread.latestRun?.completedAt ?? null) !== null;
     const previous = seen.get(key);
+    // Most streaming updates only change a title or progress. Reuse the entire index
+    // until a run actually changes, even when a row moved in the list.
+    if (previous?.working === working && previous.runId === runId && previous.finished === finished)
+      continue;
+    next ??= new Map(seen);
     next.set(key, { environmentId: thread.environmentId, working, runId, finished });
     if (working) continue;
     // A run can start, or resume from a pause, and finish between two updates.
-    const unchanged =
-      previous === undefined
-        ? !finished || !listed.has(thread.environmentId)
-        : !previous.working && previous.runId === runId && previous.finished === finished;
-    if (unchanged) continue;
+    if (previous === undefined) {
+      if (!finished) continue;
+      listed ??= new Set(Array.from(seen.values(), (entry) => entry.environmentId));
+      if (!listed.has(thread.environmentId)) continue;
+    }
     if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) continue;
     idle.push(thread);
   }
   const finishedAt = (thread: ListedThread) => thread.latestRun?.completedAt ?? "";
   return {
-    seen: next,
+    seen: next ?? seen,
     idle: idle
       .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)))
       .slice(0, MAX_IDLE_PAGES_PER_UPDATE)
