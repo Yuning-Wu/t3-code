@@ -1232,7 +1232,9 @@ it.live.each([
 
       const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
       if (moved.state !== "departed") return yield* Effect.die("the thread did not move");
-      yield* idle(b.orchestrator, moved.threadId);
+      // A manual move stays idle until the user asks the destination to continue.
+      expect(yield* Ref.get(boxTurns)).toHaveLength(0);
+      yield* askAfterMove(b.orchestrator, moved.threadId, "CONTINUE_MIGRATION");
       const [firstTurn] = yield* Ref.get(boxTurns);
       // The history was cut, and what was cut is not what the user typed first or last.
       expect(firstTurn?.text).not.toContain("AUTOMATED_0 ");
