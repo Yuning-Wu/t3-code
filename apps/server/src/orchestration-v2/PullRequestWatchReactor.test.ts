@@ -1786,7 +1786,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.equal((yield* runOf("wake"))?.status, "cancelled");
 
       // Dropping a wake after a turn ends leaves that turn as the thread's latest.
-      yield* send("last");
+      yield* send("last", "start_immediately");
       yield* read("bbbbbbbbbb", "unseen");
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.checks-reopen",
