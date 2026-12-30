@@ -1628,7 +1628,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                   payload: { type: "user_message", message: chat.message },
                 }),
               ].join("\n"),
-              mtimeMs: nowMs - 60_000 + index,
+              // Fractional utimes can round down when the scanner reads bigint stats on Linux.
+              mtimeMs: nowMs - 60_000 + index * 1_000,
             });
           }
           // Codex Desktop keeps the assignment only in its global state, a JSON file until it moved to
@@ -1715,7 +1716,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           ).toMatchObject({
             noProject: true,
             threadCount: 1,
-            lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000 + 1)),
+            lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 59_000)),
           });
 
           if (globalState.endsWith(".sqlite")) {
