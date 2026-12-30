@@ -2554,6 +2554,7 @@ const make = Effect.gen(function* () {
                 root: taskFolder.root,
                 force: false,
                 forget: deleted,
+                resumeBranch: deleted ? undefined : thread.branch,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
                 inspect: (checkout, phase) =>
                   worktreeAdminDir(checkout.worktreePath).pipe(
@@ -3060,7 +3061,7 @@ const make = Effect.gen(function* () {
               if ((yield* fs.readDirectory(adminDir)).some((name) => pending.has(name)))
                 return keep("worktree locked or Git operation in progress");
             }
-            yield* removeLinkedWorktree({
+            const removal = removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",
               cwd: repository,
               worktreePath,
@@ -3070,6 +3071,9 @@ const make = Effect.gen(function* () {
               execute: git.execute,
               run: cleanupGit,
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
+            yield* deleted
+              ? removal
+              : git.removeKeepingHead({ path: worktreePath, branch: thread.branch }, removal);
             if (dropBranch && thread.branch !== null) {
               const removed = yield* removeIntegratedBranch(
                 repository,
@@ -3080,7 +3084,7 @@ const make = Effect.gen(function* () {
             }
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
-            // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
+            // The thread's branch and path, and the head kept above, let a resume recreate it.
             yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
           }),
         );
