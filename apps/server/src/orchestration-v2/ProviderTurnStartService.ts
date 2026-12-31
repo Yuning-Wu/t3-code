@@ -528,6 +528,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly attemptId: RunAttemptId;
     readonly rootNodeId: NodeId;
     readonly message?: string;
+    readonly code?: string;
     /** Owner of a native thread that was never released; the next start releases it again. */
     readonly unreleasedProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
@@ -4509,6 +4510,7 @@ export const layer: Layer.Layer<
                     runId: input.runId,
                     attemptId: error.attemptId,
                     rootNodeId: startingRun.rootNodeId,
+                    code: "launch_timeout",
                     message: error.message,
                   }),
           }),
@@ -4542,7 +4544,15 @@ export const layer: Layer.Layer<
     const service = ProviderTurnStartServiceV2.of({
       start: startWithWorkspaceLease,
       failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
-        function* ({ threadId, runId, attemptId, rootNodeId, message, unreleasedProviderThread }) {
+        function* ({
+          threadId,
+          runId,
+          attemptId,
+          rootNodeId,
+          message,
+          code,
+          unreleasedProviderThread,
+        }) {
           const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
           const run = projection.runs.find((candidate) => candidate.id === runId);
           if (
@@ -4589,7 +4599,7 @@ export const layer: Layer.Layer<
             item: {
               type: "error",
               title: "Turn failed to start",
-              failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
+              failure: makeProviderFailure({ code, message: message ?? START_GAVE_UP_MESSAGE }),
             },
           });
         },

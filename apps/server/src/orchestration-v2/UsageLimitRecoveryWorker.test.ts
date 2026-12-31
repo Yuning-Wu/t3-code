@@ -458,6 +458,10 @@ describe("limitRecoveryCommand arming", () => {
             const queued = yield* orchestrator.getThreadProjection(expired.childThreadId!);
             assert.isNull(queued.runs[0]?.startedAt);
             assert.isEmpty(queued.providerTurns);
+            assert.equal(
+              queued.turnItems.find((item) => item.type === "error")?.failure.code,
+              "launch_timeout",
+            );
             yield* TestClock.adjust("1 second");
             assert.lengthOf(turns, 2);
           }
