@@ -25,7 +25,7 @@ describe("Spec: Provider turn startup", () => {
       Story.when(Thread.create(thread)),
       ...Array.from({ length: 8 }, (_, index) => [
         Story.when(Thread.send(thread, `question-${index}`)),
-        ...Story.turnStarts(thread, /工作助理[\s\S]*question-/),
+        ...Story.turnStarts(thread, /工作助理[\s\S]*静默等待[\s\S]*真实会话链接[\s\S]*question-/),
         Story.emit(Provider.assistantMessage(thread, `answer-${index}`)),
         Story.emit(Provider.turnCompleted(thread)),
       ]),
