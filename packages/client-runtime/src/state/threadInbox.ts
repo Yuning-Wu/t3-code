@@ -25,6 +25,7 @@ type InboxSource = {
 interface WorkInboxRow {
   readonly workId: number | null;
   readonly openOnly?: boolean;
+  readonly today?: boolean;
   readonly key: string;
   readonly title: string;
   readonly environment: string | null;
@@ -162,6 +163,7 @@ export function buildWorkInbox(
         workId: item.nativePending ? null : item.id,
         ...(item.nativePending && { openOnly: true }),
         ...(item.previousUrl && { previousUrl: item.previousUrl }),
+        ...(item.today && { today: true }),
         title: item.title,
         reason: item.reason,
         progress: item.progress,
@@ -292,6 +294,7 @@ export function buildAssistantBoard(
         key: JSON.stringify([environmentId, item.id]),
         workId: item.id,
         ...(item.previousUrl && { previousUrl: item.previousUrl }),
+        ...(item.today && { today: true }),
         title: item.title,
         thread,
         environment: null,
@@ -334,14 +337,16 @@ export function buildAssistantBoard(
         : null);
   return {
     groups,
-    summary: groups
-      .filter(
-        (group) =>
-          group === first ||
-          group.key === "today" ||
-          (first?.key !== "attention" && group.key !== "done"),
-      )
-      .map((group) => ({ key: group.key, text: `${group.label} ${group.rows.length}` })),
+    // A planned task stays in its actionable group. Count it once in the plan summary too.
+    summary: all.flatMap(({ key, label, rows }) => {
+      if (key !== "today" && key !== first?.key && (first?.key === "attention" || key === "done"))
+        return [];
+      const count =
+        key === "today"
+          ? groups.reduce((total, group) => total + group.rows.filter((row) => row.today).length, 0)
+          : rows.length;
+      return count ? [{ key, text: `${label} ${count}` }] : [];
+    }),
     overview: m(msg("Work overview")),
     remove: m(msg("Remove")),
     hint: groups.some((group) => group.rows.some((row) => !row.openOnly))

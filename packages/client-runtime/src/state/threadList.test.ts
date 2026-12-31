@@ -166,6 +166,44 @@ it("keeps previous-host links and today's plan without reviving local prompts", 
   expect(board?.groups[1]?.rows[0]).toMatchObject({ previousUrl, workId: 2, thread: null });
 });
 
+it("counts today's plan across groups without repeating tasks that need input", () => {
+  const assistantThreadId = ThreadId.make("assistant");
+  const item = {
+    id: 1,
+    title: "Search",
+    threadId: null,
+    runId: null,
+    nativePending: false,
+    reason: "Confirm the scope",
+    progress: "",
+    notionPage: null,
+    today: true,
+  };
+  const source = {
+    environmentId: EnvironmentId.make("new"),
+    assistantThreadId,
+    snapshot: {
+      unavailable: false,
+      omitted: 0,
+      items: [item],
+      desk: {
+        threadId: assistantThreadId,
+        omitted: 0,
+        recent: [],
+        items: [{ ...item, id: 2, title: "Export", state: "idle" as const }],
+      },
+    },
+  };
+  const board = buildAssistantBoard([source], [], mSource);
+  expect(board?.summary).toEqual([
+    { key: "attention", text: "Needs my input 1" },
+    { key: "today", text: "Today's plan 2" },
+  ]);
+  expect(board?.groups.flatMap((group) => group.rows.map((row) => row.workId))).toEqual([1, 2]);
+  source.snapshot.desk.items = [];
+  expect(buildAssistantBoard([source], [], mSource)?.summary.at(-1)?.text).toBe("Today's plan 1");
+});
+
 it("defers a migrated approval to its own live thread and falls back to the link offline", () => {
   const environmentId = EnvironmentId.make("00000000-0000-4000-8000-000000000001");
   const previousUrl = `https://app.t3.codes/threads/${environmentId}/mcp%3Aold`;
