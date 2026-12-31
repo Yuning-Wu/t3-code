@@ -1,4 +1,4 @@
-import type { RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RunAttemptId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -30,6 +31,19 @@ import type { EffectOutboxError } from "./EffectOutbox.ts";
 const OBSERVATION_MS = 30_000;
 const MAX_RECOVERY_WINDOW = 24;
 const BACKOFF_MS = 2_000;
+const MAX_QUEUE_WAIT_MINUTES = 5;
+
+class DelegateLaunchTimeout extends Schema.TaggedError<DelegateLaunchTimeout>()(
+  "DelegateLaunchTimeout",
+  { attemptId: RunAttemptId, quotaResetAt: Schema.optional(Schema.String) },
+) {
+  override get message() {
+    const reason = this.quotaResetAt
+      ? ` T3 was waiting for a provider quota reset at ${this.quotaResetAt}.`
+      : "";
+    return `This delegated attempt timed out in the launch queue after ${MAX_QUEUE_WAIT_MINUTES} minutes before sending its prompt.${reason}`;
+  }
+}
 
 type Pressure =
   | { readonly phase: "healthy" }
@@ -310,18 +324,17 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined) {
+function modelHold({ modelResets }: Account, model: string | undefined) {
+  if (!model || !modelResets.size) return;
   return (
-    model &&
-    modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
+    modelResets.get(model) ??
+    modelResets
+      .values()
+      .find(
+        ({ model: window }) =>
+          typeof window === "object" &&
+          (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
+      )
   );
 }
 
@@ -331,7 +344,7 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-    if (modelBlocked(account, job.model)) continue;
+    if (modelHold(account, job.model)) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -359,8 +372,11 @@ export class DelegateLaunches extends Context.Service<
       model?: string,
       checkout?: string,
     ) => Effect.Effect<
-      { valid: Effect.Effect<boolean>; retry: Effect.Effect<void, EffectOutboxError> },
-      EffectOutboxError,
+      {
+        valid: Effect.Effect<boolean>;
+        retry: Effect.Effect<void, EffectOutboxError | DelegateLaunchTimeout>;
+      },
+      EffectOutboxError | DelegateLaunchTimeout,
       Scope.Scope
     >;
     readonly accepted: (attemptId: RunAttemptId) => Effect.Effect<void>;
@@ -760,7 +776,7 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
+            if (pool && (quotaDeadline(pool.quota) > now || modelHold(pool, model)))
               blocked.push([instanceId, model]);
           }
       }
@@ -768,6 +784,8 @@ const make = Effect.gen(function* () {
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model, checkout) {
+        // Rejoining after a stale grant keeps the original deadline. Only queue waits time out.
+        const deadline = (yield* Clock.currentTimeMillis) + MAX_QUEUE_WAIT_MINUTES * 60_000;
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
         const job = yield* Effect.acquireRelease(
@@ -806,8 +824,23 @@ const make = Effect.gen(function* () {
           if (slot.setResendWaiting) yield* slot.setResendWaiting(true);
           yield* slot.release;
           yield* signal;
-          yield* Deferred.await(job.ready);
+          const remaining = deadline - (yield* Clock.currentTimeMillis);
+          const expired =
+            remaining <= 0 ||
+            Option.isNone(yield* Deferred.await(job.ready).pipe(Effect.timeoutOption(remaining)));
           if (slot.setResendWaiting) yield* slot.setResendWaiting(false);
+          if (expired) {
+            const reset = Math.max(
+              job.account.quota?.reset ?? 0,
+              modelHold(job.account, model)?.reset ?? 0,
+            );
+            return yield* new DelegateLaunchTimeout({
+              attemptId,
+              ...(reset > (yield* Clock.currentTimeMillis) && {
+                quotaResetAt: DateTime.formatIso(DateTime.makeUnsafe(reset)),
+              }),
+            });
+          }
         });
         yield* wait;
         const retry = Effect.gen(function* () {
@@ -830,7 +863,7 @@ const make = Effect.gen(function* () {
             !launch ||
             launch.phase === "stale" ||
             account.quota?.reset ||
-            modelBlocked(account, model)
+            modelHold(account, model)
           )
             return false;
           if (launch.phase === "starting") return true;

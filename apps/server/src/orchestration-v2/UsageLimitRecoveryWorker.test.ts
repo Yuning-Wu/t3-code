@@ -360,6 +360,7 @@ describe("limitRecoveryCommand arming", () => {
             return result.status;
           });
           const now = yield* DateTime.now;
+          const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 6 }));
           const childFailed = yield* watch(
             (event) =>
               event.type === "run.updated" &&
@@ -386,7 +387,7 @@ describe("limitRecoveryCommand arming", () => {
                   message: "Claude usage limit reached.",
                   code: null,
                   retryable: null,
-                  resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                  resetAt,
                 },
                 threadDisposition: "reusable",
               },
@@ -409,13 +410,17 @@ describe("limitRecoveryCommand arming", () => {
             const sibling = { ...delegation, commandId: CommandId.make("waiting-sibling") };
             yield* orchestrator.dispatch(sibling);
             const siblings = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
-            const parked = yield* Deferred.make<void>();
-            const start = yield* worker
-              .runOnce({
-                launchSlot: { capacity: 1, release: Deferred.succeed(parked, undefined) },
-              })
-              .pipe(Effect.forkScoped);
-            yield* Deferred.await(parked);
+            const park = Effect.gen(function* () {
+              const parked = yield* Deferred.make<void>();
+              const start = yield* worker
+                .runOnce({
+                  launchSlot: { capacity: 1, release: Deferred.succeed(parked, undefined) },
+                })
+                .pipe(Effect.forkScoped);
+              yield* Deferred.await(parked);
+              return start;
+            });
+            const start = yield* park;
             yield* TestClock.adjust("59 seconds");
             yield* orchestrator.dispatch(sibling);
             assert.deepEqual(
@@ -425,16 +430,39 @@ describe("limitRecoveryCommand arming", () => {
               siblings.map((item) => item.id),
             );
             assert.lengthOf(turns, 2);
+            yield* orchestrator.dispatch({ ...delegation, commandId: CommandId.make("timeout") });
+            const waiting = yield* park;
             yield* service.cancelTask(scope, {
               taskId: siblings.find((item) => item.id !== task.id)!.id,
               clientRequestId: "cancel-waiting",
             });
             yield* Fiber.join(start);
+            const failed = yield* watch(
+              (event) =>
+                event.type === "subagent.updated" &&
+                event.payload.id !== task.id &&
+                event.payload.status === "failed",
+            );
+            yield* TestClock.adjust("5 minutes");
+            yield* Fiber.join(waiting);
+            yield* Fiber.join(failed);
+            const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+            const expired = parent.subagents.find(
+              (item) => item.status === "failed" && item.id !== task.id,
+            )!;
+            assert.include(
+              parent.runs[0]?.delegatedCompletion?.delivery?.taskIds ?? [],
+              expired.id,
+            );
+            assert.include(expired.result ?? "", resetAt);
+            const queued = yield* orchestrator.getThreadProjection(expired.childThreadId!);
+            assert.isNull(queued.runs[0]?.startedAt);
+            assert.isEmpty(queued.providerTurns);
             yield* TestClock.adjust("1 second");
             assert.lengthOf(turns, 2);
           }
           assert.equal(cancelled, cancelStatus);
-          if (cancel !== "never") yield* TestClock.adjust("1 minute");
+          if (cancel !== "never") yield* TestClock.adjust("6 minutes");
           yield* sweep;
           const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
           assert.deepEqual(

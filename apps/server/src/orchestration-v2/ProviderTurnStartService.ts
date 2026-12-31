@@ -4407,6 +4407,7 @@ export const layer: Layer.Layer<
             ) {
               // Keep one waiter per checkout. Its valid() releases the next sibling
               // as soon as setup finishes, while the independent ACP sessions boot.
+              captureStartingRun(run);
               admission = yield* launches.acquire(
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
@@ -4499,6 +4500,18 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
+          Effect.catchTags({
+            DelegateLaunchTimeout: (error) =>
+              startingRun?.rootNodeId == null
+                ? Effect.fail(error)
+                : service.failStartingRun({
+                    threadId: input.threadId,
+                    runId: input.runId,
+                    attemptId: error.attemptId,
+                    rootNodeId: startingRun.rootNodeId,
+                    message: error.message,
+                  }),
+          }),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
@@ -4526,7 +4539,7 @@ export const layer: Layer.Layer<
           ),
         ),
     );
-    return ProviderTurnStartServiceV2.of({
+    const service = ProviderTurnStartServiceV2.of({
       start: startWithWorkspaceLease,
       failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
         function* ({ threadId, runId, attemptId, rootNodeId, message, unreleasedProviderThread }) {
@@ -4590,5 +4603,6 @@ export const layer: Layer.Layer<
           ),
       ),
     });
+    return service;
   }),
 );
