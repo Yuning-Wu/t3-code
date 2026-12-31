@@ -18,8 +18,40 @@ describe("Spec: Provider turn startup", () => {
     providers: { codex: { supportsResumeTurn: true } },
   });
 
+  const assistant = ThreadId.make("b7342958-9d8b-4817-bbfd-b0f6e1d53278");
+  const withAssistant = Effect.provideService(HostProcess.Environment, {
+    T3CODE_SWARM_SOCKET: "/does-not-exist/isolated-test.sock",
+    T3CODE_SWARM_ASSISTANT_THREAD: assistant,
+  });
+
+  it.effect("keeps the work role separate from mobile input and off automated turns", () =>
+    Story.make({
+      name: "assistant-instructions",
+      providers: { codex: { supportsTurnInstructions: true } },
+    })(
+      Story.when(Thread.create(assistant)),
+      Story.when(Thread.send(assistant, "Just chatting", { creationSource: "mobile" })),
+      Story.call(Provider.startTurn, {
+        threadId: assistant,
+        text: "Just chatting",
+        turnInstructions: /工作助理[\s\S]*swarm_brief\(view='plan'\)[\s\S]*canSubmit/,
+      }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(assistant)),
+      Story.emit(Provider.turnCompleted(assistant)),
+      Story.when(Thread.send(assistant, "Automated", { creationSource: "mcp" })),
+      Story.call(Provider.startTurn, {
+        threadId: assistant,
+        text: "Automated",
+        turnInstructions: undefined,
+      }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(assistant)),
+    ).pipe(withAssistant),
+  );
+
   it.effect("keeps the assistant session beyond eight turns until an explicit clear", () => {
-    const thread = ThreadId.make("b7342958-9d8b-4817-bbfd-b0f6e1d53278");
+    const thread = assistant;
     const other = Thread.ref("ordinary");
     return story(
       Story.when(Thread.create(thread)),
@@ -30,7 +62,7 @@ describe("Spec: Provider turn startup", () => {
         Story.emit(Provider.turnCompleted(thread)),
       ]),
       Story.when(Thread.send(thread, "continue here")),
-      Story.turnStarts(thread, /^(?![\s\S]*answer-)[\s\S]*continue here$/),
+      Story.turnStarts(thread, /^(?![\s\S]*(?:answer-|事项摘要|实时摘要))[\s\S]*continue here$/),
       Story.emit(Provider.turnCompleted(thread)),
       Story.when(Thread.send(thread, "manual clear", { freshContext: true })),
       Story.turnStarts(thread, /^(?![\s\S]*answer-)[\s\S]*manual clear$/),
@@ -51,12 +83,7 @@ describe("Spec: Provider turn startup", () => {
       }),
       Story.runningTurn(other, "unrelated"),
       Story.emit(Provider.turnCompleted(other)),
-    ).pipe(
-      Effect.provideService(HostProcess.Environment, {
-        T3CODE_SWARM_SOCKET: "/does-not-exist/isolated-test.sock",
-        T3CODE_SWARM_ASSISTANT_THREAD: thread,
-      }),
-    );
+    ).pipe(withAssistant);
   });
 
   it.effect.each([true, false])(

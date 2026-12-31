@@ -38,6 +38,7 @@ export interface StoryProviderConfig {
   readonly scriptResumeThread?: boolean;
   readonly scriptNativeTurnKept?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly supportsTurnInstructions?: true;
   readonly reportsSteerAcceptance?: boolean;
   readonly reportsLaunchNoticeReads?: boolean;
   readonly prefersMessageReferences?: boolean;
@@ -192,6 +193,7 @@ export const make = (input: {
           capabilities,
         }),
         prefersMessageReferences: input.config.prefersMessageReferences === true,
+        ...(input.config.supportsTurnInstructions && { supportsTurnInstructions: true as const }),
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         reportsLaunchNoticeReads: input.config.reportsLaunchNoticeReads === true,
@@ -270,6 +272,7 @@ export const make = (input: {
             runId: turn.runId,
             messageId: turn.message.messageId,
             text: command?.text ?? turn.message.text,
+            turnInstructions: turn.turnInstructions,
             attachments:
               command === undefined
                 ? turn.message.attachments.map((attachment) => attachment.name)

@@ -36,7 +36,7 @@ import {
 } from "../provider/CodexManagedErrors.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assistantSettings } from "../workInbox.ts";
-import { assistantTurnContext } from "./workAssistant.ts";
+import { assistantTurnInstructions } from "./workAssistant.ts";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -2449,15 +2449,15 @@ export const layer: Layer.Layer<
           : movedThreadContext(move, platform, resolvedRuntimePolicy.cwd, projection.thread.branch);
       const moveContextOnAcceptance = (target: OrchestrationV2ProviderThread) =>
         move && (!slashCommand || hasMoveContext(target)) ? (true as const) : undefined;
-      const workAssistant = assistant
-        ? yield* assistantTurnContext(assistant, projection.thread, run, providerMessage)
-        : undefined;
-      const turnInstructions = session.supportsTurnInstructions
-        ? workAssistant?.instructions
-        : undefined;
+      const role = assistantTurnInstructions(
+        assistant?.threadId,
+        projection.thread,
+        run,
+        providerMessage,
+      );
+      const turnInstructions = session.supportsTurnInstructions ? role : undefined;
       const turnContext = [
-        turnInstructions ? "" : (workAssistant?.instructions ?? ""),
-        workAssistant?.summary ?? "",
+        session.supportsTurnInstructions ? "" : (role ?? ""),
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE
@@ -4239,9 +4239,10 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
-        ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+      const deliverySession =
+        carriesPendingContext || turnInstructions !== undefined
+          ? makeDeliverySession(session, startWithHandoffs)
+          : session;
       // Read last, so a steer edited or cancelled during startup is not sent as it was.
       const alone = { steers: [], promptText: userText, attachments: promptAttachments };
       const prompt =
