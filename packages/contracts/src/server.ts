@@ -1238,6 +1238,7 @@ const WorkInboxItem = {
     ),
   ),
   today: Schema.optionalKey(Schema.Boolean),
+  version: Schema.optionalKey(Schema.String),
   notionPage: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))),
 };
 export const WorkInboxSnapshot = Schema.Struct({

@@ -33,6 +33,7 @@ it("keeps decisions on their own machine and run, and never revives a resolved n
   const report = {
     id: 1,
     title: "Budget",
+    version: "8.3.0",
     reason: "Confirm limit?",
     progress: "Estimated",
     notionPage: "a".repeat(32),
@@ -167,7 +168,7 @@ it("keeps previous-host links and today's plan without reviving local prompts", 
   expect(board?.groups[1]?.rows[0]).toMatchObject({ previousUrl, workId: 2, thread: null });
 });
 
-it("counts today's plan across groups without repeating tasks that need input", () => {
+it("groups release work once, keeping decisions and today's plan first", () => {
   const assistantThreadId = ThreadId.make("assistant");
   const item = {
     id: 1,
@@ -175,11 +176,15 @@ it("counts today's plan across groups without repeating tasks that need input", 
     threadId: null,
     runId: null,
     nativePending: false,
-    reason: "Confirm the scope",
+    version: "8.3.0",
+    reason: "Lark 8.3.0 · Confirm the scope",
     progress: "",
     notionPage: null,
     today: true,
   };
+  const waiting = { ...item, state: "waiting" as const, reason: "Lark 8.3.0 · Waiting on others" };
+  const plan = { ...item, id: 2, title: "Export", state: "idle" as const };
+  const running = { ...item, id: 3, state: "running" as const, progress: "Testing" };
   const source = {
     environmentId: EnvironmentId.make("new"),
     assistantThreadId,
@@ -191,15 +196,19 @@ it("counts today's plan across groups without repeating tasks that need input", 
         threadId: assistantThreadId,
         omitted: 0,
         recent: [],
-        items: [{ ...item, id: 2, title: "Export", state: "idle" as const }],
+        items: [
+          waiting,
+          plan,
+          running,
+          { ...plan, id: 4, today: false, progress: item.reason },
+          { ...plan, id: 5, today: false, queued: true },
+          { ...item, id: 6, today: false, state: "done" as const },
+        ],
       },
     },
   };
-  const inbox = buildWorkInbox(
-    { sources: [source], labels: new Map(), threads: [], projectFiltered: false },
-    mSource,
-  );
-  expect(inbox).toMatchObject({
+  const input = { sources: [source], labels: new Map(), threads: [], projectFiltered: false };
+  expect(buildWorkInbox(input, mSource)).toMatchObject({
     title: "Work inbox",
     initialGroup: "attention",
     assistant: { threadId: assistantThreadId, title: "Work assistant" },
@@ -207,23 +216,33 @@ it("counts today's plan across groups without repeating tasks that need input", 
     groups: [
       { key: "attention", rows: [{ workId: item.id }] },
       { key: "today", rows: [{ workId: 2 }] },
+      {
+        key: "version",
+        rows: [
+          { workId: 3, reason: `Agent working · ${item.reason}`, progress: "Testing" },
+          { workId: 4, reason: "To do", progress: item.reason },
+        ],
+      },
+      { key: "queued", rows: [{ workId: 5 }] },
+      { key: "done", rows: [{ workId: 6 }] },
     ],
   });
-  const progress = { ...source, snapshot: { ...source.snapshot, items: [] } };
-  expect(
-    buildWorkInbox(
-      { sources: [progress], labels: new Map(), threads: [], projectFiltered: false },
-      mSource,
-    ),
-  ).toMatchObject({ initialGroup: "today", items: [], groups: [{ key: "today" }] });
-  const board = buildAssistantBoard([source], [], mSource);
-  expect(board?.summary).toEqual([
+  expect(buildAssistantBoard([source], [], mSource)?.summary).toEqual([
     { key: "attention", text: "Needs my input 1" },
-    { key: "today", text: "Today's plan 2" },
+    { key: "today", text: "Today's plan 3" },
   ]);
-  expect(board?.groups.flatMap((group) => group.rows.map((row) => row.workId))).toEqual([1, 2]);
-  source.snapshot.desk.items = [];
-  expect(buildAssistantBoard([source], [], mSource)?.summary.at(-1)?.text).toBe("Today's plan 1");
+  source.snapshot.items = [];
+  expect(buildWorkInbox(input, mSource)?.initialGroup).toBe("today");
+  source.snapshot.desk.items = [waiting];
+  expect(buildWorkInbox(input, mSource)).toMatchObject({
+    initialGroup: "version",
+    items: [],
+    groups: [{ key: "version", rows: [{ reason: waiting.reason }] }],
+    summary: [
+      { key: "today", text: "Today's plan 1" },
+      { key: "version", text: "Release requirements 1" },
+    ],
+  });
 });
 
 it("defers a migrated approval to its own live thread and falls back to the link offline", () => {

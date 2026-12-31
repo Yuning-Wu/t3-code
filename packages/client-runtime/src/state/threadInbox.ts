@@ -22,7 +22,7 @@ type InboxSource = {
   readonly snapshot: WorkInboxSnapshot | null;
 };
 
-type WorkState = "today" | "running" | "queued" | "waiting" | "idle" | "done";
+type WorkState = "today" | "version" | "running" | "queued" | "waiting" | "idle" | "done";
 
 interface WorkInboxRow {
   readonly workId: number | null;
@@ -128,8 +128,14 @@ export function buildWorkInbox(
       notionUrl: null,
     });
   }
+  const statusLabels = {
+    waiting: m(msg("Waiting on others")),
+    running: m(msg("Agent working")),
+    idle: m(msg("To do")),
+  };
   const tasks: Record<WorkState, WorkInboxRow[]> = {
     today: [],
+    version: [],
     running: [],
     queued: [],
     waiting: [],
@@ -210,8 +216,24 @@ export function buildWorkInbox(
         continue;
       }
       const state = item.state === "unlinked" ? "idle" : item.state;
-      const group =
+      let group: WorkState =
         state !== "idle" ? state : item.queued ? "queued" : item.today ? "today" : "idle";
+      let reason =
+        item.progress.startsWith(item.reason) ||
+        (item.state === "idle" && item.reason === "原会话空闲")
+          ? ""
+          : item.reason;
+      if (
+        item.version?.trim() &&
+        (group === "running" || group === "waiting" || group === "idle")
+      ) {
+        const status = statusLabels[group];
+        if (!item.reason.endsWith(status) && !item.progress.startsWith(status)) {
+          reason = reason ? `${status} · ${reason}` : status;
+        }
+        group = "version";
+      }
+      listed.add(item.id);
       tasks[group].push({
         key: JSON.stringify([environmentId, item.id]),
         workId: item.id,
@@ -220,11 +242,7 @@ export function buildWorkInbox(
         title: item.title,
         thread,
         environment,
-        reason:
-          item.progress.startsWith(item.reason) ||
-          (item.state === "idle" && item.reason === "原会话空闲")
-            ? ""
-            : item.reason,
+        reason,
         progress: item.progress,
         notionUrl: item.notionPage ? `https://app.notion.com/p/${item.notionPage}` : null,
       });
@@ -247,10 +265,11 @@ export function buildWorkInbox(
   const all = [
     { key: "attention", label: needsYou, rows: items },
     { key: "today", label: m(msg("Today's plan")), rows: tasks.today },
-    { key: "waiting", label: m(msg("Waiting on others")), rows: tasks.waiting },
-    { key: "running", label: m(msg("Agent working")), rows: tasks.running },
+    { key: "version", label: m(msg("Release requirements")), rows: tasks.version },
+    { key: "waiting", label: statusLabels.waiting, rows: tasks.waiting },
+    { key: "running", label: statusLabels.running, rows: tasks.running },
     { key: "queued", label: m(msg("Queued")), rows: tasks.queued },
-    { key: "idle", label: m(msg("To do")), rows: tasks.idle },
+    { key: "idle", label: statusLabels.idle, rows: tasks.idle },
     { key: "done", label: m(msg("Completed")), rows: tasks.done },
   ] as const;
   const groups = all.filter((group) => group.rows.length > 0);
@@ -265,7 +284,7 @@ export function buildWorkInbox(
     warning: [...warnings].join(" · ") || null,
     items,
     groups,
-    initialGroup: items.length ? "attention" : "today",
+    initialGroup: items.length ? "attention" : first?.key === "version" ? "version" : "today",
     // A planned task stays in its actionable group. Count it once in the plan summary too.
     summary: all.flatMap(({ key, label, rows }) => {
       if (key !== "today" && key !== first?.key && (first?.key === "attention" || key === "done"))
