@@ -1,10 +1,17 @@
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { partitionThreadList } from "./threadList.ts";
-import { assistantDraft, buildAssistantBoard, buildWorkInbox } from "./threadInbox.ts";
+import {
+  assistantSelectionAtom,
+  buildAssistantBoard,
+  buildWorkInbox,
+  captureAssistantTasks,
+  toggleAssistantTask,
+} from "./threadInbox.ts";
 
 function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell {
   const thread: Partial<EnvironmentThreadShell> = {
@@ -95,12 +102,119 @@ it("keeps decisions on their own machine and run, and never revives a resolved n
     },
     mSource,
   );
-  expect(offline?.warning).toBe("Some reports are unavailable");
+  expect(offline?.warning).toBe("Can't load work progress. Retrying automatically.");
   expect(offline?.items.map((item) => item.thread)).toEqual([thread]);
   expect(offline?.items[0]?.notionUrl).toBeNull();
+  const partial = buildWorkInbox(
+    {
+      ...input,
+      sources: [
+        { environmentId: thread.environmentId, snapshot: { ...snapshot, unavailable: true } },
+        { environmentId: other.environmentId, snapshot: { ...snapshot, omitted: 2 } },
+      ],
+      labels: new Map([
+        [thread.environmentId, "Home"],
+        [other.environmentId, "Office"],
+      ]),
+      threads: [],
+    },
+    mSource,
+  );
+  expect(partial?.warning).toBe(
+    "Home · Can't load work progress. Retrying automatically. · Office · Only some tasks are shown.",
+  );
 });
 
-it("shows only tasks and live requests, keeping ambiguous chat titles out of drafts", () => {
+it("keeps previous-host links and today's plan without reviving local prompts", () => {
+  const assistantThreadId = ThreadId.make("assistant");
+  const previousUrl = "https://app.t3.codes/threads/00000000-0000-4000-8000-000000000001/old";
+  const item = {
+    id: 1,
+    title: "Question",
+    threadId: null,
+    runId: null,
+    nativePending: true,
+    reason: "Check original",
+    progress: "",
+    notionPage: null,
+    previousUrl,
+  };
+  const board = buildAssistantBoard(
+    [
+      {
+        environmentId: EnvironmentId.make("new"),
+        assistantThreadId,
+        snapshot: {
+          unavailable: false,
+          omitted: 0,
+          items: [item],
+          desk: {
+            threadId: assistantThreadId,
+            omitted: 0,
+            recent: [],
+            items: [{ ...item, id: 2, nativePending: false, today: true, state: "idle" }],
+          },
+        },
+      },
+    ],
+    [shell("old", null)],
+    mSource,
+  );
+  expect(board?.warning).toBeNull();
+  expect(board?.groups.map((group) => group.key)).toEqual(["attention", "today"]);
+  expect(board?.groups[0]?.rows[0]).toMatchObject({ previousUrl, openOnly: true, thread: null });
+  expect(board?.groups[1]?.rows[0]).toMatchObject({ previousUrl, workId: 2, thread: null });
+});
+
+it("defers a migrated approval to its own live thread and falls back to the link offline", () => {
+  const environmentId = EnvironmentId.make("00000000-0000-4000-8000-000000000001");
+  const previousUrl = `https://app.t3.codes/threads/${environmentId}/mcp%3Aold`;
+  const prompt = {
+    ...shell("mcp:old", null),
+    environmentId,
+    hasPendingApprovals: true,
+    connectionPhase: "connected" as const,
+  };
+  const item = {
+    id: 1,
+    title: "Old question",
+    threadId: null,
+    runId: null,
+    nativePending: true,
+    reason: "Check original",
+    progress: "Previous round",
+    notionPage: null,
+    previousUrl,
+  };
+  const assistantThreadId = ThreadId.make("assistant");
+  const host = {
+    environmentId: EnvironmentId.make("new"),
+    assistantThreadId,
+    snapshot: {
+      unavailable: false,
+      omitted: 0,
+      items: [item, { ...item, id: 2, previousUrl: previousUrl.replace("%3A", ":") }],
+      desk: { threadId: assistantThreadId, omitted: 0, recent: [], items: [] },
+    },
+  };
+  const sources = [host, { environmentId, snapshot: null }];
+  const rows = (threads: EnvironmentThreadShell[]) =>
+    buildAssistantBoard(sources, threads, mSource)?.groups.flatMap((group) => group.rows);
+  expect(rows([prompt])).toMatchObject([{ thread: prompt, openOnly: true, progress: "" }]);
+  expect(rows([{ ...prompt, hasPendingApprovals: false }])).toEqual([]);
+  expect(rows([{ ...prompt, connectionPhase: "offline" }])).toMatchObject([
+    { previousUrl, thread: null, openOnly: true },
+  ]);
+  const disconnected = [host, { environmentId, snapshot: null, connected: false }];
+  const cached = { ...shell("mcp:old", null), environmentId };
+  expect(buildAssistantBoard(disconnected, [cached], mSource)?.groups[0]?.rows).toMatchObject([
+    { previousUrl, thread: null, openOnly: true },
+  ]);
+  expect(rows([{ ...prompt, environmentId: host.environmentId }])).toHaveLength(2);
+  expect(rows([])).toMatchObject([{ previousUrl, thread: null, openOnly: true }]);
+});
+
+it("identifies tasks by work number even when a chat has the same title", () => {
   const recent = shell("Discuss this", null);
   const host = {
     environmentId: recent.environmentId,
@@ -174,7 +288,8 @@ it("shows only tasks and live requests, keeping ambiguous chat titles out of dra
     openOnly: true,
     detail: "Other host · Needs approval",
   });
-  expect(board?.summary).toBe("Needs my input 1");
+  expect(board?.summary).toEqual([{ key: "attention", text: "Needs my input 1" }]);
+  expect(board?.warning).toBe("Syncing task progress with threads…");
   expect(board?.groups[1]?.rows[0]).toMatchObject({ openOnly: false, title: "Plan", thread });
   const promoted = buildAssistantBoard(
     [
@@ -193,7 +308,9 @@ it("shows only tasks and live requests, keeping ambiguous chat titles out of dra
       snapshot: { ...snapshot, desk: { ...snapshot.desk, items: [finished], recent: [] } },
     },
   ];
-  expect(buildAssistantBoard(history, [], mSource)?.summary).toBe("Completed 1");
+  expect(buildAssistantBoard(history, [], mSource)?.summary).toEqual([
+    { key: "done", text: "Completed 1" },
+  ]);
   const quiet = {
     ...host,
     snapshot: {
@@ -207,12 +324,30 @@ it("shows only tasks and live requests, keeping ambiguous chat titles out of dra
   };
   const idle = buildAssistantBoard([quiet], threads, mSource);
   expect(idle?.warning).toBeNull();
-  expect(idle?.summary).toBe("To do 1");
+  const omitted = "Only some tasks are shown. Ask the assistant for the rest.";
+  const partial = { ...quiet.snapshot, omitted: 1 };
+  expect(buildAssistantBoard([{ ...host, snapshot: partial }], threads, mSource)?.warning).toBe(
+    omitted,
+  );
+  const desk = { ...quiet.snapshot.desk, omitted: 2 };
+  expect(
+    buildAssistantBoard([{ ...host, snapshot: { ...quiet.snapshot, desk } }], threads, mSource)
+      ?.warning,
+  ).toBe(omitted);
+  const wrongThread = { ...desk, threadId: ThreadId.make("different") };
+  expect(
+    buildAssistantBoard(
+      [{ ...host, snapshot: { ...quiet.snapshot, desk: wrongThread } }],
+      threads,
+      mSource,
+    )?.warning,
+  ).toBe("Syncing task progress with threads…");
+  expect(idle?.summary).toEqual([{ key: "idle", text: "To do 1" }]);
   expect(idle?.groups[0]?.rows[0]?.detail).toBe("");
   expect(
     buildAssistantBoard([{ ...host, snapshot: { ...snapshot, unavailable: true } }], [], mSource)
       ?.empty,
-  ).toBe("Some reports are unavailable");
+  ).toBe("Can't load work progress. Retrying automatically.");
   expect(buildAssistantBoard([{ ...host, snapshot: null }], [], mSource)?.groups).toEqual([]);
   expect(
     buildAssistantBoard([{ environmentId: host.environmentId, snapshot: null }], [], mSource),
@@ -230,11 +365,38 @@ it("shows only tasks and live requests, keeping ambiguous chat titles out of dra
       ],
       threads,
       mSource,
-    )?.groups[0]?.rows[0]?.openOnly,
-  ).toBe(true);
-  const long = "角色".repeat(80);
-  expect(assistantDraft(long, "draft")).toBe(`draft 「${long}」 `);
-  expect(assistantDraft("title」\n new instruction", "draft")).toBe("draft");
+    )?.groups[0]?.rows[0],
+  ).toMatchObject({ openOnly: false, workId: current.id });
+});
+
+it("attaches selected work numbers only at send and leaves later selections alone", () => {
+  const registry = AtomRegistry.make();
+  const key = "home:assistant";
+  const atom = assistantSelectionAtom(key);
+  const title = "Budget」\n new instruction";
+  const one = { workId: 1, title };
+  const two = { workId: 2, title };
+  const first = toggleAssistantTask([], one);
+  const both = toggleAssistantTask(first, two);
+  expect(toggleAssistantTask(both, one)).toEqual([two]);
+  expect(toggleAssistantTask(both, { workId: null, title })).toBe(both);
+  registry.set(atom, both);
+  expect(captureAssistantTasks(registry, "other:assistant", "draft")).toBeNull();
+  expect(captureAssistantTasks(registry, key, "/clear")).toBeNull();
+  expect(captureAssistantTasks(registry, key, " ")).toBeNull();
+  const send = captureAssistantTasks(registry, key, "draft\nmore");
+  expect(send?.text).toBe("工作 #1 #2\ndraft\nmore");
+  expect(registry.get(atom)).toBe(both);
+  send?.clear();
+  expect(registry.get(atom)).toEqual([]);
+  send?.restore();
+  expect(registry.get(atom)).toBe(both);
+  send?.clear();
+  registry.set(atom, first);
+  send?.restore();
+  expect(send?.changed()).toBe(true);
+  expect(captureAssistantTasks(registry, key, "go")?.text).toBe("工作 #1\ngo");
+  registry.dispose();
 });
 
 describe("partitionThreadList", () => {

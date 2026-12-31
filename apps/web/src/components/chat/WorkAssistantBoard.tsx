@@ -1,14 +1,22 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  assistantDraft,
   assistantEnvironmentKey,
+  assistantSelectionAtom,
   buildAssistantBoard,
+  toggleAssistantTask,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useMessages } from "gt-react";
-import { ArrowUpRightIcon, ChevronDownIcon, LayoutGridIcon, ListChecksIcon } from "lucide-react";
+import { msg, useMessages } from "gt-react";
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  LayoutGridIcon,
+  ListChecksIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShells } from "~/state/entities";
@@ -20,8 +28,9 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function WorkAssistantBoard(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadKey: string;
   readonly welcome: boolean;
-  readonly onDiscuss: (text: string) => boolean;
+  readonly locked: boolean;
 }) {
   const m = useMessages();
   const threads = useQuietThreadShells();
@@ -29,6 +38,7 @@ export function WorkAssistantBoard(props: {
     serverEnvironment.workInboxAcross(assistantEnvironmentKey(props.environmentId, threads)),
   );
   const [expanded, setExpanded] = useState(false);
+  const [selected, setSelected] = useAtom(assistantSelectionAtom(props.threadKey));
   const board = buildAssistantBoard(sources, threads, m);
   if (!board) return null;
   const { groups, warning, hint } = board;
@@ -38,13 +48,13 @@ export function WorkAssistantBoard(props: {
     <section
       aria-label={board.overview}
       className={cn(
-        "w-full scrollbar-gutter-both px-4 sm:px-6",
-        props.welcome ? "max-h-full overflow-y-auto py-6" : "shrink-0 border-b border-border/60",
+        "w-full scrollbar-gutter-both px-3 sm:px-6",
+        props.welcome ? "max-h-full overflow-y-auto py-6" : "shrink-0 border-b border-border",
       )}
     >
-      <div className={cn("mx-auto", props.welcome ? "max-w-xl" : "max-w-3xl")}>
+      <div className="mx-auto max-w-3xl">
         {props.welcome ? (
-          <div className="mb-5">
+          <div className="mb-4">
             <LayoutGridIcon className="mb-3 size-6 text-primary" aria-hidden />
             <h2 className="text-xl font-semibold tracking-tight">
               {hasTasks ? board.overview : board.title}
@@ -58,17 +68,23 @@ export function WorkAssistantBoard(props: {
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
-            className="group flex min-h-11 w-full items-center gap-2 rounded-md text-start text-sm focus-visible:outline-2 focus-visible:outline-ring sm:min-h-10"
+            className="group flex min-h-11 w-full items-center gap-2 rounded-md px-1 text-start text-sm focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <ListChecksIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 truncate font-medium">{board.overview}</span>
-            <span
-              className={cn(
-                "ms-auto truncate text-xs tabular-nums",
-                board.needsInput ? "text-warning-foreground" : "text-muted-foreground",
-              )}
-            >
-              {expanded ? null : board.summary}
+            <ListChecksIcon aria-hidden className="size-4 shrink-0" />
+            <span className="shrink-0 font-semibold">{board.overview}</span>
+            <span className="ms-auto flex min-w-0 flex-wrap justify-end gap-x-3 gap-y-0.5 py-1 text-end font-medium tabular-nums">
+              {board.summary.map(({ key, text }) => (
+                <span
+                  key={key}
+                  className={cn({
+                    "text-warning-foreground": key === "attention",
+                    "text-primary": key === "today",
+                    "text-muted-foreground": key !== "attention" && key !== "today",
+                  })}
+                >
+                  {text}
+                </span>
+              ))}
             </span>
             <ChevronDownIcon
               aria-hidden
@@ -80,48 +96,47 @@ export function WorkAssistantBoard(props: {
           </button>
         ) : null}
         {warning && (hasTasks || !props.welcome) && (
-          <p role="status" className="py-2 text-xs text-warning-foreground">
+          <p role="status" className="py-2 text-sm text-warning-foreground">
             {warning}
           </p>
         )}
         {hasTasks && (props.welcome || expanded) && (
           <div
             className={cn(
-              "space-y-3 pb-3",
-              !props.welcome && "max-h-[min(50dvh,26rem)] overflow-y-auto overscroll-contain",
+              "space-y-2 pb-3",
+              !props.welcome && "max-h-[min(45dvh,28rem)] overflow-y-auto overscroll-contain",
             )}
           >
-            {!props.welcome && hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+            {!props.welcome && hint && (
+              <p className="px-1 pb-1 text-sm text-muted-foreground">{hint}</p>
+            )}
             {groups.map((group) => (
               <div key={group.key}>
-                <h3
-                  className={cn(
-                    "flex items-center gap-2 py-1 text-xs font-medium",
-                    group.key === "attention" ? "text-warning-foreground" : "text-muted-foreground",
-                  )}
-                >
+                <h3 className="sticky top-0 z-10 flex items-center gap-2 bg-background px-2 py-2 text-sm font-semibold">
                   <span
                     aria-hidden
-                    className={cn("size-1.5 rounded-full", {
+                    className={cn("size-2 rounded-full", {
                       "bg-warning-foreground": group.key === "attention",
-                      "bg-primary": group.key === "running",
-                      "bg-muted-foreground/60": group.key === "waiting",
-                      "border border-muted-foreground/70": group.key === "idle",
+                      "bg-primary": group.key === "running" || group.key === "today",
+                      "bg-muted-foreground/70": group.key === "waiting" || group.key === "queued",
+                      "border border-muted-foreground": group.key === "idle",
                       "bg-success-foreground": group.key === "done",
                     })}
                   />
                   {group.label}
-                  <span className="tabular-nums opacity-75">{group.rows.length}</span>
+                  <span className="rounded-md bg-muted px-1.5 text-xs font-medium leading-5 tabular-nums">
+                    {group.rows.length}
+                  </span>
                 </h3>
-                <ul className="divide-y divide-border/50">
+                <ul className="divide-y divide-border/60">
                   {group.rows.map((row) => (
                     <TaskRow
                       key={row.key}
                       row={row}
-                      openLabel={row.thread ? board.openLabel : board.taskLabel}
-                      discuss={() => {
-                        if (props.onDiscuss(assistantDraft(row.title))) setExpanded(false);
-                      }}
+                      openLabel={row.thread || row.previousUrl ? board.openLabel : board.taskLabel}
+                      selected={selected.some((task) => task.workId === row.workId)}
+                      locked={props.locked}
+                      toggle={() => setSelected((current) => toggleAssistantTask(current, row))}
                     />
                   ))}
                 </ul>
@@ -134,19 +149,51 @@ export function WorkAssistantBoard(props: {
   );
 }
 
+export function WorkAssistantSelection({ threadKey }: { readonly threadKey: string }) {
+  const m = useMessages();
+  const [tasks, setTasks] = useAtom(assistantSelectionAtom(threadKey));
+  if (!tasks.length) return null;
+  return (
+    <div
+      className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto px-1 pb-2"
+      aria-live="polite"
+    >
+      {tasks.map((task) => (
+        <Button
+          key={task.workId}
+          size="sm-pill"
+          variant="outline"
+          aria-label={`${m(msg("Remove"))} #${task.workId} ${task.title}`}
+          onClick={() => setTasks((current) => toggleAssistantTask(current, task))}
+        >
+          <span className="text-muted-foreground tabular-nums">{`#${task.workId}`}</span>
+          <span className="max-w-[min(50vw,15rem)] truncate" dir={textDirection(task.title)}>
+            {task.title}
+          </span>
+          <XIcon aria-hidden />
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 type Board = NonNullable<ReturnType<typeof buildAssistantBoard>>;
 
 function TaskRow({
   row,
   openLabel,
-  discuss,
+  selected,
+  locked,
+  toggle,
 }: {
   readonly row: Board["groups"][number]["rows"][number];
   readonly openLabel: string;
-  readonly discuss: () => void;
+  readonly selected: boolean;
+  readonly locked: boolean;
+  readonly toggle: () => void;
 }) {
   const router = useRouter();
-  const { thread, notionUrl, openOnly, title, detail } = row;
+  const { thread, previousUrl, notionUrl, openOnly, workId, title, detail } = row;
   const openThread = thread
     ? () =>
         void router.navigate({
@@ -154,57 +201,81 @@ function TaskRow({
           params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
         })
     : undefined;
-  const rowClass =
-    "flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md py-2 pe-2 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  const href = previousUrl ?? notionUrl;
+  const external = !thread && href ? { href, target: "_blank", rel: "noreferrer" } : null;
+  const rowClass = cn(
+    "flex min-h-12 min-w-0 flex-1 scroll-mt-10 items-start gap-2.5 rounded-lg px-2 py-2.5 text-start focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    selected ? "bg-primary/10" : "hover:bg-accent/60",
+  );
   const content = (
     <>
+      {!openOnly && (
+        <span
+          aria-hidden
+          className={cn(
+            "mt-0.5 flex size-4.5 shrink-0 items-center justify-center rounded-md border",
+            selected
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-muted-foreground/60",
+          )}
+        >
+          {selected && <CheckIcon className="size-3.5" strokeWidth={3} />}
+        </span>
+      )}
       <span className="min-w-0 flex-1">
-        <span dir={textDirection(title)} className="block truncate text-sm font-medium">
-          {title}
+        <span className="flex items-start gap-2">
+          <span
+            dir={textDirection(title)}
+            className="min-w-0 text-base font-medium leading-snug wrap-anywhere"
+          >
+            {title}
+          </span>
+          {workId !== null && (
+            <span className="shrink-0 pt-0.5 text-xs leading-5 text-muted-foreground tabular-nums">{`#${workId}`}</span>
+          )}
         </span>
         {detail && (
           <span
             dir="auto"
-            className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground"
+            className={cn(
+              "mt-1 block text-sm leading-relaxed wrap-anywhere text-foreground/80",
+              !selected && "line-clamp-2",
+            )}
           >
             {detail}
           </span>
         )}
       </span>
-      {openOnly && (thread || notionUrl) && (
-        <ArrowUpRightIcon aria-hidden className="size-4 text-muted-foreground" />
+      {openOnly && (thread || href) && (
+        <ArrowUpRightIcon aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground" />
       )}
     </>
   );
-  const external =
-    !thread && notionUrl ? { href: notionUrl, target: "_blank", rel: "noreferrer" } : null;
   return (
-    <li className="flex items-center gap-2">
-      <SharedTooltipTrigger
-        label={openOnly && (thread || external) ? openLabel : title}
-        render={
-          openOnly && external ? (
-            <a {...external} className={rowClass} />
-          ) : (
-            <button
-              type="button"
-              className={rowClass}
-              disabled={openOnly && !thread}
-              onClick={openOnly ? openThread : discuss}
-            />
-          )
-        }
-      >
-        {content}
-      </SharedTooltipTrigger>
+    <li className="flex items-center gap-1 py-0.5">
+      {openOnly && external ? (
+        <a {...external} className={rowClass}>
+          {content}
+        </a>
+      ) : (
+        <button
+          type="button"
+          className={rowClass}
+          aria-pressed={openOnly ? undefined : selected}
+          disabled={openOnly ? !thread : locked}
+          onClick={openOnly ? openThread : toggle}
+        >
+          {content}
+        </button>
+      )}
       {!openOnly && (thread || external) && (
         <SharedTooltipTrigger
           label={openLabel}
           render={
             <Button
               variant="ghost"
-              size="icon"
-              aria-label={openLabel}
+              size="icon-xl"
+              aria-label={`${openLabel} · ${title}`}
               {...(external ? { render: <a {...external} /> } : { onClick: openThread })}
             />
           }

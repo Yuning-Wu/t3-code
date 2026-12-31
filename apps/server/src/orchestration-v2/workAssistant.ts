@@ -111,7 +111,7 @@ export const assistantTurnContext = Effect.fn("WorkAssistant.turnContext")(funct
           );
   return [
     "你是个人工作助理。用事项名简短沟通，优先处理卡点、待确认和待审核。收件、执行和验收分开汇报。",
-    "查进展、旧决定或操作前先读 swarm_brief。要求登记或跟进用 swarm_track，明确要求记住或忘记用 swarm_remember。",
+    "查进展、旧决定或操作前先读 swarm_brief。登记或跟进用 swarm_track，记住或忘记用 swarm_remember。本人点选后明确说已完成、不用做或暂缓，用 swarm_resolve 一次更新整组。",
     context?.canSubmit
       ? "本人本轮明确交办可独立执行的新工作时，用 swarm_submit 交给后台，收到回执即返回。讨论和查询直接回答。缺少工具或必要上下文时说明卡点。"
       : "暂未确认后台收件能力，不能承诺已交办。",

@@ -1,12 +1,14 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   assistantEnvironmentKey,
+  assistantSelectionAtom,
   buildAssistantBoard,
+  toggleAssistantTask,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Keyboard, Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -16,10 +18,11 @@ import { useOpenThread } from "./thread-inspector-navigation";
 
 export function WorkAssistantBoard(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadKey: string;
   readonly top: number;
   readonly compact: boolean;
   readonly welcome: boolean;
-  readonly onDiscuss: (title: string) => boolean;
+  readonly locked: boolean;
 }) {
   const m = useMessages();
   const openThread = useOpenThread();
@@ -27,12 +30,12 @@ export function WorkAssistantBoard(props: {
   const sources = useAtomValue(
     serverEnvironment.workInboxAcross(assistantEnvironmentKey(props.environmentId, threads)),
   );
-  const [open, setOpen] = useState<boolean | null>(null);
+  const [expanded, setExpanded] = useState(props.welcome);
+  const [tasks, setTasks] = useAtom(assistantSelectionAtom(props.threadKey));
   const board = buildAssistantBoard(sources, threads, m);
   if (!board) return null;
   const { groups, warning } = board;
-  const expanded = !props.compact && (open ?? props.welcome);
-  if (!groups.length && !props.welcome && !warning) return null;
+  if (!groups.length && !props.welcome && !warning && !tasks.length) return null;
   return (
     <View className="shrink-0 border-b border-border-subtle px-4" style={{ paddingTop: props.top }}>
       {groups.length > 0 && (
@@ -40,32 +43,35 @@ export function WorkAssistantBoard(props: {
           accessibilityRole="button"
           accessibilityState={{ expanded }}
           className="min-h-11 flex-row items-center gap-2 active:opacity-60"
-          onPress={() => {
-            if (props.compact) Keyboard.dismiss();
-            setOpen(!expanded);
-          }}
+          onPress={() => setExpanded(!expanded)}
         >
-          <Text className="font-t3-medium text-sm text-foreground">{board.overview}</Text>
-          <Text
-            numberOfLines={1}
-            className={
-              board.needsInput
-                ? "flex-1 text-right text-xs text-warning-foreground"
-                : "flex-1 text-right text-xs text-foreground-muted"
-            }
-          >
-            {expanded ? null : board.summary}
-          </Text>
+          <Text className="font-t3-medium text-base text-foreground">{board.overview}</Text>
+          <View className="flex-1 flex-row flex-wrap justify-end gap-x-3 py-1">
+            {board.summary.map(({ key, text }) => (
+              <Text
+                key={key}
+                className={
+                  key === "attention"
+                    ? "text-right text-sm text-warning-foreground"
+                    : key === "today"
+                      ? "text-right text-sm text-primary-text"
+                      : "text-right text-sm text-foreground-muted"
+                }
+              >
+                {text}
+              </Text>
+            ))}
+          </View>
           <SymbolView
             name={expanded ? "chevron.up" : "chevron.down"}
-            size={12}
+            size={14}
             type="monochrome"
             tintColorClassName="accent-foreground-muted"
           />
         </Pressable>
       )}
       {warning ? (
-        <Text className="py-2 text-xs text-warning-foreground">{warning}</Text>
+        <Text className="py-2 text-sm text-warning-foreground">{warning}</Text>
       ) : !groups.length ? (
         <Text className="py-3 text-sm text-foreground-muted">{board.empty}</Text>
       ) : null}
@@ -73,24 +79,32 @@ export function WorkAssistantBoard(props: {
         <ScrollView
           keyboardShouldPersistTaps="handled"
           nestedScrollEnabled
-          style={{ maxHeight: props.welcome ? 276 : 184, flexGrow: 0 }}
+          style={{ maxHeight: props.compact ? 132 : props.welcome ? 300 : 244, flexGrow: 0 }}
         >
+          {board.hint && <Text className="pb-2 text-sm text-foreground-muted">{board.hint}</Text>}
           {groups.map((group) => (
             <View key={group.key}>
               <Text
                 className={
                   group.key === "attention"
-                    ? "py-1 font-t3-medium text-xs text-warning-foreground"
-                    : "py-1 font-t3-medium text-xs text-foreground-muted"
+                    ? "py-2 font-t3-medium text-sm text-warning-foreground"
+                    : group.key === "today"
+                      ? "py-2 font-t3-medium text-sm text-primary-text"
+                      : "py-2 font-t3-medium text-sm text-foreground"
                 }
               >
                 {group.label} {group.rows.length}
               </Text>
-              {group.rows.map(({ key, openOnly, title, detail, thread, notionUrl }) => {
+              {group.rows.map((row) => {
+                const { key, workId, openOnly, title, detail, thread, previousUrl, notionUrl } =
+                  row;
+                const href = previousUrl ?? notionUrl;
+                const openLabel = thread || previousUrl ? board.openLabel : board.taskLabel;
+                const selected = tasks.some((task) => task.workId === workId);
                 const openOriginal = () => {
                   if (thread)
                     openThread({ environmentId: thread.environmentId, threadId: thread.id });
-                  else if (notionUrl) void tryOpenExternalUrl(notionUrl);
+                  else if (href) void tryOpenExternalUrl(href);
                 };
                 return (
                   <View
@@ -98,34 +112,45 @@ export function WorkAssistantBoard(props: {
                     className="min-h-14 flex-row items-center gap-1 border-t border-border-subtle"
                   >
                     <Pressable
-                      accessibilityRole="button"
-                      disabled={openOnly && !thread && !notionUrl}
-                      accessibilityHint={
+                      accessibilityRole={openOnly ? "button" : "checkbox"}
+                      accessibilityState={openOnly ? {} : { checked: selected }}
+                      disabled={openOnly ? !thread && !href : props.locked}
+                      accessibilityHint={openOnly ? openLabel : (board.hint ?? undefined)}
+                      className="flex-1 flex-row items-start gap-2 py-3 active:opacity-60"
+                      onPress={
                         openOnly
-                          ? thread
-                            ? board.openLabel
-                            : board.taskLabel
-                          : (board.hint ?? undefined)
+                          ? openOriginal
+                          : () => setTasks((current) => toggleAssistantTask(current, row))
                       }
-                      className="flex-1 gap-0.5 py-2 active:opacity-60"
-                      onPress={() => {
-                        if (openOnly) return openOriginal();
-                        if (props.onDiscuss(title)) setOpen(false);
-                      }}
                     >
-                      <Text numberOfLines={1} className="font-t3-medium text-base text-foreground">
-                        {title}
-                      </Text>
-                      {detail ? (
-                        <Text numberOfLines={2} className="text-sm text-foreground-muted">
-                          {detail}
+                      {!openOnly && (
+                        <SymbolView
+                          name={selected ? "checkmark.circle.fill" : "circle"}
+                          size={20}
+                          type="monochrome"
+                          tintColorClassName={
+                            selected ? "accent-primary-text" : "accent-foreground-muted"
+                          }
+                        />
+                      )}
+                      <View className="flex-1 gap-1">
+                        <Text className="font-t3-medium text-base text-foreground">
+                          {workId !== null ? `#${workId}  ${title}` : title}
                         </Text>
-                      ) : null}
+                        {detail ? (
+                          <Text
+                            numberOfLines={selected ? undefined : 2}
+                            className="text-sm text-foreground-muted"
+                          >
+                            {detail}
+                          </Text>
+                        ) : null}
+                      </View>
                     </Pressable>
-                    {(thread || notionUrl) && (
+                    {(thread || href) && (
                       <Pressable
                         accessibilityRole={thread ? "button" : "link"}
-                        accessibilityLabel={thread ? board.openLabel : board.taskLabel}
+                        accessibilityLabel={`${openLabel} · ${title}`}
                         className="size-11 items-center justify-center active:opacity-60"
                         onPress={openOriginal}
                       >
@@ -142,7 +167,29 @@ export function WorkAssistantBoard(props: {
               })}
             </View>
           ))}
-          {board.hint && <Text className="py-2 text-xs text-foreground-muted">{board.hint}</Text>}
+        </ScrollView>
+      )}
+      {tasks.length > 0 && !props.locked && (
+        <ScrollView horizontal keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}>
+          {tasks.map((task) => (
+            <Pressable
+              key={task.workId}
+              accessibilityRole="button"
+              accessibilityLabel={`${board.remove} #${task.workId} ${task.title}`}
+              className="mr-2 min-h-11 max-w-64 flex-row items-center gap-2 active:opacity-60"
+              onPress={() => setTasks((current) => toggleAssistantTask(current, task))}
+            >
+              <Text className="shrink font-t3-medium text-sm text-primary-text" numberOfLines={1}>
+                {`#${task.workId}  ${task.title}`}
+              </Text>
+              <SymbolView
+                name="xmark.circle.fill"
+                size={16}
+                type="monochrome"
+                tintColorClassName="accent-foreground-muted"
+              />
+            </Pressable>
+          ))}
         </ScrollView>
       )}
     </View>

@@ -400,7 +400,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { WorkAssistantBoard } from "./chat/WorkAssistantBoard";
+import { WorkAssistantBoard, WorkAssistantSelection } from "./chat/WorkAssistantBoard";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -2253,13 +2253,6 @@ export default function ChatView(props: ChatViewProps) {
 
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
-  const discussTask = useStableCallback((text: string) => {
-    const inserted =
-      composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true }) ?? false;
-    if (inserted) scheduleComposerFocusStable();
-    else toastManager.add({ type: "error", title: gt`Unable to add to chat` });
-    return inserted;
-  });
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -3694,7 +3687,17 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const isWorkAssistant =
+    !embedded && isServerThread && serverConfig?.workAssistantThreadId === threadId;
+  const assistantSelectionEnabled =
+    isWorkAssistant &&
+    composerMounted &&
+    canOperateThread &&
+    !queuedRunEdit.isEditing &&
+    !activePendingUserInput &&
+    pendingApprovals.length === 0;
   const { onSend, captureDetachedSend } = useComposerSend({
+    assistantSelectionEnabled,
     environmentId,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
@@ -4221,8 +4224,6 @@ export default function ChatView(props: ChatViewProps) {
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
-  const isWorkAssistant =
-    !embedded && isServerThread && serverConfig?.workAssistantThreadId === activeThread.id;
   const showAssistantWelcome =
     isWorkAssistant && activeMessageCount === 0 && !activeThreadShell?.latestRun;
   const assistantBoard = isWorkAssistant ? (
@@ -4230,7 +4231,8 @@ export default function ChatView(props: ChatViewProps) {
       key={activeThreadKey}
       environmentId={activeThread.environmentId}
       welcome={showAssistantWelcome}
-      onDiscuss={discussTask}
+      threadKey={routeThreadKey}
+      locked={!assistantSelectionEnabled}
     />
   ) : null;
 
@@ -4545,6 +4547,9 @@ export default function ChatView(props: ChatViewProps) {
                         "in-data-[mobile-composer-route-transition=true]:[view-transition-name:t3-mobile-composer]",
                     )}
                   >
+                    {assistantSelectionEnabled && (
+                      <WorkAssistantSelection threadKey={routeThreadKey} />
+                    )}
                     <ChildThreadApprovals
                       threadRef={activeThreadRef}
                       onOpenThread={onOpenRelatedThreadStable}

@@ -1,3 +1,4 @@
+import { captureAssistantTasks } from "@t3tools/client-runtime/state/thread-inbox";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -977,12 +978,16 @@ export function useThreadComposerState(input: {
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
+    const assistantTasks =
+      serverConfig?.workAssistantThreadId === thread.id && beforeDispatch === undefined
+        ? captureAssistantTasks(appAtomRegistry, threadKey, text)
+        : null;
     const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,
       messageId,
       commandId: CommandId.make(metadata.commandId),
-      text,
+      text: assistantTasks?.text ?? text,
       attachments,
       context: draft.context,
       modelSelection,
@@ -996,6 +1001,7 @@ export function useThreadComposerState(input: {
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
+    assistantTasks?.clear();
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
@@ -1010,6 +1016,7 @@ export function useThreadComposerState(input: {
       },
       (error: unknown) => {
         // Restore with uncapped append; capped merge could drop attachments added during the failed write.
+        assistantTasks?.restore();
         void mergeComposerDraftContent(threadKey, {
           text,
           context: draft.context,

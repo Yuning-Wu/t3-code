@@ -1,3 +1,4 @@
+import { captureAssistantTasks } from "@t3tools/client-runtime/state/thread-inbox";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -243,6 +244,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
 interface ComposerSendInput {
+  readonly assistantSelectionEnabled?: boolean;
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
@@ -1350,12 +1352,16 @@ export function useComposerSend(input: ComposerSendInput) {
     );
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
+    const assistantTasks =
+      input.assistantSelectionEnabled && !directAnnotation
+        ? captureAssistantTasks(appAtomRegistry, routeThreadKey, messageTextForSend)
+        : null;
     const outgoingMessageText = formatOutgoingPrompt({
       provider: ctxSelectedProvider,
       model: ctxSelectedModel,
       models: ctxSelectedProviderModels,
       effort: ctxSelectedPromptEffort,
-      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      text: assistantTasks?.text ?? (messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT),
     });
     if (
       isCurrentRouteThread() &&
@@ -1395,7 +1401,9 @@ export function useComposerSend(input: ComposerSendInput) {
       if (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true)
         return true;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
-      return composerDraftContentChanged(draftBeforePreparation, draft);
+      return (
+        assistantTasks?.changed() || composerDraftContentChanged(draftBeforePreparation, draft)
+      );
     };
     sendInFlightRef.current = true;
     const sendGeneration = ++composerSendGenerationRef.current;
@@ -1728,6 +1736,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const messageSent = new Promise<void>((resolve) => {
       markMessageSent = resolve;
     });
+    assistantTasks?.clear();
     clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent });
     writeToEditor("");
 
@@ -2094,6 +2103,7 @@ export function useComposerSend(input: ComposerSendInput) {
           }),
         );
       } else {
+        assistantTasks?.restore();
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
         const cursor = collapseExpandedComposerCursor(

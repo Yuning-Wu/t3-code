@@ -138,59 +138,71 @@ function NeedsYou({
             </p>
           )}
           <ul className="divide-y divide-border">
-            {items.map(({ key, title, thread, environment, reason, progress, notionUrl }) => (
-              <li key={key} className="flex flex-col gap-2 py-4 first:pt-1 last:pb-0">
-                <div className="flex items-baseline justify-between gap-3">
-                  <h3 dir={textDirection(title)} className="wrap-anywhere text-sm font-medium">
-                    {title}
-                  </h3>
-                  {environment && (
-                    <bdi className="max-w-1/3 shrink-0 truncate text-xs text-muted-foreground">
-                      {environment}
-                    </bdi>
-                  )}
-                </div>
-                <p
-                  dir={textDirection(reason)}
-                  className="wrap-anywhere whitespace-pre-wrap text-sm"
-                >
-                  {reason}
-                </p>
-                {progress && (
-                  <p
-                    dir={textDirection(progress)}
-                    className="wrap-anywhere whitespace-pre-wrap text-sm text-muted-foreground"
-                  >
-                    {progress}
-                  </p>
-                )}
-                {(thread || notionUrl) && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {thread && (
-                      <DialogClose
-                        render={<Button variant="outline" size="sm-touch" />}
-                        onClick={() =>
-                          onOpenThread(scopeThreadRef(thread.environmentId, thread.id))
-                        }
-                      >
-                        {inbox.openLabel}
-                        <ChevronRightIcon aria-hidden />
-                      </DialogClose>
-                    )}
-                    {notionUrl && (
-                      <Button
-                        variant="ghost"
-                        size="sm-touch"
-                        render={<a href={notionUrl} target="_blank" rel="noreferrer" />}
-                      >
-                        {inbox.taskLabel}
-                        <ArrowUpRightIcon aria-hidden />
-                      </Button>
+            {items.map(
+              ({ key, title, thread, environment, reason, progress, notionUrl, previousUrl }) => (
+                <li key={key} className="flex flex-col gap-2 py-4 first:pt-1 last:pb-0">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h3 dir={textDirection(title)} className="wrap-anywhere text-sm font-medium">
+                      {title}
+                    </h3>
+                    {environment && (
+                      <bdi className="max-w-1/3 shrink-0 truncate text-xs text-muted-foreground">
+                        {environment}
+                      </bdi>
                     )}
                   </div>
-                )}
-              </li>
-            ))}
+                  <p
+                    dir={textDirection(reason)}
+                    className="wrap-anywhere whitespace-pre-wrap text-sm"
+                  >
+                    {reason}
+                  </p>
+                  {progress && (
+                    <p
+                      dir={textDirection(progress)}
+                      className="wrap-anywhere whitespace-pre-wrap text-sm text-muted-foreground"
+                    >
+                      {progress}
+                    </p>
+                  )}
+                  {(thread || previousUrl || notionUrl) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {thread && (
+                        <DialogClose
+                          render={<Button variant="outline" size="sm-touch" />}
+                          onClick={() =>
+                            onOpenThread(scopeThreadRef(thread.environmentId, thread.id))
+                          }
+                        >
+                          {inbox.openLabel}
+                          <ChevronRightIcon aria-hidden />
+                        </DialogClose>
+                      )}
+                      {previousUrl && (
+                        <Button
+                          variant="outline"
+                          size="sm-touch"
+                          render={<a href={previousUrl} target="_blank" rel="noreferrer" />}
+                        >
+                          {inbox.openLabel}
+                          <ArrowUpRightIcon aria-hidden />
+                        </Button>
+                      )}
+                      {notionUrl && (
+                        <Button
+                          variant="ghost"
+                          size="sm-touch"
+                          render={<a href={notionUrl} target="_blank" rel="noreferrer" />}
+                        >
+                          {inbox.taskLabel}
+                          <ArrowUpRightIcon aria-hidden />
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </li>
+              ),
+            )}
           </ul>
         </DialogPanel>
       </DialogPopup>

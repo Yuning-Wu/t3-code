@@ -1229,6 +1229,15 @@ const WorkInboxItem = {
   threadId: Schema.NullOr(ThreadId),
   runId: Schema.NullOr(RunId),
   nativePending: Schema.Boolean,
+  // Migrated items have no local thread. Only permit the previous host's T3 deep link.
+  previousUrl: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isPattern(
+        /^https:\/\/app\.t3\.codes\/threads\/[a-f0-9-]{36}\/(?:[a-zA-Z0-9_:-]|%3[Aa])+$/,
+      ),
+    ),
+  ),
+  today: Schema.optionalKey(Schema.Boolean),
   notionPage: Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))),
 };
 export const WorkInboxSnapshot = Schema.Struct({

@@ -1,3 +1,4 @@
+import { captureAssistantTasks } from "@t3tools/client-runtime/state/thread-inbox";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -685,6 +686,7 @@ export function appendComposerTemplate(
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
 export const Composer = memo(function Composer(props: {
+  readonly workAssistant?: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly bottomInset: number;
   /**
@@ -1410,6 +1412,10 @@ export const Composer = memo(function Composer(props: {
       if (failure !== null) setError(failure);
       return;
     }
+    const assistantTasks =
+      props.workAssistant && threadCommand && !props.run?.userInput
+        ? captureAssistantTasks(appAtomRegistry, composerKey, text)
+        : null;
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
@@ -1420,6 +1426,10 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       references = uploaded.references;
+    }
+    if (assistantTasks?.changed()) {
+      setError(m(msg("Draft changed while preparing this message. Review it and send again.")));
+      return;
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
@@ -1441,6 +1451,7 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       setError(failure);
+      assistantTasks?.restore();
       restoreDraft(text, records, sending, restoreReviewComments);
     };
     const refreshReloadedSkills = (sentText: string) => {
@@ -1490,6 +1501,7 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
+    assistantTasks?.clear();
     if (readComposerDraft(draftKey).text === typed) clearDraft();
     editor.current?.blur();
     if (sideChat) {
@@ -1539,7 +1551,7 @@ export const Composer = memo(function Composer(props: {
     // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
     const reviewComments = takeReviewComments(
       props.threadRef,
-      text,
+      assistantTasks?.text ?? text,
       sendingReviewCommentIds,
       records.length,
     );

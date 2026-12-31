@@ -1488,7 +1488,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               })}
         />
         {isWorkAssistant && !guestShare && hasComposer && canOperate ? (
-          <WorkAssistantBoard key={threadId} threadRef={threadRef} welcome={!latestRun} />
+          <WorkAssistantBoard
+            key={threadId}
+            threadRef={threadRef}
+            welcome={!latestRun}
+            locked={approval !== null || userInput !== null}
+          />
         ) : null}
         <ThreadTimelinePane
           threadRef={threadRef}
@@ -1580,6 +1585,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             bottomInset={bottomInset}
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
+            workAssistant={isWorkAssistant && !guestShare && canOperate}
             accessory={composerAccessory}
           />
         )}

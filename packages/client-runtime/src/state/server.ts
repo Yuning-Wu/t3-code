@@ -1558,6 +1558,8 @@ export function createServerEnvironmentAtoms<R, E>(
         return {
           environmentId,
           snapshot,
+          // The current transport drops its bootstrap config on disconnect. Cached shells can outlive it.
+          connected: get(options.initialConfigValueAtom(environmentId)) !== null,
           assistantThreadId: get(workAssistantThreadIdAtom(environmentId)),
           label: get(configValueAtom(environmentId))?.environment.label ?? null,
         };

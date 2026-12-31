@@ -106,34 +106,45 @@ function NeedsYou({
         <Text className="pb-2 text-sm text-warning-foreground">{inbox.warning}</Text>
       )}
       {expanded &&
-        inbox.items.map(({ key, thread, environment, title, reason, progress, notionUrl }) => (
-          <View key={key} className="gap-1 border-b border-border-subtle py-2">
-            {environment && <Text className="text-xs text-foreground-muted">{environment}</Text>}
-            <Text className="font-t3-medium text-base text-foreground">{title}</Text>
-            <Text className="text-sm text-foreground">{reason}</Text>
-            {!!progress && <Text className="text-sm text-foreground-muted">{progress}</Text>}
-            <View className="flex-row flex-wrap gap-5">
-              {thread && (
-                <Pressable
-                  accessibilityRole="button"
-                  className="min-h-11 justify-center active:opacity-60"
-                  onPress={() => onOpenThread(thread)}
-                >
-                  <Text className="font-t3-medium text-sm text-primary">{inbox.openLabel}</Text>
-                </Pressable>
-              )}
-              {notionUrl && (
-                <Pressable
-                  accessibilityRole="link"
-                  className="min-h-11 justify-center active:opacity-60"
-                  onPress={() => void tryOpenExternalUrl(notionUrl)}
-                >
-                  <Text className="text-sm text-primary">{inbox.taskLabel}</Text>
-                </Pressable>
-              )}
+        inbox.items.map(
+          ({ key, thread, environment, title, reason, progress, notionUrl, previousUrl }) => (
+            <View key={key} className="gap-1 border-b border-border-subtle py-2">
+              {environment && <Text className="text-xs text-foreground-muted">{environment}</Text>}
+              <Text className="font-t3-medium text-base text-foreground">{title}</Text>
+              <Text className="text-sm text-foreground">{reason}</Text>
+              {!!progress && <Text className="text-sm text-foreground-muted">{progress}</Text>}
+              <View className="flex-row flex-wrap gap-5">
+                {thread && (
+                  <Pressable
+                    accessibilityRole="button"
+                    className="min-h-11 justify-center active:opacity-60"
+                    onPress={() => onOpenThread(thread)}
+                  >
+                    <Text className="font-t3-medium text-sm text-primary">{inbox.openLabel}</Text>
+                  </Pressable>
+                )}
+                {previousUrl && (
+                  <Pressable
+                    accessibilityRole="link"
+                    className="min-h-11 justify-center active:opacity-60"
+                    onPress={() => void tryOpenExternalUrl(previousUrl)}
+                  >
+                    <Text className="font-t3-medium text-sm text-primary">{inbox.openLabel}</Text>
+                  </Pressable>
+                )}
+                {notionUrl && (
+                  <Pressable
+                    accessibilityRole="link"
+                    className="min-h-11 justify-center active:opacity-60"
+                    onPress={() => void tryOpenExternalUrl(notionUrl)}
+                  >
+                    <Text className="text-sm text-primary">{inbox.taskLabel}</Text>
+                  </Pressable>
+                )}
+              </View>
             </View>
-          </View>
-        ))}
+          ),
+        )}
     </View>
   );
 }

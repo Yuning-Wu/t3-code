@@ -1,7 +1,6 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { WorkAssistantBoard } from "./WorkAssistantBoard";
-import { assistantDraft } from "@t3tools/client-runtime/state/thread-inbox";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -1927,25 +1926,15 @@ function ThreadDetailBody(
             environmentId={props.environmentId}
             top={navigationHeaderHeight}
             compact={isKeyboardVisible}
-            onDiscuss={(title) => {
-              if (
-                !props.composerDraftKey ||
-                composerSlotHidden ||
-                !props.canOperateThread ||
-                props.isSavingQueuedEdit
-              )
-                return false;
-              const text = assistantDraft(
-                title,
-                getComposerDraftSnapshot(props.composerDraftKey).text,
-              );
-              props.onChangeDraftMessage(text);
-              requestAnimationFrame(() => {
-                composerEditorRef.current?.focus();
-                composerEditorRef.current?.setSelection({ start: text.length, end: text.length });
-              });
-              return true;
-            }}
+            threadKey={selectedThreadKey}
+            locked={
+              props.composerDraftKey !== selectedThreadKey ||
+              composerSlotHidden ||
+              !props.canOperateThread ||
+              props.isSavingQueuedEdit ||
+              props.activePendingUserInput !== null ||
+              props.activePendingApprovals.length > 0
+            }
           />
         )}
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}

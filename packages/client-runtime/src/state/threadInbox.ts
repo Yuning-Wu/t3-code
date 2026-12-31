@@ -2,6 +2,8 @@
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { WorkInboxSnapshot } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
 import { resolveThreadRequest } from "./threadStatus.ts";
 import {
@@ -15,11 +17,13 @@ import { effectiveSnoozed } from "./threadSettled.ts";
 type InboxSource = {
   readonly environmentId: EnvironmentId;
   readonly label?: string | null;
+  readonly connected?: boolean;
   readonly assistantThreadId?: ThreadId | null;
   readonly snapshot: WorkInboxSnapshot | null;
 };
 
 interface WorkInboxRow {
+  readonly workId: number | null;
   readonly openOnly?: boolean;
   readonly key: string;
   readonly title: string;
@@ -27,6 +31,7 @@ interface WorkInboxRow {
   readonly reason: string;
   readonly progress: string;
   readonly notionUrl: string | null;
+  readonly previousUrl?: string;
   readonly thread: EnvironmentThreadShell | null;
 }
 
@@ -36,6 +41,20 @@ const requestLabels = {
   action: msg("Needs you"),
   request: msg("Guest messages are waiting"),
 };
+
+const workWarnings = {
+  unavailable: msg("Can't load work progress. Retrying automatically."),
+  partial: msg("Only some tasks are shown."),
+  more: msg("Only some tasks are shown. Ask the assistant for the rest."),
+  syncing: msg("Syncing task progress with threads…"),
+};
+
+// WorkInboxSnapshot only accepts hosted links with either literal or escaped colons.
+function previousTarget(url: string) {
+  const parts = url.split("/");
+  const threadId = parts.at(-1)!.replace(/%3a/gi, ":");
+  return { threadId, key: JSON.stringify([parts.at(-2), threadId]) };
+}
 
 export function buildWorkInbox(
   input: {
@@ -47,30 +66,46 @@ export function buildWorkInbox(
   m: M,
 ) {
   const rows = new Map<string, WorkInboxRow>();
-  const incomplete: string[] = [];
-  const connected = new Set(input.sources.map((source) => source.environmentId));
-  if (!connected.size) return null;
-  const linked = new Set(
-    input.sources.flatMap(({ snapshot }) => snapshot?.items.map((item) => item.threadId) ?? []),
-  );
+  const warnings = new Set<string>();
+  const sources = new Map(input.sources.map((source) => [source.environmentId, source]));
+  if (!sources.size) return null;
+  const linked = new Set<string>();
+  const previousPrompts = new Set<string>();
+  for (const { snapshot } of input.sources) {
+    if (!snapshot || snapshot.unavailable) continue;
+    for (const item of snapshot.items) {
+      if (item.threadId !== null) linked.add(item.threadId);
+      if (item.nativePending && item.previousUrl) {
+        const previous = previousTarget(item.previousUrl);
+        linked.add(previous.threadId);
+        previousPrompts.add(previous.key);
+      }
+    }
+  }
   const targets = new Map<string, EnvironmentThreadShell>();
   for (const thread of input.threads) {
-    if (
-      !connected.has(thread.environmentId) ||
-      thread.archivedAt ||
-      thread.deletedAt ||
-      thread.handoff?.state === "departed"
-    )
-      continue;
+    const source = sources.get(thread.environmentId);
+    if (!source) continue;
     const request = resolveThreadRequest(thread);
     if (request === null && !linked.has(thread.id)) continue;
     const key = JSON.stringify([thread.environmentId, thread.id]);
+    if (previousPrompts.has(key)) {
+      // The old report has no run id. Only the live shell knows if a native prompt still exists.
+      if (
+        source.connected === false ||
+        (thread.connectionPhase && thread.connectionPhase !== "connected")
+      )
+        continue;
+      previousPrompts.delete(key);
+    }
+    if (thread.archivedAt || thread.deletedAt || thread.handoff?.state === "departed") continue;
     if (linked.has(thread.id)) targets.set(key, thread);
     if (request === null) continue;
     rows.set(key, {
       key,
       thread,
       openOnly: true,
+      workId: null,
       title: thread.title,
       reason: m(requestLabels[request]),
       environment: input.labels.get(thread.environmentId) ?? null,
@@ -79,11 +114,16 @@ export function buildWorkInbox(
     });
   }
   const matched = new Set<string>();
-  for (const { environmentId, snapshot } of input.sources) {
+  for (const { environmentId, snapshot, assistantThreadId } of input.sources) {
     if (!snapshot) continue;
     const environment = input.labels.get(environmentId) ?? null;
     if (snapshot.unavailable || snapshot.omitted > 0) {
-      incomplete.push(environment ?? "");
+      const reason = snapshot.unavailable
+        ? workWarnings.unavailable
+        : assistantThreadId
+          ? workWarnings.more
+          : workWarnings.partial;
+      warnings.add([environment, m(reason)].filter(Boolean).join(" · "));
       if (snapshot.unavailable) continue;
     }
     for (const item of snapshot.items) {
@@ -92,8 +132,15 @@ export function buildWorkInbox(
       if (thread === undefined || (thread === null && input.projectFiltered)) continue;
       if (thread && (thread.latestRun?.runId ?? null) !== item.runId) continue;
       const notionUrl = item.notionPage ? `https://app.notion.com/p/${item.notionPage}` : null;
+      // Without its live host, keep one read-only link per migrated prompt.
+      if (
+        item.nativePending &&
+        item.previousUrl &&
+        !previousPrompts.delete(previousTarget(item.previousUrl).key)
+      )
+        continue;
       // Native prompts can resolve before the next report. Never recreate them from a snapshot.
-      if (item.nativePending) {
+      if (item.nativePending && !item.previousUrl) {
         const prompt = rows.get(target);
         if (prompt) {
           // Several tasks may share a thread. Only attach details they agree on.
@@ -112,6 +159,9 @@ export function buildWorkInbox(
         key,
         thread,
         environment,
+        workId: item.nativePending ? null : item.id,
+        ...(item.nativePending && { openOnly: true }),
+        ...(item.previousUrl && { previousUrl: item.previousUrl }),
         title: item.title,
         reason: item.reason,
         progress: item.progress,
@@ -123,7 +173,7 @@ export function buildWorkInbox(
   const assistant = host?.assistantThreadId
     ? { environmentId: host.environmentId, threadId: host.assistantThreadId }
     : null;
-  if (!assistant && rows.size === 0 && incomplete.length === 0) return null;
+  if (!assistant && rows.size === 0 && warnings.size === 0) return null;
   return {
     assistant,
     title: assistant ? m(msg("Work assistant")) : m(msg("Needs you")),
@@ -131,11 +181,7 @@ export function buildWorkInbox(
     needsYou: assistant ? m(msg("Needs my input")) : m(msg("Needs you")),
     openLabel: m(msg("Open thread")),
     taskLabel: m(msg("Open in Notion")),
-    warning: incomplete.length
-      ? [incomplete.filter(Boolean).join(", "), m(msg("Some reports are unavailable"))]
-          .filter(Boolean)
-          .join(" · ")
-      : null,
+    warning: [...warnings].join(" · ") || null,
     items: [...rows.values()],
   };
 }
@@ -151,12 +197,46 @@ export function assistantEnvironmentKey(
   ]);
 }
 
-type AssistantState = "running" | "queued" | "waiting" | "idle" | "done";
+type AssistantState = "today" | "running" | "queued" | "waiting" | "idle" | "done";
 
-// Titles are untrusted data. A tap only quotes a name in an editable draft, never sends a message.
-export function assistantDraft(title: string, current = "") {
-  if (!title.trim() || title.length > 500 || /[\r\n\t「」;；]/.test(title)) return current;
-  return current + (current && !/\s$/.test(current) ? " " : "") + `「${title}」 `;
+type AssistantTask = { readonly workId: number; readonly title: string };
+
+export const assistantSelectionAtom = Atom.family((_threadKey: string) =>
+  Atom.make<readonly AssistantTask[]>([]).pipe(Atom.keepAlive),
+);
+
+export function toggleAssistantTask(
+  tasks: readonly AssistantTask[],
+  { workId, title }: Pick<WorkInboxRow, "workId" | "title">,
+) {
+  if (workId === null || !Number.isSafeInteger(workId) || workId <= 0) return tasks;
+  return tasks.some((task) => task.workId === workId)
+    ? tasks.filter((task) => task.workId !== workId)
+    : [...tasks, { workId, title }];
+}
+
+// Titles come from outside the chat. Only stable work numbers accompany the user's own message.
+export function captureAssistantTasks(
+  registry: AtomRegistry.AtomRegistry,
+  threadKey: string,
+  text: string,
+) {
+  if (!text.trim() || text.trimStart().startsWith("/")) return null;
+  const atom = assistantSelectionAtom(threadKey);
+  const tasks = registry.get(atom);
+  if (!tasks.length) return null;
+  const cleared: readonly AssistantTask[] = [];
+  return {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- Swarm parses this fixed work-number prefix in every locale.
+    text: `工作 ${tasks.map((task) => `#${task.workId}`).join(" ")}\n${text}`,
+    changed: () => registry.get(atom) !== tasks,
+    clear() {
+      if (registry.get(atom) === tasks) registry.set(atom, cleared);
+    },
+    restore() {
+      if (registry.get(atom) === cleared) registry.set(atom, tasks);
+    },
+  };
 }
 
 /** Rebuild from live native prompts and the current Swarm report every time either changes. */
@@ -172,19 +252,18 @@ export function buildAssistantBoard(
   const scoped: InboxSource[] = sources.map((source) => {
     if (source === host) return host;
     if (source.label) labels.set(source.environmentId, source.label);
-    return { environmentId: source.environmentId, snapshot: null };
+    return { ...source, assistantThreadId: null, snapshot: null };
   });
   const inbox = buildWorkInbox({ sources: scoped, threads, labels, projectFiltered: false }, m);
   if (!inbox?.assistant) return null;
   const tasks: Record<AssistantState, WorkInboxRow[]> = {
+    today: [],
     running: [],
     queued: [],
     waiting: [],
     idle: [],
     done: [],
   };
-  // A recent chat with the same title still makes a draft ambiguous, even off the board.
-  const names = new Set<string>();
   const visible = new Map(
     threads
       .filter(
@@ -192,13 +271,10 @@ export function buildAssistantBoard(
       )
       .map((thread) => [JSON.stringify([thread.environmentId, thread.id]), thread]),
   );
-  let incomplete =
-    host.snapshot !== null && host.snapshot.desk?.threadId !== host.assistantThreadId;
+  let syncing = host.snapshot !== null && host.snapshot.desk?.threadId !== host.assistantThreadId;
   for (const { environmentId, snapshot, assistantThreadId } of scoped) {
     const desk = snapshot?.desk;
     if (!desk || desk.threadId !== assistantThreadId || snapshot?.unavailable) continue;
-    incomplete ||= desk.omitted > 0;
-    const working = new Set(snapshot?.items.map((item) => item.threadId));
     const listed = new Set(snapshot?.items.map((item) => item.id));
     for (const item of desk.items) {
       if (listed.has(item.id)) continue;
@@ -206,13 +282,16 @@ export function buildAssistantBoard(
         item.threadId === null ? null : visible.get(JSON.stringify([environmentId, item.threadId]));
       if (thread && resolveThreadRequest(thread)) continue;
       if (thread === undefined || (thread && (thread.latestRun?.runId ?? null) !== item.runId)) {
-        incomplete = true;
+        syncing = true;
         continue;
       }
-      working.add(item.threadId);
       const state = item.state === "unlinked" ? "idle" : item.state;
-      tasks[item.queued && state === "idle" ? "queued" : state].push({
+      const group =
+        state !== "idle" ? state : item.queued ? "queued" : item.today ? "today" : "idle";
+      tasks[group].push({
         key: JSON.stringify([environmentId, item.id]),
+        workId: item.id,
+        ...(item.previousUrl && { previousUrl: item.previousUrl }),
         title: item.title,
         thread,
         environment: null,
@@ -225,56 +304,48 @@ export function buildAssistantBoard(
         notionUrl: item.notionPage ? `https://app.notion.com/p/${item.notionPage}` : null,
       });
     }
-    for (const item of desk.recent) {
-      const key = JSON.stringify([environmentId, item.threadId]);
-      const thread = visible.get(key);
-      if (
-        !thread ||
-        working.has(item.threadId) ||
-        resolveThreadRequest(thread) ||
-        item.threadId === desk.threadId
-      )
-        continue;
-      names.add(item.title);
-    }
   }
   const all = [
     { key: "attention", label: inbox.needsYou, rows: inbox.items },
+    { key: "today", label: m(msg("Today's plan")), rows: tasks.today },
     { key: "waiting", label: m(msg("Waiting on others")), rows: tasks.waiting },
     { key: "running", label: m(msg("Agent working")), rows: tasks.running },
     { key: "queued", label: m(msg("Queued")), rows: tasks.queued },
     { key: "idle", label: m(msg("To do")), rows: tasks.idle },
     { key: "done", label: m(msg("Completed")), rows: tasks.done },
   ] as const;
-  const duplicates = new Set<string>();
-  for (const group of all)
-    for (const row of group.rows) {
-      if (row.openOnly) continue;
-      if (names.has(row.title)) duplicates.add(row.title);
-      names.add(row.title);
-    }
   const groups = all
     .filter((group) => group.rows.length > 0)
     .map((group) => ({
       ...group,
       rows: group.rows.map((row) => ({
         ...row,
-        openOnly: row.openOnly || duplicates.has(row.title) || !assistantDraft(row.title),
+        openOnly: row.openOnly || row.workId === null || !Number.isSafeInteger(row.workId),
         detail: [row.environment, row.reason, row.progress].filter(Boolean).join(" · "),
       })),
     }));
   const first = groups[0];
-  const warning = inbox.warning ?? (incomplete ? m(msg("Some reports are unavailable")) : null);
+  const warning =
+    inbox.warning ??
+    (syncing
+      ? m(workWarnings.syncing)
+      : host.snapshot?.desk?.omitted
+        ? m(workWarnings.more)
+        : null);
   return {
     groups,
     summary: groups
-      .filter((group) => group === first || (first?.key !== "attention" && group.key !== "done"))
-      .map((group) => `${group.label} ${group.rows.length}`)
-      .join("  ·  "),
-    needsInput: first?.key === "attention",
+      .filter(
+        (group) =>
+          group === first ||
+          group.key === "today" ||
+          (first?.key !== "attention" && group.key !== "done"),
+      )
+      .map((group) => ({ key: group.key, text: `${group.label} ${group.rows.length}` })),
     overview: m(msg("Work overview")),
+    remove: m(msg("Remove")),
     hint: groups.some((group) => group.rows.some((row) => !row.openOnly))
-      ? m(msg("Send new work here. Select a task to discuss it, or use the arrow to open it."))
+      ? m(msg("Select one or more tasks, then type your message. The arrow opens the original."))
       : null,
     empty:
       warning ??

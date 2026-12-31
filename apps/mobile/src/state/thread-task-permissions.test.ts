@@ -1,3 +1,4 @@
+import { assistantSelectionAtom } from "@t3tools/client-runtime/state/thread-inbox";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   EnvironmentId,
@@ -314,6 +315,30 @@ beforeEach(() => {
 });
 
 describe("mobile task permissions", () => {
+  it("sends the selected work numbers once, without inserting external titles into the draft", async () => {
+    const selection = assistantSelectionAtom("secondary:thread");
+    const tasks = [
+      { workId: 17, title: "Review" },
+      { workId: 52, title: "Review" },
+    ];
+    state.serverConfig = { ...state.serverConfig!, workAssistantThreadId: ThreadId.make("thread") };
+    appAtomRegistry.set(selection, tasks);
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    expect(await composer.onSendMessage()).toBeNull();
+    expect(appAtomRegistry.get(selection)).toBe(tasks);
+    state.grantedEnvironments.add("secondary");
+    expect(await composer.onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "工作 #17 #52\nKeep my draft" }),
+    );
+    expect(state.draft.text).toBe("Keep my draft");
+    expect(appAtomRegistry.get(selection)).toEqual([]);
+    expect(await composer.onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: "Keep my draft" }),
+    );
+  });
+
   it("consumes an approval reply without queueing a parent message", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);
