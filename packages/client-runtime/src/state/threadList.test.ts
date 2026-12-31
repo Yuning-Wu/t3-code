@@ -58,6 +58,7 @@ it("keeps decisions on their own machine and run, and never revives a resolved n
     projectFiltered: false,
   };
   const pending = buildWorkInbox({ ...input, threads: [thread, other] }, mSource);
+  expect(pending).toMatchObject({ title: "Needs you", assistant: null });
   expect(pending?.items.map((item) => [item.thread, item.notionUrl])).toEqual([
     [thread, `https://app.notion.com/p/${report.notionPage}`],
     [other, null],
@@ -194,6 +195,27 @@ it("counts today's plan across groups without repeating tasks that need input", 
       },
     },
   };
+  const inbox = buildWorkInbox(
+    { sources: [source], labels: new Map(), threads: [], projectFiltered: false },
+    mSource,
+  );
+  expect(inbox).toMatchObject({
+    title: "Work inbox",
+    initialGroup: "attention",
+    assistant: { threadId: assistantThreadId, title: "Work assistant" },
+    items: [{ workId: item.id, reason: item.reason }],
+    groups: [
+      { key: "attention", rows: [{ workId: item.id }] },
+      { key: "today", rows: [{ workId: 2 }] },
+    ],
+  });
+  const progress = { ...source, snapshot: { ...source.snapshot, items: [] } };
+  expect(
+    buildWorkInbox(
+      { sources: [progress], labels: new Map(), threads: [], projectFiltered: false },
+      mSource,
+    ),
+  ).toMatchObject({ initialGroup: "today", items: [], groups: [{ key: "today" }] });
   const board = buildAssistantBoard([source], [], mSource);
   expect(board?.summary).toEqual([
     { key: "attention", text: "Needs my input 1" },
@@ -314,6 +336,35 @@ it("identifies tasks by work number even when a chat has the same title", () => 
     { ...source, environmentId: foreign.environmentId, label: "Other host" },
   ];
   const threads = [recent, thread, shell("assistant", null), foreign];
+  const inbox = buildWorkInbox(
+    {
+      sources,
+      threads: [thread],
+      labels: new Map([[foreign.environmentId, "Other host"]]),
+      projectFiltered: false,
+    },
+    mSource,
+  );
+  expect(inbox?.items).toEqual([]);
+  expect(inbox?.groups.map(({ key, rows }) => [key, rows.length])).toEqual([
+    ["waiting", 1],
+    ["running", 2],
+    ["queued", 2],
+    ["idle", 4],
+    ["done", 2],
+  ]);
+  expect(inbox?.groups[1]?.rows).toMatchObject([
+    { workId: 4, environment: null },
+    { workId: 4, environment: "Other host" },
+  ]);
+  const filtered = buildWorkInbox(
+    { sources, threads: [thread], labels: new Map(), projectFiltered: true },
+    mSource,
+  );
+  expect(filtered?.groups).toMatchObject([{ key: "waiting", rows: [{ workId: 1, thread }] }]);
+  expect(
+    buildWorkInbox({ sources, threads: [], labels: new Map(), projectFiltered: true }, mSource),
+  ).toMatchObject({ warning: null, groups: [], empty: "No work to show." });
   const board = buildAssistantBoard(sources, threads, mSource);
   expect(board?.hint).toBeTruthy();
   expect(board?.groups.map((group) => [group.key, group.rows.length])).toEqual([

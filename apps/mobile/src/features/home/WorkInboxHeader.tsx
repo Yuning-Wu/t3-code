@@ -22,96 +22,145 @@ export function WorkInboxHeader({
   const [failed, setFailed] = useState(false);
   const open = useAtomCommand(serverEnvironment.openWorkAssistant, { reportFailure: false });
   const { assistant } = inbox;
-  if (assistant) {
-    const show = async () => {
-      if (opening) return;
-      setOpening(true);
-      setFailed(false);
-      const result = await open({
-        environmentId: assistant.environmentId,
-        input: { threadId: assistant.threadId, title: inbox.title, source: "mobile" },
-      });
-      setOpening(false);
-      if (result._tag === "Success") onOpenAssistant(result.value);
-      else setFailed(true);
-    };
-    return (
-      <View className="px-5">
+  const [expanded, setExpanded] = useState(false);
+  const openAssistant = async () => {
+    if (!assistant || opening) return;
+    setOpening(true);
+    setFailed(false);
+    const result = await open({
+      environmentId: assistant.environmentId,
+      input: { threadId: assistant.threadId, title: assistant.title, source: "mobile" },
+    });
+    setOpening(false);
+    if (result._tag === "Success") onOpenAssistant(result.value);
+    else setFailed(true);
+  };
+  return (
+    <View className="px-5">
+      <View className="flex-row items-center gap-4">
         <Pressable
           accessibilityRole="button"
-          disabled={opening}
-          onPress={() => void show()}
-          className="min-h-12 flex-row items-center gap-2 active:opacity-60"
+          accessibilityState={{ expanded }}
+          className="min-h-11 flex-1 flex-row items-center gap-2 active:opacity-60"
+          onPress={() => setExpanded(!expanded)}
         >
           <SymbolView
-            name="square.grid.2x2"
-            size={18}
-            tintColorClassName="accent-primary"
-            type="monochrome"
-          />
-          <Text className="flex-1 font-t3-medium text-base text-foreground">{inbox.title}</Text>
-          {inbox.items.length > 0 && (
-            <Text className="text-sm text-warning-foreground">
-              {inbox.needsYou} {inbox.items.length}
-            </Text>
-          )}
-          <SymbolView
-            name="chevron.right"
-            size={13}
+            name={expanded ? "chevron.down" : "chevron.right"}
+            size={12}
             tintColorClassName="accent-foreground-muted"
             type="monochrome"
           />
+          <Text className="shrink font-t3-medium text-base text-foreground">{inbox.title}</Text>
+          {(!expanded || !assistant) && inbox.items.length > 0 && (
+            <Text className="text-sm text-warning-foreground">{inbox.items.length}</Text>
+          )}
+          {!expanded && inbox.warning && (
+            <SymbolView
+              name="exclamationmark.triangle"
+              size={14}
+              tintColorClassName="accent-warning-foreground"
+              type="monochrome"
+            />
+          )}
         </Pressable>
-        {failed && (
-          <Text accessibilityRole="alert" className="pb-2 text-sm text-warning-foreground">
-            {inbox.failed}
-          </Text>
+        {assistant && (
+          <Pressable
+            accessibilityRole="button"
+            disabled={opening}
+            onPress={() => void openAssistant()}
+            className="min-h-11 max-w-[45%] flex-row items-center gap-2 active:opacity-60"
+          >
+            <SymbolView
+              name="bubble.left"
+              size={15}
+              tintColorClassName="accent-foreground-muted"
+              type="monochrome"
+            />
+            <Text className="shrink text-sm text-foreground-muted">{assistant.title}</Text>
+          </Pressable>
         )}
-        {failed && inbox.items.length > 0 ? (
-          <NeedsYou inbox={inbox} onOpenThread={onOpenThread} />
-        ) : null}
       </View>
-    );
-  }
-  return <NeedsYou inbox={inbox} onOpenThread={onOpenThread} />;
+      {assistant && failed && (
+        <Text accessibilityRole="alert" className="pb-2 text-sm text-warning-foreground">
+          {inbox.failed}
+        </Text>
+      )}
+      {expanded && (inbox.warning || !inbox.groups.length) && (
+        <Text
+          className={
+            inbox.warning
+              ? "pb-2 text-sm text-warning-foreground"
+              : "pb-2 text-sm text-foreground-muted"
+          }
+        >
+          {inbox.warning ?? inbox.empty}
+        </Text>
+      )}
+      {expanded &&
+        inbox.groups.map((group) => (
+          <InboxGroup key={group.key} inbox={inbox} group={group} onOpenThread={onOpenThread} />
+        ))}
+    </View>
+  );
 }
 
-function NeedsYou({
+function InboxGroup({
   inbox,
+  group,
   onOpenThread,
 }: {
   readonly inbox: WorkInbox;
+  readonly group: WorkInbox["groups"][number];
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const attention = group.key === "attention";
+  const [expanded, setExpanded] = useState(group.key === inbox.initialGroup);
   return (
-    <View className="px-5">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        className="min-h-11 flex-row items-center gap-2 active:opacity-60"
-        onPress={() => setExpanded(!expanded)}
-      >
-        <Text className="flex-1 font-t3-medium text-sm text-foreground">{inbox.needsYou}</Text>
-        <Text className="text-sm text-warning-foreground">{inbox.items.length || "!"}</Text>
-        <SymbolView
-          name="chevron.down"
-          size={12}
-          tintColorClassName="accent-foreground-muted"
-          type="monochrome"
-          style={{ transform: [{ rotate: expanded ? "0deg" : "-90deg" }] }}
-        />
-      </Pressable>
-      {expanded && inbox.warning && (
-        <Text className="pb-2 text-sm text-warning-foreground">{inbox.warning}</Text>
+    <View>
+      {inbox.assistant && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => setExpanded(!expanded)}
+          className="min-h-11 flex-row items-center gap-2 active:opacity-60"
+        >
+          <SymbolView
+            name={expanded ? "chevron.down" : "chevron.right"}
+            size={12}
+            tintColorClassName="accent-foreground-muted"
+            type="monochrome"
+          />
+          <Text
+            className={
+              attention
+                ? "flex-1 font-t3-medium text-sm text-warning-foreground"
+                : "flex-1 font-t3-medium text-sm text-foreground"
+            }
+          >
+            {group.label}
+          </Text>
+          <Text className="text-sm text-foreground-muted">{group.rows.length}</Text>
+        </Pressable>
       )}
-      {expanded &&
-        inbox.items.map(
-          ({ key, thread, environment, title, reason, progress, notionUrl, previousUrl }) => (
+      {(!inbox.assistant || expanded) &&
+        group.rows.map(
+          ({
+            key,
+            thread,
+            environment,
+            title,
+            workId,
+            reason,
+            progress,
+            notionUrl,
+            previousUrl,
+          }) => (
             <View key={key} className="gap-1 border-b border-border-subtle py-2">
               {environment && <Text className="text-xs text-foreground-muted">{environment}</Text>}
-              <Text className="font-t3-medium text-base text-foreground">{title}</Text>
-              <Text className="text-sm text-foreground">{reason}</Text>
+              <Text className="font-t3-medium text-base text-foreground">
+                {workId !== null ? `#${workId}  ${title}` : title}
+              </Text>
+              {!!reason && <Text className="text-sm text-foreground">{reason}</Text>}
               {!!progress && <Text className="text-sm text-foreground-muted">{progress}</Text>}
               <View className="flex-row flex-wrap gap-5">
                 {thread && (

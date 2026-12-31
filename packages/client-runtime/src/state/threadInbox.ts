@@ -22,6 +22,8 @@ type InboxSource = {
   readonly snapshot: WorkInboxSnapshot | null;
 };
 
+type WorkState = "today" | "running" | "queued" | "waiting" | "idle" | "done";
+
 interface WorkInboxRow {
   readonly workId: number | null;
   readonly openOnly?: boolean;
@@ -50,6 +52,14 @@ const workWarnings = {
   syncing: msg("Syncing task progress with threads…"),
 };
 
+function currentDesk({ snapshot, assistantThreadId }: InboxSource) {
+  return assistantThreadId &&
+    !snapshot?.unavailable &&
+    snapshot?.desk?.threadId === assistantThreadId
+    ? snapshot.desk
+    : undefined;
+}
+
 // WorkInboxSnapshot only accepts hosted links with either literal or escaped colons.
 function previousTarget(url: string) {
   const parts = url.split("/");
@@ -72,8 +82,12 @@ export function buildWorkInbox(
   if (!sources.size) return null;
   const linked = new Set<string>();
   const previousPrompts = new Set<string>();
-  for (const { snapshot } of input.sources) {
+  for (const source of input.sources) {
+    const { snapshot } = source;
     if (!snapshot || snapshot.unavailable) continue;
+    for (const item of currentDesk(source)?.items ?? []) {
+      if (item.threadId !== null) linked.add(item.threadId);
+    }
     for (const item of snapshot.items) {
       if (item.threadId !== null) linked.add(item.threadId);
       if (item.nativePending && item.previousUrl) {
@@ -114,18 +128,24 @@ export function buildWorkInbox(
       notionUrl: null,
     });
   }
+  const tasks: Record<WorkState, WorkInboxRow[]> = {
+    today: [],
+    running: [],
+    queued: [],
+    waiting: [],
+    idle: [],
+    done: [],
+  };
   const matched = new Set<string>();
-  for (const { environmentId, snapshot, assistantThreadId } of input.sources) {
+  for (const source of input.sources) {
+    const { environmentId, snapshot, assistantThreadId } = source;
     if (!snapshot) continue;
     const environment = input.labels.get(environmentId) ?? null;
-    if (snapshot.unavailable || snapshot.omitted > 0) {
-      const reason = snapshot.unavailable
-        ? workWarnings.unavailable
-        : assistantThreadId
-          ? workWarnings.more
-          : workWarnings.partial;
-      warnings.add([environment, m(reason)].filter(Boolean).join(" · "));
-      if (snapshot.unavailable) continue;
+    const warn = (message: string) =>
+      warnings.add([environment, message].filter(Boolean).join(" · "));
+    if (snapshot.unavailable) {
+      warn(m(workWarnings.unavailable));
+      continue;
     }
     for (const item of snapshot.items) {
       const target = JSON.stringify([environmentId, item.threadId]);
@@ -170,21 +190,92 @@ export function buildWorkInbox(
         notionUrl,
       });
     }
+    if (snapshot.omitted) warn(m(assistantThreadId ? workWarnings.more : workWarnings.partial));
+    if (!assistantThreadId) continue;
+    const desk = currentDesk(source);
+    if (!desk) {
+      if (!snapshot.omitted) warn(m(workWarnings.syncing));
+      continue;
+    }
+    let syncing = false;
+    const listed = new Set(snapshot.items.map((item) => item.id));
+    for (const item of desk.items) {
+      if (listed.has(item.id)) continue;
+      const thread =
+        item.threadId === null ? null : targets.get(JSON.stringify([environmentId, item.threadId]));
+      if (input.projectFiltered && !thread) continue;
+      if (thread && resolveThreadRequest(thread)) continue;
+      if (thread === undefined || (thread && (thread.latestRun?.runId ?? null) !== item.runId)) {
+        syncing = true;
+        continue;
+      }
+      const state = item.state === "unlinked" ? "idle" : item.state;
+      const group =
+        state !== "idle" ? state : item.queued ? "queued" : item.today ? "today" : "idle";
+      tasks[group].push({
+        key: JSON.stringify([environmentId, item.id]),
+        workId: item.id,
+        ...(item.previousUrl && { previousUrl: item.previousUrl }),
+        ...(item.today && { today: true }),
+        title: item.title,
+        thread,
+        environment,
+        reason:
+          item.progress.startsWith(item.reason) ||
+          (item.state === "idle" && item.reason === "原会话空闲")
+            ? ""
+            : item.reason,
+        progress: item.progress,
+        notionUrl: item.notionPage ? `https://app.notion.com/p/${item.notionPage}` : null,
+      });
+    }
+    if (!snapshot.omitted && (syncing || desk.omitted)) {
+      warn(m(syncing ? workWarnings.syncing : workWarnings.more));
+    }
   }
   const host = input.sources.find((source) => source.assistantThreadId);
   const assistant = host?.assistantThreadId
-    ? { environmentId: host.environmentId, threadId: host.assistantThreadId }
+    ? {
+        environmentId: host.environmentId,
+        threadId: host.assistantThreadId,
+        title: m(msg("Work assistant")),
+      }
     : null;
   if (!assistant && rows.size === 0 && warnings.size === 0) return null;
+  const items = [...rows.values()];
+  const needsYou = assistant ? m(msg("Needs my input")) : m(msg("Needs you"));
+  const all = [
+    { key: "attention", label: needsYou, rows: items },
+    { key: "today", label: m(msg("Today's plan")), rows: tasks.today },
+    { key: "waiting", label: m(msg("Waiting on others")), rows: tasks.waiting },
+    { key: "running", label: m(msg("Agent working")), rows: tasks.running },
+    { key: "queued", label: m(msg("Queued")), rows: tasks.queued },
+    { key: "idle", label: m(msg("To do")), rows: tasks.idle },
+    { key: "done", label: m(msg("Completed")), rows: tasks.done },
+  ] as const;
+  const groups = all.filter((group) => group.rows.length > 0);
+  const first = groups[0];
   return {
     assistant,
-    title: assistant ? m(msg("Work assistant")) : m(msg("Needs you")),
+    title: assistant ? m(msg("Work inbox")) : needsYou,
+    empty: host?.snapshot ? m(msg("No work to show.")) : m(msg("Loading…")),
     failed: m(msg("Couldn't open the assistant. Try again.")),
-    needsYou: assistant ? m(msg("Needs my input")) : m(msg("Needs you")),
     openLabel: m(msg("Open thread")),
     taskLabel: m(msg("Open in Notion")),
     warning: [...warnings].join(" · ") || null,
-    items: [...rows.values()],
+    items,
+    groups,
+    initialGroup: items.length ? "attention" : "today",
+    // A planned task stays in its actionable group. Count it once in the plan summary too.
+    summary: all.flatMap(({ key, label, rows }) => {
+      if (key !== "today" && key !== first?.key && (first?.key === "attention" || key === "done"))
+        return [];
+      const count =
+        key === "today"
+          ? groups.reduce((total, group) => total + group.rows.filter((row) => row.today).length, 0)
+          : rows.length;
+      return count ? [{ key, text: `${label} ${count}` }] : [];
+    }),
   };
 }
 
@@ -198,8 +289,6 @@ export function assistantEnvironmentKey(
     ...new Set([environmentId, ...threads.map((thread) => thread.environmentId)]),
   ]);
 }
-
-type AssistantState = "today" | "running" | "queued" | "waiting" | "idle" | "done";
 
 type AssistantTask = { readonly workId: number; readonly title: string };
 
@@ -258,75 +347,14 @@ export function buildAssistantBoard(
   });
   const inbox = buildWorkInbox({ sources: scoped, threads, labels, projectFiltered: false }, m);
   if (!inbox?.assistant) return null;
-  const tasks: Record<AssistantState, WorkInboxRow[]> = {
-    today: [],
-    running: [],
-    queued: [],
-    waiting: [],
-    idle: [],
-    done: [],
-  };
-  const visible = new Map(
-    threads
-      .filter(
-        (thread) => !thread.archivedAt && !thread.deletedAt && thread.handoff?.state !== "departed",
-      )
-      .map((thread) => [JSON.stringify([thread.environmentId, thread.id]), thread]),
-  );
-  let syncing = host.snapshot !== null && host.snapshot.desk?.threadId !== host.assistantThreadId;
-  for (const { environmentId, snapshot, assistantThreadId } of scoped) {
-    const desk = snapshot?.desk;
-    if (!desk || desk.threadId !== assistantThreadId || snapshot?.unavailable) continue;
-    const listed = new Set(snapshot?.items.map((item) => item.id));
-    for (const item of desk.items) {
-      if (listed.has(item.id)) continue;
-      const thread =
-        item.threadId === null ? null : visible.get(JSON.stringify([environmentId, item.threadId]));
-      if (thread && resolveThreadRequest(thread)) continue;
-      if (thread === undefined || (thread && (thread.latestRun?.runId ?? null) !== item.runId)) {
-        syncing = true;
-        continue;
-      }
-      const state = item.state === "unlinked" ? "idle" : item.state;
-      const group =
-        state !== "idle" ? state : item.queued ? "queued" : item.today ? "today" : "idle";
-      tasks[group].push({
-        key: JSON.stringify([environmentId, item.id]),
-        workId: item.id,
-        ...(item.previousUrl && { previousUrl: item.previousUrl }),
-        ...(item.today && { today: true }),
-        title: item.title,
-        thread,
-        environment: null,
-        reason:
-          item.progress.startsWith(item.reason) ||
-          (item.state === "idle" && item.reason === "原会话空闲")
-            ? ""
-            : item.reason,
-        progress: item.progress,
-        notionUrl: item.notionPage ? `https://app.notion.com/p/${item.notionPage}` : null,
-      });
-    }
-  }
-  const all = [
-    { key: "attention", label: inbox.needsYou, rows: inbox.items },
-    { key: "today", label: m(msg("Today's plan")), rows: tasks.today },
-    { key: "waiting", label: m(msg("Waiting on others")), rows: tasks.waiting },
-    { key: "running", label: m(msg("Agent working")), rows: tasks.running },
-    { key: "queued", label: m(msg("Queued")), rows: tasks.queued },
-    { key: "idle", label: m(msg("To do")), rows: tasks.idle },
-    { key: "done", label: m(msg("Completed")), rows: tasks.done },
-  ] as const;
-  const groups = all
-    .filter((group) => group.rows.length > 0)
-    .map((group) => ({
-      ...group,
-      rows: group.rows.map((row) => ({
-        ...row,
-        openOnly: row.openOnly || row.workId === null || !Number.isSafeInteger(row.workId),
-        detail: [row.environment, row.reason, row.progress].filter(Boolean).join(" · "),
-      })),
-    }));
+  const groups = inbox.groups.map((group) => ({
+    ...group,
+    rows: group.rows.map((row) => ({
+      ...row,
+      openOnly: row.openOnly || row.workId === null || !Number.isSafeInteger(row.workId),
+      detail: [row.environment, row.reason, row.progress].filter(Boolean).join(" · "),
+    })),
+  }));
   // The current chat already presents its own prompt. Keep its row, but reserve shortcuts for other chats.
   const canLink = ({ thread }: WorkInboxRow) =>
     thread &&
@@ -335,11 +363,8 @@ export function buildAssistantBoard(
     scoped.some(
       (source) => source.environmentId === thread.environmentId && source.connected !== false,
     );
-  const desk = host.snapshot?.desk;
-  const latest =
-    desk && desk.threadId === host.assistantThreadId && !host.snapshot?.unavailable
-      ? (desk.latestSubmissions ?? (desk.latestSubmission ? [desk.latestSubmission] : []))
-      : [];
+  const desk = currentDesk(host);
+  const latest = desk?.latestSubmissions ?? (desk?.latestSubmission ? [desk.latestSubmission] : []);
   const rows = groups.flatMap((group) => group.rows);
   const prompts = inbox.items.filter((row) => row.openOnly && canLink(row));
   const shortcuts: { thread: EnvironmentThreadShell; label: string }[] = [];
@@ -364,27 +389,11 @@ export function buildAssistantBoard(
       shortcuts.push({ thread: row.thread, label: `#${id} · ${row.title}` });
     }
   }
-  const first = groups[0];
-  const warning =
-    inbox.warning ??
-    (syncing
-      ? m(workWarnings.syncing)
-      : host.snapshot?.desk?.omitted
-        ? m(workWarnings.more)
-        : null);
+  const { warning } = inbox;
   return {
     groups,
     shortcuts,
-    // A planned task stays in its actionable group. Count it once in the plan summary too.
-    summary: all.flatMap(({ key, label, rows }) => {
-      if (key !== "today" && key !== first?.key && (first?.key === "attention" || key === "done"))
-        return [];
-      const count =
-        key === "today"
-          ? groups.reduce((total, group) => total + group.rows.filter((row) => row.today).length, 0)
-          : rows.length;
-      return count ? [{ key, text: `${label} ${count}` }] : [];
-    }),
+    summary: inbox.summary,
     overview: m(msg("Work overview")),
     remove: m(msg("Remove")),
     hint:
@@ -399,7 +408,7 @@ export function buildAssistantBoard(
     warning,
     openLabel: inbox.openLabel,
     taskLabel: inbox.taskLabel,
-    title: inbox.title,
+    title: inbox.assistant.title,
   };
 }
 

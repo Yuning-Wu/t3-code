@@ -12,11 +12,15 @@ The Apple Silicon build creates **T3 Code.app** with its own bundle identifier, 
 
 Use the [development guide](../docs/operations/00_development.md) to prepare the toolchain. To include T3 Connect, use the [public configuration](../docs/operations/02_connect-setup.md) from `.env.example` before building. Sign in separately for this environment. Build locally with `node scripts/build-desktop-artifact.ts --platform mac --arch arm64 --target dir`. Rebuild after reviewing and integrating source updates.
 
-## 工作助理和待答
+## 工作信箱和助理
 
-会话列表上方的「等你处理」汇总已连接环境里等你回答或批准的请求。筛选机器或项目时，列表随之缩小。没有待处理项时入口隐藏。可选的 Swarm 进展只在同机服务端配置 `T3CODE_SWARM_SOCKET` 后启用，值为机主专用 Unix socket 的绝对路径。只在 Swarm 跟踪的那套 T3 服务上设置。具有 `terminal:operate` 权限的客户端会收到待处理摘要和已关联的 Notion 入口。
+在会话列表上方打开「工作信箱」，先看「待我处理」里的提问、审批和需要你复核的工作。入口数字只统计这些事项。没有待处理事项时，优先展开「今日计划」。其余分组按需展开，组内保留服务端的工作顺序。点「打开会话」回到原处，迁移事项可通过旧机链接打开，已关联的任务也能直接在 Notion 查看。查看信箱不会创建助理会话或调用模型。
 
-在同一机主的 Swarm 和 T3 服务设置相同的 `T3CODE_SWARM_ASSISTANT_THREAD`，使用独立、未占用且固定的 UUID。具备上述权限和会话读写权限时，原入口变为「工作助理」。首次点开在临时项目创建一个空对话，后续设备复用。可以直接提问或交办，也可以勾选事项，发送时只附上事项编号。右侧箭头打开原处。审批和其他主机的待答直接打开原会话。
+按机器或项目筛选时，信箱只显示相应范围的事项。筛选项目时会隐藏无法确定所属项目的事项。未启用助理时，原有「等你处理」入口继续汇总各机器上的待答和审批，没有事项或提示时隐藏。
+
+要显示 Swarm 汇总的待处理事项和 Notion 入口，只在 Swarm 跟踪的那套 T3 服务上设置 `T3CODE_SWARM_SOCKET`，值为机主专用 Unix socket 的绝对路径。客户端需具备 `terminal:operate` 权限。
+
+要同时显示工作分组和独立的「工作助理」入口，在同一机主的 Swarm 和 T3 服务设置相同的 `T3CODE_SWARM_ASSISTANT_THREAD`，使用独立、未占用且固定的 UUID。客户端还需具备会话读写权限。首次点开「工作助理」在临时项目创建一个空对话，后续设备复用。可以直接提问或交办，也可以勾选事项，发送时只附上事项编号。右侧箭头打开原处。审批和其他主机的待答直接打开原会话。
 
 助理侧重沟通、规划和协调。看板独立更新，聊天不会自动带入工作清单。问全局或排优先级时，助理分页读完当前工作目录，问具体事项时只查相关内容。普通讨论不会变成交办，授权内的轻量查证可以当场完成。
 
