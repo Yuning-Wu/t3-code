@@ -42,7 +42,8 @@ it("keeps the board open while selecting and removing tasks on a narrow screen",
           threadId: "desk",
           omitted: 0,
           recent: [],
-          latestSubmission: 456,
+          latestSubmission: 789,
+          latestSubmissions: [456, 789],
           items: [
             {
               ...item,
@@ -52,6 +53,14 @@ it("keeps the board open while selecting and removing tasks on a narrow screen",
               reason: "Check keyboard navigation",
               state: "idle",
               today: true,
+            },
+            {
+              ...item,
+              id: 789,
+              threadId: "runner-2",
+              title: "Touch support",
+              reason: "Check touch targets",
+              state: "running",
             },
           ],
         },
@@ -68,6 +77,7 @@ it("keeps the board open while selecting and removing tasks on a narrow screen",
       [
         environmentThreadShells.quietThreadShellsAtom,
         [
+          { environmentId, id: "runner-2", title: "Touch support" },
           { environmentId, id: "runner", title: "Keyboard support" },
           { environmentId, id: "review", title: "Review", hasPendingApprovals: true },
         ],
@@ -95,6 +105,9 @@ it("keeps the board open while selecting and removing tasks on a narrow screen",
   await expect
     .element(screen.getByRole("link", { name: /#456/ }))
     .toHaveAttribute("href", "/env/runner");
+  await expect
+    .element(screen.getByRole("link", { name: /#789/ }))
+    .toHaveAttribute("href", "/env/runner-2");
   await expect
     .element(screen.getByRole("link", { name: /Needs approval/ }))
     .toHaveAttribute("href", "/env/review");

@@ -1249,6 +1249,7 @@ export const WorkInboxSnapshot = Schema.Struct({
     Schema.Struct({
       threadId: ThreadId,
       latestSubmission: Schema.optionalKey(PositiveInt),
+      latestSubmissions: Schema.optionalKey(Schema.Array(PositiveInt).check(Schema.isMaxLength(9))),
       omitted: NonNegativeInt,
       items: Schema.Array(
         Schema.Struct({

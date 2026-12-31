@@ -346,6 +346,21 @@ it("identifies tasks by work number even when a chat has the same title", () => 
       mSource,
     )?.shortcuts,
   ).toEqual([]);
+  const batch = {
+    ...source,
+    snapshot: {
+      ...snapshot,
+      desk: {
+        ...snapshot.desk,
+        latestSubmissions: [3, 8, 7, 1, 8],
+        items: [...snapshot.desk.items, { ...current, id: 8, threadId: recent.id }],
+      },
+    },
+  };
+  expect(buildAssistantBoard([batch], [thread, recent], mSource)?.shortcuts).toEqual([
+    { thread: recent, label: "#8 · Plan" },
+    { thread, label: "#1 · Plan" },
+  ]);
   for (const latestSubmission of [3, 7, 999]) {
     const stale = {
       ...source,

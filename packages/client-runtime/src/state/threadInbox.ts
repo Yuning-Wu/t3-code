@@ -334,33 +334,34 @@ export function buildAssistantBoard(
     scoped.some(
       (source) => source.environmentId === thread.environmentId && source.connected !== false,
     );
+  const desk = host.snapshot?.desk;
   const latest =
-    host.snapshot?.desk?.threadId === host.assistantThreadId
-      ? host.snapshot?.desk?.latestSubmission
-      : undefined;
-  const submitted =
-    latest === undefined
-      ? undefined
-      : groups.flatMap((group) => group.rows).find((row) => row.workId === latest && online(row));
+    desk && desk.threadId === host.assistantThreadId && !host.snapshot?.unavailable
+      ? (desk.latestSubmissions ?? (desk.latestSubmission ? [desk.latestSubmission] : []))
+      : [];
+  const rows = groups.flatMap((group) => group.rows).filter(online);
   const prompts = inbox.items.filter((row) => row.openOnly && online(row));
-  const pending =
-    latest === undefined
-      ? undefined
-      : host.snapshot?.items.find((item) => item.id === latest && item.nativePending);
-  const prompt =
-    prompts.find(
-      ({ thread }) =>
-        thread?.environmentId === host.environmentId && thread.id === pending?.threadId,
-    ) ?? prompts[0];
-  const shortcuts = [];
-  if (prompt?.thread) {
-    shortcuts.push({
-      thread: prompt.thread,
-      label: [prompt.environment, prompt.reason, prompt.title].filter(Boolean).join(" · "),
-    });
+  const shortcuts: { thread: EnvironmentThreadShell; label: string }[] = [];
+  const pending = prompts.filter(
+    ({ thread }) =>
+      thread?.environmentId === host.environmentId &&
+      host.snapshot?.items.some(
+        (item) => latest.includes(item.id) && item.nativePending && item.threadId === thread.id,
+      ),
+  );
+  for (const prompt of pending.length ? pending : prompts.slice(0, 1)) {
+    if (prompt.thread) {
+      shortcuts.push({
+        thread: prompt.thread,
+        label: [prompt.environment, prompt.reason, prompt.title].filter(Boolean).join(" · "),
+      });
+    }
   }
-  if (submitted?.thread && submitted.thread !== prompt?.thread) {
-    shortcuts.push({ thread: submitted.thread, label: `#${latest} · ${submitted.title}` });
+  for (const id of latest) {
+    const row = rows.find((item) => item.workId === id);
+    if (row?.thread && !shortcuts.some(({ thread }) => thread === row.thread)) {
+      shortcuts.push({ thread: row.thread, label: `#${id} · ${row.title}` });
+    }
   }
   const first = groups[0];
   const warning =
