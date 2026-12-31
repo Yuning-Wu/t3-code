@@ -70,6 +70,25 @@ export function WorkAssistantBoard(props: {
           />
         </Pressable>
       )}
+      {!expanded &&
+        board.shortcuts.map(({ thread, label }) => (
+          <Pressable
+            key={JSON.stringify([thread.environmentId, thread.id])}
+            accessibilityRole="link"
+            className="min-h-11 flex-row items-center gap-2 active:opacity-60"
+            onPress={() => openThread({ environmentId: thread.environmentId, threadId: thread.id })}
+          >
+            <Text className="shrink text-sm text-primary-text" numberOfLines={1}>
+              {label}
+            </Text>
+            <SymbolView
+              name="arrow.up.right"
+              size={16}
+              type="monochrome"
+              tintColorClassName="accent-primary-text"
+            />
+          </Pressable>
+        ))}
       {warning ? (
         <Text className="py-2 text-sm text-warning-foreground">{warning}</Text>
       ) : !groups.length ? (

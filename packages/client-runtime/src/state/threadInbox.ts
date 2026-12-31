@@ -327,6 +327,41 @@ export function buildAssistantBoard(
         detail: [row.environment, row.reason, row.progress].filter(Boolean).join(" · "),
       })),
     }));
+  // Only link rows that survived the environment, session and run checks above.
+  const online = ({ thread }: WorkInboxRow) =>
+    thread &&
+    (!thread.connectionPhase || thread.connectionPhase === "connected") &&
+    scoped.some(
+      (source) => source.environmentId === thread.environmentId && source.connected !== false,
+    );
+  const latest =
+    host.snapshot?.desk?.threadId === host.assistantThreadId
+      ? host.snapshot?.desk?.latestSubmission
+      : undefined;
+  const submitted =
+    latest === undefined
+      ? undefined
+      : groups.flatMap((group) => group.rows).find((row) => row.workId === latest && online(row));
+  const prompts = inbox.items.filter((row) => row.openOnly && online(row));
+  const pending =
+    latest === undefined
+      ? undefined
+      : host.snapshot?.items.find((item) => item.id === latest && item.nativePending);
+  const prompt =
+    prompts.find(
+      ({ thread }) =>
+        thread?.environmentId === host.environmentId && thread.id === pending?.threadId,
+    ) ?? prompts[0];
+  const shortcuts = [];
+  if (prompt?.thread) {
+    shortcuts.push({
+      thread: prompt.thread,
+      label: [prompt.environment, prompt.reason, prompt.title].filter(Boolean).join(" · "),
+    });
+  }
+  if (submitted?.thread && submitted.thread !== prompt?.thread) {
+    shortcuts.push({ thread: submitted.thread, label: `#${latest} · ${submitted.title}` });
+  }
   const first = groups[0];
   const warning =
     inbox.warning ??
@@ -337,6 +372,7 @@ export function buildAssistantBoard(
         : null);
   return {
     groups,
+    shortcuts,
     // A planned task stays in its actionable group. Count it once in the plan summary too.
     summary: all.flatMap(({ key, label, rows }) => {
       if (key !== "today" && key !== first?.key && (first?.key === "attention" || key === "done"))

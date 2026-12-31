@@ -2451,14 +2451,7 @@ export const layer: Layer.Layer<
         move && (!slashCommand || hasMoveContext(target)) ? (true as const) : undefined;
       const turnContext = [
         assistant?.threadId === threadId
-          ? yield* assistantTurnContext(
-              assistant,
-              projectionStore,
-              projection.thread,
-              run,
-              projection.runs,
-              providerMessage,
-            )
+          ? yield* assistantTurnContext(assistant, projection.thread, run, providerMessage)
           : "",
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })

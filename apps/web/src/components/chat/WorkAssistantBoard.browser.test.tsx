@@ -42,10 +42,12 @@ it("keeps the board open while selecting and removing tasks on a narrow screen",
           threadId: "desk",
           omitted: 0,
           recent: [],
+          latestSubmission: 456,
           items: [
             {
               ...item,
               id: 456,
+              threadId: "runner",
               title: "Keyboard support",
               reason: "Check keyboard navigation",
               state: "idle",
@@ -63,7 +65,14 @@ it("keeps the board open while selecting and removing tasks on a narrow screen",
         inbox,
         { skipInitialRun: true },
       ],
-      [environmentThreadShells.quietThreadShellsAtom, [], { skipInitialRun: true }],
+      [
+        environmentThreadShells.quietThreadShellsAtom,
+        [
+          { environmentId, id: "runner", title: "Keyboard support" },
+          { environmentId, id: "review", title: "Review", hasPendingApprovals: true },
+        ],
+        { skipInitialRun: true },
+      ],
     ],
   });
   registry.mount(serverEnvironment.workInboxAcross(assistantEnvironmentKey(environmentId, [])));
@@ -83,6 +92,13 @@ it("keeps the board open while selecting and removing tasks on a narrow screen",
     </RegistryContext.Provider>,
   );
   expect(screen.container.textContent).toContain("Work overview");
+  await expect
+    .element(screen.getByRole("link", { name: /#456/ }))
+    .toHaveAttribute("href", "/env/runner");
+  await expect
+    .element(screen.getByRole("link", { name: /Needs approval/ }))
+    .toHaveAttribute("href", "/env/review");
+  expect(screen.container.scrollWidth).toBeLessThanOrEqual(390);
   const toggle = screen.getByRole("button", { name: /Work overview/ });
   await toggle.click();
   const first = screen.getByRole("button", { name: /^Search filters/ });

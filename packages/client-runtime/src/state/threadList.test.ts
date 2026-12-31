@@ -284,6 +284,7 @@ it("identifies tasks by work number even when a chat has the same title", () => 
     desk: {
       threadId: host.assistantThreadId,
       omitted: 0,
+      latestSubmission: current.id,
       items: [
         current,
         finished,
@@ -327,6 +328,31 @@ it("identifies tasks by work number even when a chat has the same title", () => 
     detail: "Other host · Needs approval",
   });
   expect(board?.summary).toEqual([{ key: "attention", text: "Needs my input 1" }]);
+  expect(board?.shortcuts).toEqual([
+    { thread: foreign, label: "Other host · Needs approval · Discuss this" },
+    { thread, label: "#1 · Plan" },
+  ]);
+  expect(
+    buildAssistantBoard([{ ...source, connected: false }], [thread], mSource)?.shortcuts,
+  ).toEqual([]);
+  expect(
+    buildAssistantBoard(sources, [{ ...foreign, connectionPhase: "offline" }, thread], mSource)
+      ?.shortcuts,
+  ).toEqual([{ thread, label: "#1 · Plan" }]);
+  expect(
+    buildAssistantBoard(
+      sources.map((source) => ({ ...source, connected: false })),
+      threads,
+      mSource,
+    )?.shortcuts,
+  ).toEqual([]);
+  for (const latestSubmission of [3, 7, 999]) {
+    const stale = {
+      ...source,
+      snapshot: { ...snapshot, desk: { ...snapshot.desk, latestSubmission } },
+    };
+    expect(buildAssistantBoard([stale], [thread], mSource)?.shortcuts).toEqual([]);
+  }
   expect(board?.warning).toBe("Syncing task progress with threads…");
   expect(board?.groups[1]?.rows[0]).toMatchObject({ openOnly: false, title: "Plan", thread });
   const promoted = buildAssistantBoard(

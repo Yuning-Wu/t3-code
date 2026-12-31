@@ -19,9 +19,6 @@ const decodeContext = Schema.decodeUnknownOption(
     Schema.Struct({
       result: Schema.Struct({
         canSubmit: Schema.optionalKey(Schema.Boolean),
-        preferences: Schema.Array(Schema.Tuple([Schema.String, Schema.String])).check(
-          Schema.isMaxLength(6),
-        ),
         counts: Schema.Record(Schema.String, Schema.Number),
         unverified: Schema.Boolean,
         items: Schema.Array(Schema.Tuple([Schema.Number, Schema.String, Schema.String])).check(

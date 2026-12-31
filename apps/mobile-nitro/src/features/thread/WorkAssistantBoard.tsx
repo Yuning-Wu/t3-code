@@ -84,6 +84,25 @@ export function WorkAssistantBoard({
           <Icon name={expanded ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
         </Pressable>
       ) : null}
+      {!expanded &&
+        board.shortcuts.map(({ thread, label }) => (
+          <Pressable
+            key={JSON.stringify([thread.environmentId, thread.id])}
+            layout={{ flexDirection: "row", alignItems: "center", minHeight: 44, gap: 8 }}
+            onPress={() =>
+              openAppLink({
+                kind: "thread",
+                environmentId: thread.environmentId,
+                threadId: thread.id,
+              })
+            }
+          >
+            <Text fontSize={14} color={theme.primaryText} numberOfLines={1} layout={{ flex: 1 }}>
+              {label}
+            </Text>
+            <Icon name="arrow.up.right" size={14} color={theme.primaryText} />
+          </Pressable>
+        ))}
       {warning || !groups.length ? (
         <Text
           color={warning ? theme.warningForeground : theme.muted}

@@ -1,5 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   assistantEnvironmentKey,
@@ -95,6 +95,21 @@ export function WorkAssistantBoard(props: {
             />
           </button>
         ) : null}
+        {!props.welcome &&
+          !expanded &&
+          board.shortcuts.map(({ thread, label }) => (
+            <Link
+              key={JSON.stringify([thread.environmentId, thread.id])}
+              to="/$environmentId/$threadId"
+              params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
+              className="flex min-h-10 items-center gap-2 rounded-md px-1 text-sm text-primary hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <span className="truncate" dir="auto">
+                {label}
+              </span>
+              <ArrowUpRightIcon aria-hidden className="size-4 shrink-0" />
+            </Link>
+          ))}
         {warning && (hasTasks || !props.welcome) && (
           <p role="status" className="py-2 text-sm text-warning-foreground">
             {warning}
