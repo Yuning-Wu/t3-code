@@ -315,6 +315,7 @@ it("identifies tasks by work number even when a chat has the same title", () => 
   ];
   const threads = [recent, thread, shell("assistant", null), foreign];
   const board = buildAssistantBoard(sources, threads, mSource);
+  expect(board?.hint).toBeTruthy();
   expect(board?.groups.map((group) => [group.key, group.rows.length])).toEqual([
     ["attention", 1],
     ["waiting", 1],
@@ -332,6 +333,10 @@ it("identifies tasks by work number even when a chat has the same title", () => 
     { thread: foreign, label: "Other host · Needs approval · Discuss this" },
     { thread, label: "#1 · Plan" },
   ]);
+  const here = { ...shell("assistant", null), hasPendingUserInput: true };
+  const interrupted = buildAssistantBoard(sources, [here, thread, foreign], mSource);
+  expect(interrupted?.shortcuts).toEqual(board?.shortcuts);
+  expect(interrupted?.groups[0]?.rows.map((row) => row.thread)).toEqual([here, foreign]);
   expect(
     buildAssistantBoard([{ ...source, connected: false }], [thread], mSource)?.shortcuts,
   ).toEqual([]);
@@ -402,6 +407,7 @@ it("identifies tasks by work number even when a chat has the same title", () => 
     },
   };
   const idle = buildAssistantBoard([quiet], threads, mSource);
+  expect(idle?.hint).toBeNull();
   expect(idle?.warning).toBeNull();
   const omitted = "Only some tasks are shown. Ask the assistant for the rest.";
   const partial = { ...quiet.snapshot, omitted: 1 };

@@ -2449,10 +2449,15 @@ export const layer: Layer.Layer<
           : movedThreadContext(move, platform, resolvedRuntimePolicy.cwd, projection.thread.branch);
       const moveContextOnAcceptance = (target: OrchestrationV2ProviderThread) =>
         move && (!slashCommand || hasMoveContext(target)) ? (true as const) : undefined;
+      const workAssistant = assistant
+        ? yield* assistantTurnContext(assistant, projection.thread, run, providerMessage)
+        : undefined;
+      const turnInstructions = session.supportsTurnInstructions
+        ? workAssistant?.instructions
+        : undefined;
       const turnContext = [
-        assistant?.threadId === threadId
-          ? yield* assistantTurnContext(assistant, projection.thread, run, providerMessage)
-          : "",
+        turnInstructions ? "" : (workAssistant?.instructions ?? ""),
+        workAssistant?.summary ?? "",
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE
@@ -2684,7 +2689,12 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: [moveContextFor(loadedProviderThread), turnContext, userText]
+              userText: [
+                moveContextFor(loadedProviderThread),
+                turnInstructions,
+                turnContext,
+                userText,
+              ]
                 .filter(Boolean)
                 .join("\n\n"),
               attachments: promptAttachments,
@@ -4022,6 +4032,7 @@ export const layer: Layer.Layer<
                 ))
               : start({
                   ...(prompted ? contextInput : startInput),
+                  ...(turnInstructions && { turnInstructions }),
                   message: {
                     ...turnInput.message,
                     text,

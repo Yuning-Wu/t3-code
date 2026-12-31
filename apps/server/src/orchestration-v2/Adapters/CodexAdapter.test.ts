@@ -369,7 +369,7 @@ describe("CodexAdapter runtime policy", () => {
     }),
   );
 
-  it.effect("sends MCP app model context as untrusted Codex context", () =>
+  it.effect("keeps MCP notes and user input separate from T3's turn instructions", () =>
     Effect.gen(function* () {
       const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;
       const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -390,6 +390,7 @@ describe("CodexAdapter runtime policy", () => {
         runtimePolicy: policy,
         modelSelection,
         hasT3Mcp: true,
+        turnInstructions: "Answer directly.",
         appContext,
       });
       assert.deepEqual(withT3.additionalContext?.["mcp_app_todos_list_todos_item-1"], {
@@ -397,6 +398,11 @@ describe("CodexAdapter runtime policy", () => {
         value: "Filtered to overdue",
       });
       assert.isDefined(withT3.additionalContext?.["t3_code_runtime"]);
+      assert.deepEqual(withT3.additionalContext?.["t3_code_role"], {
+        kind: "application",
+        value: "Answer directly.",
+      });
+      assert.deepEqual(withT3.input, alone.input);
     }),
   );
 });

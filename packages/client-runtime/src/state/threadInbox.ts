@@ -327,9 +327,10 @@ export function buildAssistantBoard(
         detail: [row.environment, row.reason, row.progress].filter(Boolean).join(" · "),
       })),
     }));
-  // Only link rows that survived the environment, session and run checks above.
-  const online = ({ thread }: WorkInboxRow) =>
+  // The current chat already presents its own prompt. Keep its row, but reserve shortcuts for other chats.
+  const canLink = ({ thread }: WorkInboxRow) =>
     thread &&
+    !(thread.environmentId === host.environmentId && thread.id === host.assistantThreadId) &&
     (!thread.connectionPhase || thread.connectionPhase === "connected") &&
     scoped.some(
       (source) => source.environmentId === thread.environmentId && source.connected !== false,
@@ -339,8 +340,8 @@ export function buildAssistantBoard(
     desk && desk.threadId === host.assistantThreadId && !host.snapshot?.unavailable
       ? (desk.latestSubmissions ?? (desk.latestSubmission ? [desk.latestSubmission] : []))
       : [];
-  const rows = groups.flatMap((group) => group.rows).filter(online);
-  const prompts = inbox.items.filter((row) => row.openOnly && online(row));
+  const rows = groups.flatMap((group) => group.rows);
+  const prompts = inbox.items.filter((row) => row.openOnly && canLink(row));
   const shortcuts: { thread: EnvironmentThreadShell; label: string }[] = [];
   const pending = prompts.filter(
     ({ thread }) =>
@@ -358,7 +359,7 @@ export function buildAssistantBoard(
     }
   }
   for (const id of latest) {
-    const row = rows.find((item) => item.workId === id);
+    const row = rows.find((item) => item.workId === id && canLink(item));
     if (row?.thread && !shortcuts.some(({ thread }) => thread === row.thread)) {
       shortcuts.push({ thread: row.thread, label: `#${id} · ${row.title}` });
     }
@@ -386,9 +387,10 @@ export function buildAssistantBoard(
     }),
     overview: m(msg("Work overview")),
     remove: m(msg("Remove")),
-    hint: groups.some((group) => group.rows.some((row) => !row.openOnly))
-      ? m(msg("Select one or more tasks, then type your message. The arrow opens the original."))
-      : null,
+    hint:
+      rows.filter((row) => !row.openOnly).length > 1
+        ? m(msg("Select one or more tasks, then type your message. The arrow opens the original."))
+        : null,
     empty:
       warning ??
       (host.snapshot

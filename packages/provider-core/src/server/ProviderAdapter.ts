@@ -694,6 +694,8 @@ export interface ProviderAdapterTurnInput {
   readonly rootNodeId: NodeId;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly message: ProviderAdapterTurnMessage;
+  /** Static application rules only. User and tool content must stay out of this channel. */
+  readonly turnInstructions?: string;
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */
   readonly inlineContextLength?: number;
   /**
@@ -1039,6 +1041,8 @@ export interface ProviderAdapterSessionRuntime {
       readonly providerThread: OrchestrationV2ProviderThread;
     },
   ) => Effect.Effect<boolean, ProviderAdapterError>;
+  /** Sends turnInstructions separately from user input. Other adapters receive them inline. */
+  readonly supportsTurnInstructions?: true;
   readonly startTurn: (
     input: ProviderAdapterTurnInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
