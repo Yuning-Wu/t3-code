@@ -38,6 +38,12 @@ jobs:
         run: |
           CLOSURE_STAGING=1 node scripts/closure-brand.ts mobile
           cd apps/mobile
+          # Observe requires an EAS project at native module registration, before JS can opt out.
+          jq '.expo.autolinking.android.exclude |= (. + ["expo-observe", "expo-app-metrics"] | unique)' package.json > package.closure.json
+          mv package.closure.json package.json
+          vp exec expo-modules-autolinking resolve --platform android --json | jq -e '
+            [.modules[].packageName] | index("expo-splash-screen") != null and
+            index("expo-observe") == null and index("expo-app-metrics") == null'
           vp exec expo prebuild --platform android --no-install
           cd android
           # Expo's template signs release builds with its debug key. Produce only an unsigned APK.

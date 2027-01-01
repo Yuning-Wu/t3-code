@@ -481,6 +481,8 @@ const config: ExpoConfig = {
       {
         android: {
           minSdkVersion: 24,
+          // Let Android extract ARM64 libraries for devices using native translation.
+          ...(closure ? { useLegacyPackaging: true } : {}),
           // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit InputMerger constructors for widgets.
           extraProguardRules: [
             "-dontwarn kotlin.MustUseReturnValues",

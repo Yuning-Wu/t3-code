@@ -18,6 +18,17 @@ vi.mock("expo-constants", () => ({
   },
 }));
 
+vi.mock("expo-observe", () => {
+  throw new Error("Native Observe requires a project ID");
+});
+
+it("starts without loading native crash reporting when there is no EAS project", async () => {
+  const reporting = await import("./observe");
+  expect(reporting.crashReportingAvailable).toBe(false);
+  await reporting.setCrashReportsEnabled(true);
+  reporting.reportCaughtError(new Error("local render failure"));
+});
+
 const layerTracingTo = (fetchFn: typeof fetch) =>
   Tracing.layerFromConfig(
     {
