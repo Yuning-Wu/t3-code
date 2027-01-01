@@ -14,16 +14,17 @@ import {
 } from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
-  it.each(["t3code://"])("ignores scheme-only URL %s", (url) => {
+  it.each(["t3code://", "closure://"])("ignores scheme-only URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
   });
 
-  it.each(["t3code://threads/env-1/thread-1", "t3code://pair?pairingUrl=x"])(
-    "handles path-bearing URL %s",
-    (url) => {
-      expect(shouldHandleAppLink(url, true)).toBe(true);
-    },
-  );
+  it.each([
+    "t3code://threads/env-1/thread-1",
+    "closure://threads/host/thread%2F1",
+    "t3code://pair?pairingUrl=x",
+  ])("handles path-bearing URL %s", (url) => {
+    expect(shouldHandleAppLink(url, true)).toBe(true);
+  });
 });
 
 describe("consumeInitialAppURL", () => {
@@ -159,12 +160,25 @@ describe("takeCachedAndroidNotificationPath", () => {
     return linking;
   }
 
-  it("opens a notification tap that arrived before navigation was ready, once", () => {
-    const linking = cachedLinking("t3code-preview://threads/env-1/thread-1");
+  it.each(["t3code-preview", "closure"])(
+    "opens a cached %s notification tap exactly once",
+    (scheme) => {
+      const linking = cachedLinking(`${scheme}://threads/host/thread%2F1`);
 
-    expect(takeCachedAndroidNotificationPath(linking)).toBe("/threads/env-1/thread-1");
+      expect(takeCachedAndroidNotificationPath(linking)).toBe("/threads/host/thread%2F1");
+      expect(takeCachedAndroidNotificationPath(linking)).toBeUndefined();
+      expect(linking.clearInitialURL).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    "closure-dev://threads/host/id",
+    "closure://threads/host/id?prompt=text",
+    "https://threads/host/id",
+  ])("does not consume non-notification URL %s", (url) => {
+    const linking = cachedLinking(url);
     expect(takeCachedAndroidNotificationPath(linking)).toBeUndefined();
-    expect(linking.clearInitialURL).toHaveBeenCalledTimes(1);
+    expect(linking.clearInitialURL).not.toHaveBeenCalled();
   });
 
   it("leaves other cached links and a newer cached tap alone", () => {

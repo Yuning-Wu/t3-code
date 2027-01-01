@@ -11,6 +11,10 @@ class T3AgentNotificationsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3AgentNotifications")
 
+    Function("initializeFirebase") { config: Map<String, String> ->
+      appContext.reactContext?.let { ClosureFirebase.initialize(it, config) } ?: false
+    }
+
     Function("configure") {
         deviceId: String,
         userId: String,

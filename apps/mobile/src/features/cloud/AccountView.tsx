@@ -4,10 +4,15 @@ import {
   type UserProfileCustomPage,
   UserProfileView,
 } from "@clerk/expo/native-components";
+import Constants from "expo-constants";
+import { T } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
+import { AppText as Text } from "../../components/ui/AppText";
 import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
+
+const closure = Constants.expoConfig?.extra?.appVariant === "closure";
 
 const USER_PROFILE_CUSTOM_PAGES = [
   {
@@ -43,7 +48,21 @@ export function AccountView(props: { readonly onClose: () => void }) {
           onHostBack={onClose}
         />
       ) : (
-        <AuthView isDismissible={false} onHostBack={onClose} />
+        <>
+          {closure ? (
+            <Text className="px-5 py-2 text-center text-sm text-foreground">
+              <T>
+                Sign in with your T3 account email. The social sign-in buttons below are not
+                supported in this build.
+              </T>
+            </Text>
+          ) : null}
+          <AuthView
+            isDismissible={false}
+            onHostBack={onClose}
+            {...(closure ? { preferredEmailStrategy: "email_code" as const } : {})}
+          />
+        </>
       )}
     </View>
   );

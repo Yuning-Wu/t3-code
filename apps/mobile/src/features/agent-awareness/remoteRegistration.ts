@@ -1,6 +1,7 @@
 import { type LiveActivity } from "expo-widgets";
 import {
   configureAndroidAgentNotifications,
+  initializeClosureFirebase,
   clearAndroidAgentNotifications,
 } from "./androidNotifications";
 import Constants from "expo-constants";
@@ -17,15 +18,25 @@ import {
   type RelayAgentActivitySnapshotResponse,
   type RelayLiveActivityRegistrationRequest,
 } from "@t3tools/contracts/relay";
+import {
+  getClosurePushConfig,
+  registerClosurePush,
+} from "@t3tools/client-runtime/state/closurePush";
+import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
+  provideAtomRuntime,
   isAtomCommandInterrupted,
   settleAsyncResult,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
 import { runtime } from "../../lib/runtime";
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { connectedEnvironmentIdsAtom } from "../../state/presentation";
+import { saveMobilePreferences } from "../../state/preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { MobilePreferencesStore, type Preferences } from "../../persistence/mobile-preferences";
@@ -46,7 +57,7 @@ import {
   startAgentLiveActivity,
 } from "./agentLiveActivity";
 import { resolveCloudPublicConfig } from "../cloud/publicConfig";
-import { supportsAgentAwarenessPush } from "./capabilities";
+import { supportsAgentAwarenessPush, usesClosurePush } from "./capabilities";
 import { makeRelayDeviceRegistrationRequest, resolveApsEnvironment } from "./registrationPayload";
 
 const REMOTE_ACTIVITY_REGISTRATION_RETRY_MS = 15_000;
@@ -208,7 +219,15 @@ export function setAgentAwarenessRelayTokenProvider(
   if (!isExistingIdentity) {
     // An unset JS identity may mean remount; native configure checks the persisted account on cold start.
     if (relayTokenProviderIdentity && identity !== relayTokenProviderIdentity) {
-      clearAndroidAgentNotifications();
+      if (usesClosurePush()) {
+        disableClosurePush();
+        runRegistrationInBackground(
+          saveMobilePreferences.run(appAtomRegistry, { closurePushSource: null }),
+          "clear notification host after sign-out",
+        );
+      } else {
+        clearAndroidAgentNotifications();
+      }
     }
     if (provider) {
       publishWidget({ kind: "loading" });
@@ -240,7 +259,7 @@ export function setAgentAwarenessRelayTokenProvider(
     });
     return;
   }
-  ensurePushTokenListener();
+  if (!usesClosurePush()) ensurePushTokenListener();
   ensureAppStateListener();
   runRegistrationInBackground(
     refreshActiveLiveActivityRemoteRegistration(),
@@ -257,6 +276,7 @@ export function setAgentAwarenessRelayTokenProvider(
 
 // Provider remounts retain a valid relay registration; teardown must preserve it and lock-screen activities.
 export function releaseAgentAwarenessRelayTokenProvider(): void {
+  releasePushSource();
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
   deviceRegistrationGeneration++;
@@ -311,9 +331,18 @@ const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushToke
               }),
           }).pipe(
             Effect.map((channel) => channel?.importance !== Notifications.AndroidImportance.NONE),
-            Effect.orElseSucceed(() => false),
+            Effect.catch((error) =>
+              usesClosurePush() ? Effect.fail(error) : Effect.succeed(false),
+            ),
           )
         : true);
+    if (!alertsEnabled && usesClosurePush()) {
+      return {
+        notificationsEnabled: false,
+        pushToken: null,
+        notificationPermissionGranted: permissions.granted,
+      };
+    }
     if (observedPushToken) {
       lastNativePushToken = observedPushToken;
       nativePushTokenRotations++;
@@ -712,6 +741,119 @@ function enqueueDeviceRegistration(input: DeviceRegistrationInput, context: stri
   startPendingDeviceRegistration();
 }
 
+// Registration belongs to the authenticated device on exactly one user-approved host.
+// A socket can sleep while FCM still delivers. Never erase native consent on a transient outage.
+let pushSource: { host: EnvironmentId; unsubscribe: () => void } | null = null;
+
+function releasePushSource() {
+  pushSource?.unsubscribe();
+  pushSource = null;
+}
+
+function watchPushSource(host: EnvironmentId) {
+  if (pushSource?.host === host) return;
+  releasePushSource();
+  let connected = appAtomRegistry.get(connectedEnvironmentIdsAtom).includes(host);
+  const unsubscribe = appAtomRegistry.subscribe(connectedEnvironmentIdsAtom, (ids) => {
+    const online = ids.includes(host);
+    if (online === connected) return;
+    connected = online;
+    if (online) {
+      runRegistrationInBackground(
+        refreshAgentAwarenessRegistration(),
+        "notification host reconnected",
+      );
+    } else if (AppState.currentState === "active") {
+      setRegistrationStatus("failed", false);
+    }
+  });
+  pushSource = { host, unsubscribe };
+}
+
+const revokeClosurePush = (host: EnvironmentId) =>
+  registerClosurePush(host, null).pipe(
+    provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    Effect.ignore,
+  );
+
+// Mute locally immediately, even if Firebase is still resolving a token. The host
+// removal follows any in-flight registration and is best effort when offline.
+export function disableClosurePush(host = pushSource?.host) {
+  if (!usesClosurePush()) return;
+  releasePushSource();
+  clearAndroidAgentNotifications();
+  pushTokenSubscription?.remove();
+  pushTokenSubscription = null;
+  lastNativePushToken = null;
+  setRegistrationStatus("unknown", false);
+  if (host) {
+    runRegistrationInBackground(
+      deviceRegistrationSendLock.withPermit(revokeClosurePush(host)),
+      "remove notification device",
+    );
+  }
+}
+
+const syncClosurePush = Effect.fn("remoteRegistration.syncClosurePush")(function* (
+  deviceId: string,
+  preferences: Preferences,
+  input: RegisterDeviceInput,
+  generation: number,
+) {
+  const identity = relayTokenProviderIdentity;
+  const source = preferences.closurePushSource;
+  if (!identity || !source || source.account !== hashTelemetryId(identity)) {
+    disableClosurePush();
+    return;
+  }
+  const host = source.host;
+  watchPushSource(host);
+  const current = () => generation === deviceRegistrationGeneration && pushSource?.host === host;
+  const connected = () => appAtomRegistry.get(connectedEnvironmentIdsAtom).includes(host);
+  const failed = (revoked = false) => {
+    if (!current()) return;
+    if (revoked) clearAndroidAgentNotifications();
+    setRegistrationStatus("failed", false);
+  };
+  setRegistrationStatus("pending", false);
+  if (!connected()) return failed();
+
+  const config = yield* getClosurePushConfig(host).pipe(
+    provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (!current()) return;
+  // A null capability is explicit; a timeout or dropped transport is not a revocation.
+  if (!config || !connected()) return failed(config === null);
+  if (!initializeClosureFirebase(config)) return failed(true);
+  ensurePushTokenListener();
+  const token = yield* nativePushTokenRegistration(input.observedPushToken).pipe(
+    Effect.timeout("15 seconds"),
+    Effect.orElseSucceed(() => null),
+  );
+  if (!current()) return;
+  if (!token) return failed();
+  if (!token.notificationsEnabled) {
+    failed(true);
+    yield* revokeClosurePush(host);
+    return;
+  }
+  if (!token.pushToken || !connected()) return failed();
+  const accepted = yield* registerClosurePush(host, {
+    deviceId,
+    pushToken: token.pushToken,
+    userHash: hashTelemetryId(`${identity}:${deviceId}`),
+    ...resolveThreadAlertKinds(preferences.notificationsOnlyWhenNeeded === true),
+  }).pipe(
+    provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (!current()) return;
+  if (!accepted || !connected()) return failed(accepted === false);
+  configureAndroidAgentNotifications(deviceId, identity, false);
+  setRegistrationStatus("registered", true);
+});
+
 const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* (
   input: RegisterDeviceInput = {},
   expectedGeneration = deviceRegistrationGeneration,
@@ -732,7 +874,9 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
     ),
   );
   if (expectedGeneration !== deviceRegistrationGeneration) return;
-  const pushTokenRegistration = yield* nativePushTokenRegistration(input?.observedPushToken);
+  const pushTokenRegistration = usesClosurePush()
+    ? null
+    : yield* nativePushTokenRegistration(input.observedPushToken);
   const bundleId =
     Platform.OS === "android"
       ? Constants.expoConfig?.android?.package?.trim()
@@ -753,6 +897,9 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
         input.preferencesOverride,
       );
       if (expectedGeneration !== deviceRegistrationGeneration) return;
+      if (!pushTokenRegistration) {
+        return yield* syncClosurePush(deviceId, preferences, input, expectedGeneration);
+      }
       if (relayTokenProvider && relayTokenProviderIdentity) {
         configureAndroidAgentNotifications(
           deviceId,
@@ -901,6 +1048,7 @@ export function updateAgentAwarenessRegistrationPreferences(
 }
 
 export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
+  releasePushSource();
   pushTokenSubscription?.remove();
   pushTokenSubscription = null;
   appStateSubscription?.remove();
@@ -932,6 +1080,7 @@ export const unregisterAgentAwarenessDeviceForCurrentUser: (
   "remoteRegistration.unregisterAgentAwarenessDeviceForCurrentUser",
 )(
   function* (tokenProvider: () => Promise<string | null>) {
+    if (usesClosurePush()) return;
     const storage = yield* MobileStorage.MobileStorage;
     const deviceId = yield* storage.loadAgentAwarenessDeviceId.pipe(
       Effect.mapError(

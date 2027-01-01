@@ -1,8 +1,10 @@
+import type { ClosurePushConfig } from "@t3tools/contracts/environmentConnectHttp";
 import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
 import { Linking, Platform } from "react-native";
 
 interface AndroidAgentNotifications {
+  initializeFirebase?(config: ClosurePushConfig): boolean;
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
@@ -11,12 +13,16 @@ interface AndroidAgentNotifications {
 }
 
 const native =
-  Platform.OS === "android" && Constants.expoConfig?.extra?.androidPushConfigured !== false
+  Platform.OS === "android"
     ? requireOptionalNativeModule<AndroidAgentNotifications>("T3AgentNotifications")
     : null;
 
 export function supportsAndroidAgentNotifications(): boolean {
   return typeof native?.configure === "function" && typeof native?.clear === "function";
+}
+
+export function initializeClosureFirebase(config: ClosurePushConfig): boolean {
+  return native?.initializeFirebase?.(config) === true;
 }
 
 function appScheme(): string {

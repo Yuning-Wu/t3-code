@@ -70,6 +70,11 @@ const isIssueSavedView = Schema.is(IssueSavedView);
 const isHostPressureDismissal = Schema.is(HostPressureDismissal);
 const isReviewPromptHistory = Schema.is(ReviewPromptHistory);
 
+// Consent is specific to one Connect account and one host. Never persist an FCM token here.
+const ClosurePushSource = Schema.Struct({ host: EnvironmentId, account: Schema.String });
+export type ClosurePushSource = typeof ClosurePushSource.Type;
+const isClosurePushSource = Schema.is(ClosurePushSource);
+
 const ThreadListFilters = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
   projectKey: Schema.NullOr(Schema.String),
@@ -153,6 +158,7 @@ export interface Preferences {
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
+  readonly closurePushSource?: ClosurePushSource | null;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -293,6 +299,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
+    closurePushSource?: ClosurePushSource | null;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -397,6 +404,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
+  }
+  if (isClosurePushSource(parsed.closurePushSource)) {
+    preferences.closurePushSource = parsed.closurePushSource;
   }
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;

@@ -1,4 +1,6 @@
 import {
+  AuthAccessWriteScope,
+  AuthOrchestrationReadScope,
   AuthRelayReadScope,
   AuthRelayConfigureScope,
   AuthRelayWriteScope,
@@ -22,6 +24,10 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { requireEnvironmentScope } from "../auth/http.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
+import {
+  closurePushConfig,
+  updateClosurePushRegistration,
+} from "../relay/closurePushRegistration.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import type { RelayRequestError } from "./relayResponse.ts";
@@ -116,12 +122,31 @@ const toHttpErrorOrUnavailable = <A, R>(
     ),
   );
 
+// Connect sessions get standard scopes, never the host-only relay:configure permission.
+const requirePushDevice = Effect.gen(function* () {
+  const principal = yield* requireEnvironmentScope(AuthRelayWriteScope);
+  yield* requireEnvironmentScope(AuthAccessWriteScope);
+  yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+  if (
+    principal.method !== "dpop-access-token" ||
+    principal.subject !== EnvironmentAuth.CLOUD_CONNECT_SUBJECT ||
+    !principal.proofKeyThumbprint
+  ) {
+    return yield* new EnvironmentHttpForbiddenError({
+      message: "An authenticated Connect device is required.",
+    });
+  }
+  yield* appendCloudCredentialResponseHeaders;
+  return principal.proofKeyThumbprint;
+});
+
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "connect",
   Effect.fnUntraced(function* (handlers) {
     const cloudLink = yield* CloudLink.CloudLink;
     const reachability = yield* ConnectReachability.ConnectReachability;
+    const push = yield* Effect.context<Effect.Services<ReturnType<typeof closurePushConfig>>>();
     return handlers
       .handle("linkProof", ({ payload }) =>
         Effect.gen(function* () {
@@ -165,6 +190,18 @@ export const layer = HttpApiBuilder.group(
         requireEnvironmentScope(AuthRelayWriteScope).pipe(
           Effect.andThen(
             toHttpError(cloudLink.updateLiveActivityPreference(payload.liveActivitiesEnabled)),
+          ),
+        ),
+      )
+      .handle("closurePushConfig", () =>
+        requirePushDevice.pipe(
+          Effect.flatMap((key) => closurePushConfig(key).pipe(Effect.provide(push))),
+        ),
+      )
+      .handle("registerClosurePush", ({ payload }) =>
+        requirePushDevice.pipe(
+          Effect.flatMap((key) =>
+            updateClosurePushRegistration(key, payload.registration).pipe(Effect.provide(push)),
           ),
         ),
       )

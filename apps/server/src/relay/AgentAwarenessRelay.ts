@@ -42,6 +42,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
+import { makeClosureFcm } from "./closureFcm.ts";
+import {
+  CLOSURE_PUSH_SUBSCRIPTION,
+  readClosurePushRegistration,
+} from "./closurePushRegistration.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
   AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
@@ -453,6 +458,11 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
 }
 
 export interface AgentAwarenessSource {
+  readonly notifyPhone?: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    state: RelayAgentActivityState,
+  ) => Effect.Effect<void>;
   readonly threads: Pick<
     ThreadManagement.ThreadManagementService["Service"],
     "getAgentAwarenessSnapshot" | "streamReactorEvents"
@@ -464,6 +474,7 @@ export interface AgentAwarenessSource {
 export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(function* ({
   threads,
   projects,
+  notifyPhone,
 }: AgentAwarenessSource) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -554,6 +565,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     });
 
   let cachedRelayClient: Effect.Success<ReturnType<typeof makeRelayClient>> | undefined;
+  let publishingToRelay = false;
   let publishedRelayConfig: NonNullable<Effect.Success<typeof readRelayConfig>> | undefined;
 
   // Confirm through the same worker so tombstones cannot race live updates; recovery clears the deadline.
@@ -641,7 +653,18 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
-    if (!publishAgentActivity) {
+    // A private phone subscription is independent of publishing activity to T3.
+    // Check only for presence here. The sender rechecks approval before delivery.
+    if (
+      !publishAgentActivity &&
+      !(
+        notifyPhone &&
+        (yield* secrets.get(CLOSURE_PUSH_SUBSCRIPTION).pipe(
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => false),
+        ))
+      )
+    ) {
       yield* cancelPublishRetries;
       yield* resetPublishedConnection;
       yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
@@ -666,11 +689,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       return;
     }
     if (
+      publishingToRelay !== publishAgentActivity ||
       publishedRelayConfig?.url !== relayConfig.url ||
       publishedRelayConfig.issuer !== relayConfig.issuer ||
       publishedRelayConfig.environmentCredential !== relayConfig.environmentCredential
     ) {
       yield* resetPublishedConnection;
+      publishingToRelay = publishAgentActivity;
       publishedRelayConfig = relayConfig;
     }
     const environmentId = yield* serverEnvironment.getEnvironmentId;
@@ -680,6 +705,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       readonly state: RelayAgentActivityState | null;
       readonly reason: string;
     }) {
+      // Reuse the confirmed, deduplicated state. Neither sender should block the other.
+      if (notifyPhone && input.state && !isHeartbeatPhase(input.state.phase)) {
+        yield* notifyPhone(environmentId, threadId, input.state).pipe(
+          Effect.catchCause(() => Effect.logWarning("Personal notification delivery failed")),
+          Effect.forkIn(scope),
+        );
+      }
+      if (!publishAgentActivity) return;
       if (cachedRelayClient === undefined) {
         cachedRelayClient = yield* makeRelayClient(relayConfig);
       }
@@ -726,8 +759,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
-    const relayMayHoldRow =
-      hasLivePublishedState(publishedStateByThread, threadId) || pendingRemovals.has(threadId);
+    const pending = publishAgentActivity && pendingRemovals.has(threadId);
+    const relayMayHoldRow = hasLivePublishedState(publishedStateByThread, threadId) || pending;
     if (
       threadShell !== null &&
       !isListedThreadLineage(threadShell.lineage) &&
@@ -774,12 +807,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       !heartbeatDue &&
       // After an earlier clear, a held completion still has to alert and a result the relay may
       // hold still has to clear.
-      !(snapshot.state === null && (heldCompletions.has(threadId) || pendingRemovals.has(threadId)))
+      !(snapshot.state === null && (heldCompletions.has(threadId) || pending))
     ) {
       // Clear moot deadlines so later transient nulls cannot skip their deferral window.
       publishConfirmDeadlines.delete(threadId);
       heldCompletions.delete(threadId);
-      yield* setPendingRemoval(threadId, false);
+      if (publishAgentActivity) yield* setPendingRemoval(threadId, false);
       yield* Effect.logDebug("agent activity publish skipped; projected state unchanged", {
         environmentId,
         threadId,
@@ -803,7 +836,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       thread.value.activeRunId !== null;
     const requiresConfirmation =
       snapshot.state === null ? !sideChatResumed : snapshot.state.phase === "completed";
-    if (isTerminalOrRemoved && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
+    if (publishAgentActivity && isTerminalOrRemoved && relayMayHoldRow)
+      yield* setPendingRemoval(threadId, true);
     if (requiresConfirmation) {
       if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
       const nowMs = (yield* DateTime.now).epochMilliseconds;
@@ -846,7 +880,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           : null;
       if (unsettled?.state?.phase === "completed") {
         const completion = unsettled.state;
-        yield* setPendingRemoval(threadId, true);
+        if (publishAgentActivity) yield* setPendingRemoval(threadId, true);
         yield* publishState({
           projectId: unsettled.projectId,
           state: completion,
@@ -901,7 +935,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         ? { ...projectedState, updatedAt: DateTime.formatIso(yield* DateTime.now) }
         : projectedState;
     // The relay may keep a result even if its answer is lost, so the next run still clears it.
-    if (isTerminalOrRemoved && state !== null) yield* setPendingRemoval(threadId, true);
+    if (publishAgentActivity && isTerminalOrRemoved && state !== null)
+      yield* setPendingRemoval(threadId, true);
     yield* publishState({
       projectId: snapshot.projectId,
       state,
@@ -912,7 +947,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     }
     publishConfirmDeadlines.delete(threadId);
     heldCompletions.delete(threadId);
-    if (isHeartbeatPhase(state?.phase)) {
+    if (publishAgentActivity && isHeartbeatPhase(state?.phase)) {
       heartbeatDueByWorkingThread.set(threadId, false);
     } else {
       heartbeatDueByWorkingThread.delete(threadId);
@@ -928,7 +963,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
       new Map(publishedStates).set(threadId, publishIdentity),
     );
-    yield* setPendingRemoval(threadId, false);
+    if (publishAgentActivity) yield* setPendingRemoval(threadId, false);
   });
 
   const readAwarenessThread = (threadId: ThreadId) =>
@@ -1273,7 +1308,17 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
-  return yield* makeWithSource({ threads, projects });
+  const send = yield* makeClosureFcm;
+  const services = yield* Effect.context<Effect.Services<typeof readClosurePushRegistration>>();
+  const registration = readClosurePushRegistration.pipe(Effect.provide(services));
+  return yield* makeWithSource({
+    threads,
+    projects,
+    notifyPhone: (environmentId, threadId, state) =>
+      Effect.flatMap(registration, (device) =>
+        device ? send({ registration: device, environmentId, threadId, state }) : Effect.void,
+      ),
+  });
 });
 
 export const layer = Layer.effect(AgentAwarenessRelay, make);

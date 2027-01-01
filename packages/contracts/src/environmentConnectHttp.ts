@@ -104,6 +104,26 @@ export const EnvironmentHttpCloudErrors = [
   EnvironmentScopeRequiredError,
 ] as const;
 
+export const ClosurePushRegistration = Schema.Struct({
+  deviceId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  userHash: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  pushToken: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  notifyOnApproval: Schema.Boolean,
+  notifyOnInput: Schema.Boolean,
+  notifyOnCompletion: Schema.Boolean,
+  notifyOnFailure: Schema.Boolean,
+});
+export type ClosurePushRegistration = typeof ClosurePushRegistration.Type;
+
+// Android Firebase client identifiers only. Never send the service account to a device.
+export const ClosurePushConfig = Schema.Struct({
+  apiKey: TrimmedNonEmptyString,
+  projectId: TrimmedNonEmptyString,
+  appId: TrimmedNonEmptyString,
+  senderId: TrimmedNonEmptyString,
+});
+export type ClosurePushConfig = typeof ClosurePushConfig.Type;
+
 export const EnvironmentConnectHealthEndpoint = HttpApiEndpoint.post(
   "health",
   "/api/t3-connect/health",

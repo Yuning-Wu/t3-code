@@ -21,6 +21,7 @@ import { EnvironmentRegistry } from "./connection/index.ts";
 import { ManagedRelay } from "./relay/index.ts";
 import { layerRemoteHttpClient } from "./rpc/index.ts";
 
+import { getClosurePushConfig, registerClosurePush } from "./state/closurePush.ts";
 import { readCloudLinkState, unlinkEnvironmentFromCloud } from "./cloudLink.ts";
 
 const TARGET = {
@@ -236,3 +237,18 @@ describe("unlinkEnvironmentFromCloud", () => {
     }),
   );
 });
+
+it.effect("does not send personal push credentials to bearer-only connections", () =>
+  Effect.gen(function* () {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const host = EnvironmentId.make(SAVED_SERVICE_TARGET.environmentId);
+    yield* withServices(
+      Effect.gen(function* () {
+        expect(yield* getClosurePushConfig(host)).toBeNull();
+        expect(yield* registerClosurePush(host, null)).toBe(false);
+        expect(fetch).not.toHaveBeenCalled();
+      }),
+    );
+  }),
+);

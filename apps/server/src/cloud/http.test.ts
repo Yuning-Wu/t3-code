@@ -12,7 +12,15 @@ import {
   RelayEnvironmentLinkProofPayload,
   type RelayLinkProofRequest,
 } from "@t3tools/contracts/relay";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import * as AuthConnectDevices from "../persistence/AuthConnectDevices.ts";
+import {
+  closurePushConfig,
+  readClosurePushRegistration,
+  updateClosurePushRegistration,
+} from "../relay/closurePushRegistration.ts";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -318,5 +326,90 @@ describe("link proof over a non-loopback transport", () => {
       const response = yield* post("/api/connect/link-proof", proofRequest);
       expect(response.status).toBe(401);
     }),
+  );
+});
+
+describe("personal Android push", () => {
+  it.effect("does not accept a self-reported device from a privileged bearer session", () =>
+    Effect.gen(function* () {
+      const { post, exchange } = yield* linkProofClient;
+      const token = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN);
+      const path = "/api/connect/closure-push";
+      expect((yield* post(path, { registration: null })).status).toBe(401);
+      expect(
+        (yield* post(path, { registration: null }, { authorization: `Bearer ${token}` })).status,
+      ).toBe(403);
+    }),
+  );
+
+  it.effect(
+    "binds rotation and deletion to one approved key and rechecks trust before delivery",
+    () =>
+      Effect.gen(function* () {
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const devices = yield* AuthConnectDevices.AuthConnectDeviceRepository;
+        const save = (key: string, value: string) =>
+          secrets.set(key, new TextEncoder().encode(value));
+        const config = {
+          appId: "test-app",
+          projectId: "test-project",
+          apiKey: "test-client",
+          senderId: "7",
+        };
+        const phone = {
+          deviceId: "phone",
+          userHash: hashTelemetryId("owner:phone"),
+          pushToken: "test-registration",
+          notifyOnApproval: true,
+          notifyOnInput: true,
+          notifyOnCompletion: false,
+          notifyOnFailure: true,
+        };
+        const set = updateClosurePushRegistration;
+        const read = readClosurePushRegistration;
+        yield* save("cloud-linked-user-id", "owner");
+        yield* save("closure-fcm-client", JSON.stringify(config));
+        expect(yield* closurePushConfig("a")).toEqual({ config: null });
+        yield* save("closure-fcm-service-account", "test-sender");
+        expect((yield* Effect.flip(set("a", phone)))._tag).toBe("EnvironmentHttpForbiddenError");
+        const approvedAt = yield* DateTime.now;
+        for (const proofKeyThumbprint of ["a", "b"]) {
+          yield* devices.trust({ proofKeyThumbprint, approvedAt, client: null });
+        }
+        expect(yield* closurePushConfig("a")).toEqual({ config });
+        expect((yield* Effect.flip(set("a", { ...phone, deviceId: "fake" })))._tag).toBe(
+          "EnvironmentHttpForbiddenError",
+        );
+        expect(yield* set("a", phone)).toEqual({ ok: true });
+        expect((yield* Effect.flip(set("b", phone)))._tag).toBe("EnvironmentHttpConflictError");
+        expect((yield* Effect.flip(set("b", null)))._tag).toBe("EnvironmentHttpConflictError");
+        const rotated = { ...phone, pushToken: "rotated" };
+        yield* set("a", rotated);
+        expect(yield* read).toEqual(rotated);
+        yield* devices.remove("a");
+        expect(yield* read).toBeNull();
+        yield* TestClock.adjust("1 second");
+        yield* devices.trust({
+          proofKeyThumbprint: "a",
+          approvedAt: yield* DateTime.now,
+          client: null,
+        });
+        expect(yield* read).toBeNull();
+        yield* set("b", phone);
+        yield* set("b", null);
+        expect(yield* read).toBeNull();
+        yield* set("b", phone);
+        yield* TestClock.adjust("7 days");
+        expect(yield* read).toBeNull();
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            AuthConnectDevices.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+            ServerSettings.ServerSettingsService.layerTest({ requireConnectDeviceApproval: true }),
+            ManagedPolicy.layerTest(),
+            ServerSecretStore.layer,
+          ).pipe(Layer.provide(layerConfig), Layer.provide([NodeServices.layer, NodeCrypto.layer])),
+        ),
+      ),
   );
 });

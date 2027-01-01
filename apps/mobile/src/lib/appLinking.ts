@@ -1,5 +1,12 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
 
+const APP_SCHEMES = ["closure:", "t3code:", "t3code-dev:", "t3code-preview:"];
+
+function afterAppScheme(url: string): string | undefined {
+  const scheme = APP_SCHEMES.find((prefix) => url.startsWith(prefix));
+  return scheme === undefined ? undefined : url.slice(scheme.length);
+}
+
 /**
  * The Expo dev client launches the app via
  * <scheme>://expo-development-client/?url=<packager> — that URL addresses
@@ -12,7 +19,7 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
   return (
     !route.includes("://expo-development-client") &&
     !route.includes("://expo-sharing") &&
-    !/^t3code(-dev|-preview)?:\/*$/.test(url) &&
+    afterAppScheme(url)?.replaceAll("/", "") !== "" &&
     (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
   );
 }
@@ -65,7 +72,7 @@ export function takeCachedAndroidNotificationPath(
 ): string | undefined {
   const url = linking.getLinkingURL();
   if (!url || (receivedURL !== undefined && receivedURL !== url)) return undefined;
-  const path = /^t3code(?:-dev|-preview)?:\/\/(threads\/[^/?#]+\/[^/?#]+)$/.exec(url)?.[1];
+  const path = /^\/\/(threads\/[^/?#]+\/[^/?#]+)$/.exec(afterAppScheme(url) ?? "")?.[1];
   if (!path) return undefined;
   linking.clearInitialURL();
   try {

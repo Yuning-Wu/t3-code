@@ -86,7 +86,8 @@ jobs:
             .extra.relay.url == "https://relay.t3.codes" and
             (.extra.clerk.publishableKey | startswith("pk_live_")) and
             (.extra.clerk.jwtTemplate | length > 0) and .extra.eas.projectId == null and
-            .extra.observability == null'
+            .extra.observability == null and .extra.closurePush == true and
+            .android.googleServicesFile == null'
           unzip -p unsigned.apk assets/closure-license.txt > LICENSE
           grep -F 'Copyright (c) 2026 T3 Tools Inc.' LICENSE
           echo "APK=Closure-$CLOSURE_ANDROID_VERSION-arm64.apk" >> "$GITHUB_ENV"
@@ -115,4 +116,4 @@ jobs:
           gh release create "closure-android-v$CLOSURE_ANDROID_VERSION" "$APK" "$APK.sha256" LICENSE \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "Closure Android $CLOSURE_ANDROID_VERSION" \
-            --notes "Unofficial fork of T3 Code. Not affiliated with, endorsed by or maintained by T3 Tools, Inc. Android arm64 only. T3 account or direct pairing. Updates from this fork only; no push service. MIT license attached. Source: $GITHUB_SHA."
+            --notes "Unofficial fork of T3 Code. Not affiliated with, endorsed by or maintained by T3 Tools, Inc. Android arm64 only. T3 account or direct pairing. Updates from this fork only; optional personal Android notifications require your own configured host. MIT license attached. Source: $GITHUB_SHA."

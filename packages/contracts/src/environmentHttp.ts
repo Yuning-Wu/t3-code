@@ -57,6 +57,8 @@ import {
   ServerAuthSessionMethod,
 } from "./auth.ts";
 import {
+  ClosurePushConfig,
+  ClosurePushRegistration,
   EnvironmentConnectHealthEndpoint,
   EnvironmentConnectMintCredentialEndpoint,
   EnvironmentHttpCloudErrors,
@@ -1168,6 +1170,21 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
     HttpApiEndpoint.post("liveActivityPreference", "/api/connect/live-activity-preference", {
       headers: OptionalBearerHeaders,
       payload: Schema.Struct({ liveActivitiesEnabled: Schema.Boolean }),
+      success: Schema.Struct({ ok: Schema.Boolean }),
+      error: EnvironmentHttpCloudErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("closurePushConfig", "/api/connect/closure-push", {
+      headers: OptionalBearerHeaders,
+      success: Schema.Struct({ config: Schema.NullOr(ClosurePushConfig) }),
+      error: EnvironmentHttpCloudErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("registerClosurePush", "/api/connect/closure-push", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({ registration: Schema.NullOr(ClosurePushRegistration) }),
       success: Schema.Struct({ ok: Schema.Boolean }),
       error: EnvironmentHttpCloudErrors,
     }).middleware(EnvironmentAuthenticatedAuth),

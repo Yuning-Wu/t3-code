@@ -12,10 +12,6 @@ process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
 const closure = APP_VARIANT === "closure";
-// A Firebase app must match the installed package, not the upstream app.
-const googleServicesFile = closure
-  ? repoEnv.CLOSURE_ANDROID_GOOGLE_SERVICES_FILE
-  : repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE;
 const isIosPersonalTeamBuild = !closure && repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
@@ -329,7 +325,9 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(googleServicesFile ? { googleServicesFile } : {}),
+    ...(!closure && repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
+      ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
+      : {}),
     adaptiveIcon: {
       backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
       ...(variant.assets.androidAdaptiveBackgroundImage
@@ -577,7 +575,8 @@ if (closure) {
     appVariant: APP_VARIANT,
     clerk: config.extra?.clerk,
     relay: config.extra?.relay,
-    androidPushConfigured: Boolean(googleServicesFile),
+    // Resolve push configuration from the approved personal host, never from the APK.
+    closurePush: true,
   };
   // The sharing plugin also reads the bundle ID while evaluating an Android-only build.
   config.ios = { bundleIdentifier: iosBundleIdentifier };

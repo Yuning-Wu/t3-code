@@ -11,9 +11,6 @@ vi.mock("../../scripts/lib/public-config.ts", () => ({
     EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "public-test-id",
     EXPO_PUBLIC_CLERK_JWT_TEMPLATE: "test-template",
     EXPO_PUBLIC_OTLP_TRACES_DATASET: "ignored",
-    ...(process.env.CLOSURE_ANDROID_GOOGLE_SERVICES_FILE
-      ? { CLOSURE_ANDROID_GOOGLE_SERVICES_FILE: process.env.CLOSURE_ANDROID_GOOGLE_SERVICES_FILE }
-      : {}),
     T3CODE_ANDROID_GOOGLE_SERVICES_FILE: "./services.json",
     T3CODE_RELAY_URL: "https://relay.example.com",
     CLOSURE_ANDROID_VERSION_CODE: process.env.CLOSURE_ANDROID_VERSION_CODE,
@@ -72,13 +69,9 @@ it("keeps Connect without inheriting upstream app services in the standalone APK
     appVariant: "closure",
     clerk: { publishableKey: "public-test-id", jwtTemplate: "test-template" },
     relay: { url: "https://relay.example.com" },
-    androidPushConfigured: false,
+    closurePush: true,
   });
   expect(config.android?.adaptiveIcon?.foregroundImage).toBe("../../assets/yo-workbench.png");
-  vi.stubEnv("CLOSURE_ANDROID_GOOGLE_SERVICES_FILE", "./closure-services.json");
-  const withPush = await loadConfig("closure");
-  expect(withPush.android?.googleServicesFile).toBe("./closure-services.json");
-  expect(withPush.extra?.androidPushConfigured).toBe(true);
   vi.stubEnv("CLOSURE_ANDROID_VERSION_CODE", "0");
   await expect(loadConfig("closure")).rejects.toThrow("Invalid Closure Android version");
 });

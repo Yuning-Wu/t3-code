@@ -20,6 +20,12 @@ import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import java.security.MessageDigest
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
+  override fun onCreate() {
+    // FCM can start the process without the JS bridge when the phone is locked.
+    ClosureFirebase.restore(this)
+    super.onCreate()
+  }
+
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
     if (remoteMessage.data["t3_kind"] == "agent_activity") {
       AgentNotifications.receive(this, remoteMessage.data)

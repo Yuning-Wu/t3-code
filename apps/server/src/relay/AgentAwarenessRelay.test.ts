@@ -166,6 +166,7 @@ describe("startup agent activity", () => {
 
 const makeTestRelay = Effect.fnUntraced(function* (
   options: {
+    readonly notifyPhone?: NonNullable<AgentAwarenessRelay.AgentAwarenessSource["notifyPhone"]>;
     readonly respond?: (attempt: number) => Response | Promise<Response>;
     readonly linked?: boolean;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
@@ -276,7 +277,11 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getById: () => Ref.get(currentProject).pipe(Effect.asSome),
   };
   const layerSecrets = Layer.succeed(ServerSecretStore.ServerSecretStore, secrets);
-  const relay = yield* AgentAwarenessRelay.makeWithSource({ threads, projects }).pipe(
+  const relay = yield* AgentAwarenessRelay.makeWithSource({
+    threads,
+    projects,
+    ...(options.notifyPhone ? { notifyPhone: options.notifyPhone } : {}),
+  }).pipe(
     Effect.provide(
       Layer.mergeAll(
         EnvironmentKeys.layer,
@@ -304,6 +309,37 @@ const makeTestRelay = Effect.fnUntraced(function* (
 });
 
 describe("AgentAwarenessRelay", () => {
+  it.effect.each([true, false])(
+    "phone waits neither block nor enable Connect publishing (%s)",
+    (cloud) =>
+      Effect.gen(function* () {
+        const alerts: string[] = [];
+        const { relay, currentShell, publications, secrets } = yield* makeTestRelay({
+          notifyPhone: (_environment, _thread, state) =>
+            Effect.sync(() => alerts.push(state.phase)).pipe(Effect.andThen(Effect.never)),
+        });
+        if (!cloud) {
+          yield* secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET);
+          yield* secrets.set("closure-push-registration", new TextEncoder().encode("enabled"));
+        }
+        yield* relay.publishThread(THREAD_ID);
+        yield* Ref.set(
+          currentShell,
+          shell({
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("approval"),
+              kind: "command",
+              createdAt: DateTime.makeUnsafe(NOW),
+            },
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        yield* relay.publishThread(THREAD_ID);
+        yield* Effect.yieldNow;
+        assert.deepStrictEqual(alerts, ["waiting_for_approval"]);
+        assert.equal(publications.length, cloud ? 2 : 0);
+      }),
+  );
   it.effect.each(["command", "user_input"] as const)(
     "publishes a second top-level %s wait that replaces the first",
     (kind) =>

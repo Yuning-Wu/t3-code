@@ -46,11 +46,41 @@ import {
 } from "./remoteRegistration";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
+import {
+  getClosurePushConfig,
+  registerClosurePush,
+} from "@t3tools/client-runtime/state/closurePush";
+import {
+  initializeClosureFirebase,
+  configureAndroidAgentNotifications,
+  clearAndroidAgentNotifications,
+} from "./androidNotifications";
 
 vi.mock("./androidNotifications", () => ({
   supportsAndroidAgentNotifications: vi.fn(() => true),
+  initializeClosureFirebase: vi.fn(() => true),
   configureAndroidAgentNotifications: vi.fn(),
   clearAndroidAgentNotifications: vi.fn(),
+}));
+
+const closureMock = vi.hoisted(() => ({
+  connected: [] as EnvironmentId[],
+  onChange: null as ((ids: readonly EnvironmentId[]) => void) | null,
+  change(ids: EnvironmentId[]) {
+    this.connected = ids;
+    this.onChange?.(ids);
+  },
+}));
+vi.mock("../../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+vi.mock("../../state/presentation", () => ({ connectedEnvironmentIdsAtom: "connected" }));
+vi.mock("../../state/preferences", () => ({ saveMobilePreferences: { run: () => Effect.void } }));
+vi.mock("@t3tools/client-runtime/state/closurePush", () => ({
+  registerClosurePush: vi.fn(),
+  getClosurePushConfig: vi.fn(),
+}));
+vi.mock("@t3tools/client-runtime/state/runtime", async (original) => ({
+  ...(await original<typeof import("@t3tools/client-runtime/state/runtime")>()),
+  provideAtomRuntime: () => (operation: unknown) => operation,
 }));
 
 const secureStore = vi.hoisted(() => new Map<string, string>());
@@ -109,7 +139,14 @@ vi.mock("./agentLiveActivity", () => ({
 // Avoid importing the native connection stack; this gate only needs configs.
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
-    get: () => environmentConfigsMock.configs,
+    get: (atom: unknown) =>
+      atom === "connected" ? closureMock.connected : environmentConfigsMock.configs,
+    subscribe: (_atom: unknown, fn: typeof closureMock.onChange) => {
+      closureMock.onChange = fn;
+      return () => {
+        closureMock.onChange = null;
+      };
+    },
   },
 }));
 
@@ -169,6 +206,7 @@ vi.mock("react-native", () => ({
     },
   },
   AppState: {
+    currentState: "active",
     addEventListener: (_event: string, listener: (state: string) => void) => {
       appStateMock.listeners.push(listener);
       return {
@@ -620,6 +658,102 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
     return registrations;
   };
+
+  it.effect("only sends Closure push tokens to the approved machine and revokes on logout", () => {
+    const official = stubAndroidDeviceRelay();
+    Constants.expoConfig!.extra!.closurePush = true;
+    const relayToken = vi.fn(() => Promise.resolve("unused"));
+    const host = "test-machine" as EnvironmentId;
+    const other = "other-machine" as EnvironmentId;
+    const sha = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+    const source = { host, account: sha("user-a") };
+    closureMock.connected = [host, other];
+    vi.mocked(getClosurePushConfig).mockReturnValue(
+      Effect.succeed({
+        projectId: "project",
+        senderId: "sender",
+        appId: "application",
+        apiKey: "public-config",
+      }),
+    );
+    vi.mocked(registerClosurePush).mockReturnValue(Effect.succeed(true));
+    vi.mocked(Notifications.getDevicePushTokenAsync).mockClear().mockResolvedValue({
+      type: "android",
+      data: "first-token",
+    });
+    setAgentAwarenessRelayTokenProvider(relayToken, "user-a");
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      expect(getClosurePushConfig).not.toHaveBeenCalled();
+      expect(Notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
+      expect(agentAwarenessNotificationsReady()).toBe(false);
+
+      vi.mocked(loadPreferences).mockResolvedValue({ closurePushSource: source });
+      yield* refreshAgentAwarenessRegistration();
+      expect(initializeClosureFirebase).toHaveBeenCalledBefore(
+        vi.mocked(Notifications.getDevicePushTokenAsync),
+      );
+      expect(registerClosurePush).toHaveBeenCalledWith(host, {
+        deviceId: "device-1",
+        userHash: sha("user-a:device-1"),
+        pushToken: "first-token",
+        notifyOnApproval: true,
+        notifyOnInput: true,
+        notifyOnCompletion: true,
+        notifyOnFailure: true,
+      });
+      expect(configureAndroidAgentNotifications).toHaveBeenCalledWith("device-1", "user-a", false);
+      expect(agentAwarenessNotificationsReady()).toBe(true);
+
+      vi.mocked(loadPreferences).mockResolvedValue({
+        closurePushSource: source,
+        notificationsOnlyWhenNeeded: true,
+      });
+      const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
+      listener({ type: "android", data: "rotated" } as never);
+      yield* runBackgroundOperations();
+      expect(registerClosurePush).toHaveBeenLastCalledWith(
+        host,
+        expect.objectContaining({
+          pushToken: "rotated",
+          notifyOnCompletion: false,
+        }),
+      );
+
+      vi.mocked(clearAndroidAgentNotifications).mockClear();
+      closureMock.change([other]);
+      expect(agentAwarenessNotificationsReady()).toBe(false);
+      expect(clearAndroidAgentNotifications).not.toHaveBeenCalled();
+      vi.mocked(registerClosurePush).mockReturnValueOnce(Effect.succeed(false));
+      closureMock.change([host, other]);
+      yield* runBackgroundOperations();
+      expect(getAgentAwarenessRegistrationStatus()).toBe("failed");
+      expect(clearAndroidAgentNotifications).toHaveBeenCalledTimes(1);
+      yield* refreshAgentAwarenessRegistration();
+      expect(agentAwarenessNotificationsReady()).toBe(true);
+      vi.mocked(clearAndroidAgentNotifications).mockClear();
+      vi.mocked(Notifications.getPermissionsAsync).mockRejectedValueOnce(new Error("temporary"));
+      yield* refreshAgentAwarenessRegistration();
+      expect(clearAndroidAgentNotifications).not.toHaveBeenCalled();
+
+      vi.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({
+        granted: false,
+      } as never);
+      yield* refreshAgentAwarenessRegistration();
+      expect(registerClosurePush).toHaveBeenLastCalledWith(host, null);
+      expect(clearAndroidAgentNotifications).toHaveBeenCalledTimes(1);
+      expect(agentAwarenessNotificationsReady()).toBe(false);
+      yield* refreshAgentAwarenessRegistration();
+      setAgentAwarenessRelayTokenProvider(null);
+      yield* runBackgroundOperations();
+      expect(registerClosurePush).toHaveBeenLastCalledWith(host, null);
+      expect(clearAndroidAgentNotifications).toHaveBeenCalled();
+      expect(agentAwarenessNotificationsReady()).toBe(false);
+      expect(registerClosurePush).not.toHaveBeenCalledWith(other, expect.anything());
+      expect(official).toEqual([]);
+      expect(relayToken).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layerRelayTest));
+  });
 
   it.effect("keeps notifications enabled when a refresh cannot read the push token", () => {
     const registrations = stubAndroidDeviceRelay();
