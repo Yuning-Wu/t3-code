@@ -1,3 +1,4 @@
+import { createLinkedDeviceImport } from "@t3tools/client-runtime/state/linkedDevices";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
@@ -27,6 +28,12 @@ import { useEnvironmentsWithScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+export const linkedDeviceImport = createLinkedDeviceImport(
+  connectionAtomRuntime,
+  peerLinkEnvironment,
+  environmentPresentations.presentationsAtom,
+  relayEnvironmentDiscovery.stateValueAtom,
+);
 
 /** Each environment's link list as the settings list loads it, in the order of the ids. */
 export const peerLinkListsAtom = environmentAtomList("peer-links:lists", (environmentId) =>

@@ -10,6 +10,8 @@ import {
   buildAssistantBoard,
   buildWorkInbox,
   captureAssistantTasks,
+  focusedWorkGroup,
+  workTaskPreview,
   toggleAssistantTask,
 } from "./threadInbox.ts";
 
@@ -166,6 +168,10 @@ it("keeps previous-host links and today's plan without reviving local prompts", 
   expect(board?.groups.map((group) => group.key)).toEqual(["attention", "today"]);
   expect(board?.groups[0]?.rows[0]).toMatchObject({ previousUrl, openOnly: true, thread: null });
   expect(board?.groups[1]?.rows[0]).toMatchObject({ previousUrl, workId: 2, thread: null });
+  expect(workTaskPreview(board!.groups[1]!.rows[0]!, false)).toMatchObject({
+    heading: "#2  Question",
+    primaryUrl: previousUrl,
+  });
 });
 
 it("groups release work once, keeping decisions and today's plan first", () => {
@@ -365,6 +371,11 @@ it("identifies tasks by work number even when a chat has the same title", () => 
     mSource,
   );
   expect(inbox?.items).toEqual([]);
+  expect(inbox).toMatchObject({ warning: null, syncing: true });
+  const focus = focusedWorkGroup(inbox!, "running", mSource);
+  expect(focus.caption).toBe("Syncing…");
+  expect(focus.group?.environment).toBeNull();
+  expect(focusedWorkGroup(inbox!, "today", mSource).group?.key).toBe("waiting");
   expect(inbox?.groups.map(({ key, rows }) => [key, rows.length])).toEqual([
     ["waiting", 1],
     ["running", 2],
@@ -443,7 +454,8 @@ it("identifies tasks by work number even when a chat has the same title", () => 
     };
     expect(buildAssistantBoard([stale], [thread], mSource)?.shortcuts).toEqual([]);
   }
-  expect(board?.warning).toBe("Syncing task progress with threads…");
+  expect(board?.warning).toBeNull();
+  expect(board?.hint).toBe("Syncing task progress with threads…");
   expect(board?.groups[1]?.rows[0]).toMatchObject({ openOnly: false, title: "Plan", thread });
   const promoted = buildAssistantBoard(
     [
@@ -479,6 +491,20 @@ it("identifies tasks by work number even when a chat has the same title", () => 
   const idle = buildAssistantBoard([quiet], threads, mSource);
   expect(idle?.hint).toBeNull();
   expect(idle?.warning).toBeNull();
+  const idleInbox = buildWorkInbox(
+    {
+      sources: [quiet],
+      threads,
+      labels: new Map([[host.environmentId, "Home"]]),
+      projectFiltered: false,
+    },
+    mSource,
+  );
+  expect(idleInbox).toMatchObject({
+    initialGroup: "idle",
+    syncing: false,
+    groups: [{ key: "idle", environment: "Home" }],
+  });
   const omitted = "Only some tasks are shown. Ask the assistant for the rest.";
   const partial = { ...quiet.snapshot, omitted: 1 };
   expect(buildAssistantBoard([{ ...host, snapshot: partial }], threads, mSource)?.warning).toBe(
@@ -495,7 +521,7 @@ it("identifies tasks by work number even when a chat has the same title", () => 
       [{ ...host, snapshot: { ...quiet.snapshot, desk: wrongThread } }],
       threads,
       mSource,
-    )?.warning,
+    )?.hint,
   ).toBe("Syncing task progress with threads…");
   expect(idle?.summary).toEqual([{ key: "idle", text: "To do 1" }]);
   expect(idle?.groups[0]?.rows[0]?.detail).toBe("");

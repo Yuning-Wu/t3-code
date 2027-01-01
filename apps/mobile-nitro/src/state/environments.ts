@@ -64,14 +64,6 @@ export const connectExpectedPairingUrl = createRuntimeCommand(connectionAtomRunt
     ),
 });
 
-export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
-  label: "nitro:connection:reaches-environment",
-  execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.reaches(input)),
-    ),
-});
-
 export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:connection:pair-route-directly",
   concurrency: {

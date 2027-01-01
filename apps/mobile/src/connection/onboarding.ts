@@ -41,14 +41,6 @@ export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime
     ),
 });
 
-export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
-  label: "mobile:connection:reaches-environment",
-  execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.reaches(input)),
-    ),
-});
-
 export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
   label: "mobile:connection:pair-route-directly",
   scheduler: onboardingScheduler,

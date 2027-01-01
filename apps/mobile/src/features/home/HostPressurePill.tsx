@@ -27,6 +27,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { createContext, type ReactNode, use, useState } from "react";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { Toast } from "../../components/ui/Toast";
@@ -127,9 +128,32 @@ export function HostPressurePill(props: {
       singleLine
       dismissMode="swipe"
       onDismiss={() => hide(canHideUntilClear ? "untilClear" : "hour")}
+      collapsedTrigger={
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={title}
+          accessibilityState={{ expanded: false }}
+          onPress={() => setExpanded(true)}
+          onLayout={(event) => props.onCollapsedHeightChange(event.nativeEvent.layout.height)}
+          className="min-h-12 flex-row items-center gap-2 rounded-full border border-warning-border bg-warning px-3 py-2 active:opacity-80"
+        >
+          <SymbolView
+            name="exclamationmark.triangle"
+            size={16}
+            tintColorClassName="accent-warning-foreground"
+          />
+          <AppText
+            textRole="footnote"
+            className="shrink font-t3-semibold text-warning-foreground"
+            numberOfLines={1}
+          >
+            {only?.label || title}
+          </AppText>
+          <SymbolView name="chevron.up" size={12} tintColorClassName="accent-warning-foreground" />
+        </Pressable>
+      }
       expanded={expanded}
       onExpandedChange={setExpanded}
-      onCollapsedHeightChange={props.onCollapsedHeightChange}
     >
       <CollapseWarning value={() => setExpanded(false)}>
         <Details

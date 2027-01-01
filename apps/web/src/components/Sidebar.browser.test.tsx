@@ -1,4 +1,5 @@
 import appCss from "../index.css?inline";
+import { RegistryContext } from "@effect/atom-react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -25,6 +26,7 @@ import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
@@ -49,6 +51,7 @@ import {
 import { projectFaviconUrlAtom } from "../state/assets";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useEnvironmentIdentities } from "../state/environments";
+import { serverEnvironment } from "../state/server";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -58,6 +61,7 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { WorkInboxButton } from "./sidebar/WorkInboxButton";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -128,9 +132,7 @@ it("keeps the Closure wordmark in the desktop sidebar", async () => {
   await expect.element(mark).toHaveAttribute("src", "/apple-touch-icon.png");
 });
 
-it("shows independent Swarm links in an empty sidebar without any T3 environment", async () => {
-  await using _viewport = await useDesktopViewport();
-  using stack = new DisposableStack();
+function swarmAddress(stack: DisposableStack) {
   const key = "closure.swarmUrl";
   const previous = window.localStorage.getItem(key);
   stack.defer(() =>
@@ -139,6 +141,13 @@ it("shows independent Swarm links in an empty sidebar without any T3 environment
       : window.localStorage.setItem(key, previous),
   );
   window.localStorage.removeItem(key);
+  return (value: string) => act(() => writeLocalStorageValue(key, value, "", Schema.String));
+}
+
+it("shows independent Swarm links in an empty sidebar without any T3 environment", async () => {
+  await using _viewport = await useDesktopViewport();
+  using stack = new DisposableStack();
+  const save = swarmAddress(stack);
   vi.mocked(useEnvironmentIdentities).mockReturnValue([]);
   vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set<EnvironmentId>());
   vi.mocked(useProjects).mockReturnValue([]);
@@ -156,7 +165,6 @@ it("shows independent Swarm links in an empty sidebar without any T3 environment
   );
   const tasks = screen.getByRole("link", { name: "Swarm tasks" });
   const assistant = screen.getByRole("link", { name: "Swarm assistant" });
-  const save = (value: string) => act(() => writeLocalStorageValue(key, value, "", Schema.String));
   await expect.element(tasks).not.toBeInTheDocument();
   await save("https://desk.example/work/");
   for (const link of [tasks, assistant]) {
@@ -169,6 +177,53 @@ it("shows independent Swarm links in an empty sidebar without any T3 environment
   await save("");
   await expect.element(tasks).not.toBeInTheDocument();
   await expect.element(assistant).not.toBeInTheDocument();
+});
+
+it("keeps web links off the native work bar but reachable by keyboard while syncing", async () => {
+  using stack = new DisposableStack();
+  await swarmAddress(stack)("https://desk.example/work/");
+  const environmentId = EnvironmentId.make("desk");
+  const atom = serverEnvironment.workInboxAcross(JSON.stringify([environmentId]));
+  const source = {
+    environmentId,
+    assistantThreadId: ThreadId.make("assistant"),
+    snapshot: { unavailable: false, omitted: 0, items: [] },
+  };
+  const registry = AtomRegistry.make({
+    initialValues: [[atom, [source], { skipInitialRun: true }]],
+  });
+  stack.defer(() => registry.dispose());
+  stack.defer(registry.mount(atom));
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <style>{appCss}</style>
+      <WorkInboxButton
+        environmentIds={[environmentId]}
+        labels={new Map([[environmentId, "Desk"]])}
+        threads={[]}
+        activeThread={scopeThreadRef(environmentId, source.assistantThreadId)}
+        projectFiltered={false}
+        onOpenThread={vi.fn()}
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByRole("link")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Assistant" }))
+    .toHaveAttribute("aria-current", "page");
+  const web = screen.getByRole("button", { name: "Open in browser" });
+  await act(() => web.element().focus());
+  await userEvent.keyboard("{ArrowDown}");
+  await expect
+    .element(page.getByRole("menuitem", { name: "Swarm tasks" }))
+    .toHaveAttribute("href", "https://desk.example/work/");
+  await expect
+    .element(page.getByRole("menuitem", { name: "Swarm assistant" }))
+    .toHaveAttribute("href", "https://desk.example/work/#assistant");
+  await userEvent.keyboard("{Escape}");
+  await screen.getByRole("button", { name: /Tasks/ }).click();
+  await expect.element(page.getByRole("status")).toHaveTextContent("Syncing…");
 });
 
 describe("sidebar header new thread", () => {

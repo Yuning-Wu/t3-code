@@ -13,8 +13,8 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
-import { useAtom, useAtomValue } from "@effect/atom-react";
-import { Fragment, type ReactNode, useState } from "react";
+import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react";
+import { Fragment, type ReactNode, useContext, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   AuthAccessReadScope,
@@ -60,7 +60,7 @@ import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { usePeerLinkHosts } from "~/state/peerLinks";
+import { linkedDeviceImport, usePeerLinkHosts } from "~/state/peerLinks";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
 import { Input } from "../ui/input";
@@ -91,6 +91,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { useUiStateStore } from "~/uiStateStore";
@@ -173,6 +174,51 @@ function LocalVersionStatusLabel() {
     <span className="text-xs text-muted-foreground">
       {resolveLocalVersionStatusLabel(updateState, m)}
     </span>
+  );
+}
+
+function LinkedDeviceImport() {
+  const gt = useGT();
+  const m = useMessages();
+  const registry = useContext(RegistryContext);
+  const { rows, busy, selectedCount } = useAtomValue(linkedDeviceImport.stateAtom);
+  if (rows.length === 0) return null;
+
+  return (
+    <SettingsSection
+      title={gt`From connected devices`}
+      headerAction={
+        <Button
+          size="xs"
+          disabled={busy || selectedCount === 0}
+          onClick={() => void linkedDeviceImport.connectSelected(registry, rows)}
+        >
+          {busy ? gt`Connecting…` : gt`Connect (${{ count: selectedCount }})`}
+        </Button>
+      }
+    >
+      {rows.map((row) => (
+        <label
+          key={row.environmentId}
+          className="flex cursor-pointer items-center gap-2.5 px-3 py-2.5 text-sm has-data-disabled:cursor-default sm:px-4"
+        >
+          <Checkbox
+            checked={row.selected}
+            disabled={busy}
+            onCheckedChange={() => linkedDeviceImport.toggle(registry, row.environmentId)}
+          />
+          <span className="min-w-0 wrap-anywhere">
+            <bdi className="block font-medium">{row.label}</bdi>
+            <span
+              aria-live="polite"
+              className={row.failed ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
+            >
+              {m(row.description)}
+            </span>
+          </span>
+        </label>
+      ))}
+    </SettingsSection>
   );
 }
 
@@ -1658,6 +1704,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <LocalEnvironmentSetting />
         </SettingsSection>
       ) : null}
+      <LinkedDeviceImport />
       <SettingsSection
         {...searchableSetting("remote-environments")}
         title={gt`Environments`}

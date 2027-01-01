@@ -161,7 +161,11 @@ export function HostPressurePill(props: {
       }}
     >
       <View
-        layout={{ borderWidth: 1, overflow: "hidden" }}
+        layout={{
+          borderWidth: 1,
+          overflow: "hidden",
+          ...(expanded ? {} : { alignSelf: "flex-start", maxWidth: "75%" }),
+        }}
         style={{
           background: theme.warningBackground,
           borderColor: theme.warningBorder,
@@ -169,6 +173,7 @@ export function HostPressurePill(props: {
         }}
       >
         <Pressable
+          accessibilityTitle={expanded || !only ? undefined : title}
           onPress={() => setExpanded((current) => !current)}
           layout={{
             minHeight: 42,
@@ -188,12 +193,12 @@ export function HostPressurePill(props: {
             color={theme.warningForeground}
             numberOfLines={1}
             iosRenderer="label"
-            layout={{ flex: 1, minWidth: 0 }}
+            layout={expanded ? { flex: 1, minWidth: 0 } : { flexShrink: 1, minWidth: 0 }}
           >
-            {title}
+            {expanded ? title : only?.label || title}
           </Text>
           <Icon
-            name={expanded ? "chevron.up" : "chevron.down"}
+            name={expanded ? "chevron.down" : "chevron.up"}
             size={11}
             color={theme.warningForeground}
           />

@@ -5,6 +5,7 @@ import type { WorkInboxSnapshot } from "@t3tools/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
+import { swarmCopy } from "../swarmDesk.ts";
 import { resolveThreadRequest } from "./threadStatus.ts";
 import {
   activeOrderKeyAt,
@@ -78,6 +79,7 @@ export function buildWorkInbox(
 ) {
   const rows = new Map<string, WorkInboxRow>();
   const warnings = new Set<string>();
+  let syncing = false;
   const sources = new Map(input.sources.map((source) => [source.environmentId, source]));
   if (!sources.size) return null;
   const linked = new Set<string>();
@@ -200,10 +202,9 @@ export function buildWorkInbox(
     if (!assistantThreadId) continue;
     const desk = currentDesk(source);
     if (!desk) {
-      if (!snapshot.omitted) warn(m(workWarnings.syncing));
+      if (!snapshot.omitted) syncing = true;
       continue;
     }
-    let syncing = false;
     const listed = new Set(snapshot.items.map((item) => item.id));
     for (const item of desk.items) {
       if (listed.has(item.id)) continue;
@@ -247,9 +248,7 @@ export function buildWorkInbox(
         notionUrl: item.notionPage ? `https://app.notion.com/p/${item.notionPage}` : null,
       });
     }
-    if (!snapshot.omitted && (syncing || desk.omitted)) {
-      warn(m(syncing ? workWarnings.syncing : workWarnings.more));
-    }
+    if (!snapshot.omitted && desk.omitted) warn(m(workWarnings.more));
   }
   const host = input.sources.find((source) => source.assistantThreadId);
   const assistant = host?.assistantThreadId
@@ -272,7 +271,17 @@ export function buildWorkInbox(
     { key: "idle", label: statusLabels.idle, rows: tasks.idle },
     { key: "done", label: m(msg("Completed")), rows: tasks.done },
   ] as const;
-  const groups = all.filter((group) => group.rows.length > 0);
+  const groups = all
+    .filter((group) => group.rows.length > 0)
+    .map((group) => {
+      const environment = group.rows[0]?.environment ?? null;
+      return {
+        ...group,
+        environment: group.rows.every((row) => row.environment === environment)
+          ? environment
+          : null,
+      };
+    });
   const first = groups[0];
   return {
     assistant,
@@ -281,10 +290,11 @@ export function buildWorkInbox(
     failed: m(msg("Couldn't open the assistant. Try again.")),
     openLabel: m(msg("Open thread")),
     taskLabel: m(msg("Open in Notion")),
+    syncing,
     warning: [...warnings].join(" · ") || null,
     items,
     groups,
-    initialGroup: items.length ? "attention" : first?.key === "version" ? "version" : "today",
+    initialGroup: first?.key,
     // A planned task stays in its actionable group. Count it once in the plan summary too.
     summary: all.flatMap(({ key, label, rows }) => {
       if (key !== "today" && key !== first?.key && (first?.key === "attention" || key === "done"))
@@ -299,6 +309,25 @@ export function buildWorkInbox(
 }
 
 export type WorkInbox = NonNullable<ReturnType<typeof buildWorkInbox>>;
+
+/** A single focused group keeps the mobile inbox from pushing conversations off-screen. */
+export function focusedWorkGroup(inbox: WorkInbox, selected: WorkInbox["initialGroup"], m: M) {
+  const group = inbox.groups.find(({ key }) => key === selected) ?? inbox.groups[0];
+  const context = [group?.environment, inbox.syncing && m(swarmCopy.syncing)]
+    .filter(Boolean)
+    .join(" · ");
+  return { group, caption: context || (!group && !inbox.warning ? inbox.empty : null) };
+}
+
+/** Prefer the live conversation. Fall back to a previous conversation, then the task page. */
+export function workTaskPreview(row: WorkInboxRow, showEnvironment: boolean) {
+  const { workId, title, reason, progress, thread, previousUrl, notionUrl } = row;
+  return {
+    heading: workId === null ? title : `#${workId}  ${title}`,
+    summary: [showEnvironment && row.environment, reason, progress].filter(Boolean).join(" · "),
+    primaryUrl: thread ? null : (previousUrl ?? notionUrl),
+  };
+}
 
 export function assistantEnvironmentKey(
   environmentId: EnvironmentId,
@@ -415,15 +444,18 @@ export function buildAssistantBoard(
     summary: inbox.summary,
     overview: m(msg("Work overview")),
     remove: m(msg("Remove")),
-    hint:
-      rows.filter((row) => !row.openOnly).length > 1
+    hint: inbox.syncing
+      ? m(workWarnings.syncing)
+      : rows.filter((row) => !row.openOnly).length > 1
         ? m(msg("Select one or more tasks, then type your message. The arrow opens the original."))
         : null,
     empty:
       warning ??
-      (host.snapshot
-        ? m(msg("Send a task to run in the background while you keep chatting."))
-        : m(msg("Loading…"))),
+      (inbox.syncing
+        ? m(workWarnings.syncing)
+        : host.snapshot
+          ? m(msg("Send a task to run in the background while you keep chatting."))
+          : m(msg("Loading…"))),
     warning,
     openLabel: inbox.openLabel,
     taskLabel: inbox.taskLabel,

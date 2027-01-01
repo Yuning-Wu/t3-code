@@ -22,6 +22,13 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
+import * as Story from "../../testkit/story/Story.ts";
+import { makeAtomRuntime } from "../../testkit/story/Runner.ts";
+import { RelayConnectionTarget } from "../connection/model.ts";
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
+import { EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE } from "../relay/discovery.ts";
+import { createLinkedDeviceImport } from "./linkedDevices.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
@@ -202,6 +209,117 @@ describe("linkThroughRoutes", () => {
       },
     ]);
   });
+});
+
+describe("import from connected devices", () => {
+  it.effect(
+    "discovers only missing trusted machines and pairs the displayed selection once",
+    () => {
+      const hosts = ["one", "two", "three"].map((label) =>
+        Story.Host.define(label, { label, httpBaseUrl: "https://" + label + ".example" }),
+      );
+      return Story.make({ name: "import-linked-devices", hosts })(
+        Story.do(
+          "connect two of three, despite another target answering with the wrong identity",
+          (state) =>
+            Effect.gen(function* () {
+              const home = id("home");
+              const calls: EnvironmentId[] = [];
+              const runtime = yield* makeAtomRuntime(state);
+              const peers = createPeerLinkEnvironmentAtoms(runtime);
+              const pairClient = {
+                ...peers.pairClient,
+                run: (_registry, { input: { environmentId } }) =>
+                  Effect.sync(() => {
+                    calls.push(environmentId);
+                    return {
+                      ...link(environmentId),
+                      type: "credential" as const,
+                      credential: "pairing-code-1",
+                      urls: [
+                        "https://" +
+                          (environmentId === "offline-here" ? "two" : environmentId) +
+                          ".example",
+                      ],
+                    };
+                  }),
+              } satisfies typeof peers.pairClient;
+              const source = {
+                entry: {
+                  enabled: true,
+                  target: new RelayConnectionTarget({ environmentId: home, label: "Home" }),
+                },
+                connection: { phase: "connected" },
+                serverConfig: {
+                  environment: { capabilities: { peerLinks: true, linkClientPairing: true } },
+                },
+              } as EnvironmentPresentation;
+              const saved = Atom.make(
+                new Map([
+                  [home, source],
+                  [id("saved"), { ...source, entry: { ...source.entry, enabled: false } }],
+                ]),
+              );
+              const available = ["saved", "offline-here", "one", "two", "three"].map((name) =>
+                link(name, { expiresAt: DateTime.makeUnsafe("2099-01-01") }),
+              );
+              const importer = createLinkedDeviceImport(
+                runtime,
+                { ...peers, pairClient },
+                saved,
+                Atom.make(EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE),
+              );
+              const registry = AtomRegistry.make({
+                initialValues: [
+                  [peers.pairClient.permissionAtom(home), true, { skipInitialRun: true }],
+                  [
+                    createEnvironmentSessionAtoms(runtime).sessionStateValueAtom(home),
+                    { authenticated: true, permissions: ["access:read", "access:write"] },
+                    { skipInitialRun: true },
+                  ],
+                  [
+                    peers.list({ environmentId: home, input: {} }),
+                    AsyncResult.success({ links: available }),
+                    { skipInitialRun: true },
+                  ],
+                ],
+              });
+              try {
+                registry.mount(importer.stateAtom);
+                const read = () => registry.get(importer.stateAtom);
+                expect(read().rows.map((r) => r.label)).toEqual([
+                  "offline-here",
+                  "one",
+                  "two",
+                  "three",
+                ]);
+                expect(calls).toEqual([]);
+                importer.toggle(registry, id("two"));
+                const rows = read().rows;
+                expect(read().selectedCount).toBe(3);
+                const connecting = importer.connectSelected(registry, rows);
+                expect(read().busy).toBe(true);
+                yield* Effect.promise(() => importer.connectSelected(registry, rows));
+                yield* Effect.promise(() => connecting);
+                expect(calls).toEqual(["offline-here", "one", "three"]);
+                expect([...(yield* SubscriptionRef.get(state.registry().entries)).keys()]).toEqual([
+                  "one",
+                  "three",
+                ]);
+                expect(read().busy).toBe(false);
+                expect(
+                  read()
+                    .rows.filter((r) => r.failed)
+                    .map((r) => r.label),
+                ).toEqual(["offline-here"]);
+              } finally {
+                registry.dispose();
+              }
+            }),
+        ),
+      );
+    },
+  );
 });
 
 describe("resolveClientHandoffOptions", () => {

@@ -780,7 +780,8 @@ export interface LinkThroughRoute {
  * the client is connected to and manages access on, the only ones it may ask.
  */
 export function linkThroughRoutes(input: {
-  readonly sourceEnvironmentId: EnvironmentId;
+  /** Omitted when the client itself, rather than another server, is connecting. */
+  readonly sourceEnvironmentId?: EnvironmentId;
   readonly hosts: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly links: ReadonlyArray<PeerLinkSummary>;

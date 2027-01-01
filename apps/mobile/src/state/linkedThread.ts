@@ -1,20 +1,15 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import {
-  connectLinkedEnvironment,
-  type LinkedThreadTarget,
-} from "@t3tools/client-runtime/linked-thread";
+import { type LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
-import { connectPairingUrl, reachesEnvironment } from "../connection/onboarding";
+import { appAtomRegistry } from "./atom-registry";
 import { linkedEnvironmentPrefillAtom } from "../features/connection/linkedEnvironmentPrefill";
-import { buildPairingUrl } from "../features/connection/pairing";
 import { environmentPresentations } from "./presentation";
-import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
+import { linkedDeviceImport, peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
-import { useAtomCommand } from "./use-atom-command";
 
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
@@ -64,39 +59,10 @@ export type LinkedEnvironmentConnectState =
  */
 export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   const setPrefill = useAtomSet(linkedEnvironmentPrefillAtom);
-  const mayPair = useAtomValue(
-    peerLinkEnvironment.pairClient.permissionAtom(target.viaEnvironmentId),
-  );
-  const quiet = { reportFailure: false, reportDefect: false } as const;
-  const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
-  const reaches = useAtomCommand(reachesEnvironment, quiet);
-  const pair = useAtomCommand(connectPairingUrl, quiet);
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
   const connect = async () => {
     setState({ phase: "connecting" });
-    const outcome = await connectLinkedEnvironment({
-      label: target.label,
-      requestPairing: async () => {
-        // Without it the linking environment refuses; the user can still pair by hand.
-        if (!mayPair) return null;
-        const result = await requestPairing({
-          environmentId: target.viaEnvironmentId,
-          input: { environmentId: target.environmentId },
-        });
-        return result._tag === "Success" ? result.value : null;
-      },
-      reaches: async (host) => {
-        const result = await reaches({ host, environmentId: target.environmentId });
-        return result._tag === "Success" && result.value;
-      },
-      pair: async ({ host, pairingCode }) => {
-        const result = await pair({
-          pairingUrl: buildPairingUrl(host, pairingCode),
-          expectedEnvironmentId: target.environmentId,
-        });
-        return result._tag === "Success";
-      },
-    });
+    const outcome = await linkedDeviceImport.connectOne(appAtomRegistry, target);
     setState(
       outcome.type === "unreachable"
         ? { phase: "unreachable", label: outcome.label }

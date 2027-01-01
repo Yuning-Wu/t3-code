@@ -1,63 +1,90 @@
-import { swarmLinks } from "@t3tools/client-runtime/swarm-desk";
-import type { WorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  focusedWorkGroup,
+  workTaskPreview,
+  type WorkInbox,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
-import { useState } from "react";
+import { swarmCopy, swarmLinks } from "@t3tools/client-runtime/swarm-desk";
+import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
+import { useState } from "react";
+
 import { useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { ChipRow } from "../../ui/MenuChips.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 
-export function SwarmLinks({ address }: { readonly address: string }) {
+const ACTION = { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 } as const;
+const RAIL = { ...ACTION, minHeight: 48, marginTop: 4, marginBottom: 4 } as const;
+const ICON_BUTTON = {
+  width: 44,
+  height: 44,
+  alignItems: "center",
+  justifyContent: "center",
+} as const;
+
+export function WorkInboxHeader({
+  inbox,
+  address,
+}: {
+  readonly inbox: WorkInbox | null;
+  readonly address: string;
+}) {
   const m = useMessages();
   const theme = useTheme();
   const links = swarmLinks(address);
-  if (!links.length) return null;
+  if (!inbox && !links.length) return null;
   return (
-    <View
-      layout={{
-        alignSelf: "stretch",
-        paddingLeft: 20,
-        paddingRight: 20,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 8,
-      }}
-    >
-      {links.map(({ href, label }) => (
-        <Pressable
-          key={href}
-          onPress={() => openUrl(href)}
-          layout={{
-            flexShrink: 1,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 4,
-            minHeight: 44,
-          }}
-        >
-          <Text
-            fontSize={14}
-            fontWeight="medium"
-            color={theme.foreground}
-            layout={{ flexShrink: 1 }}
-          >
-            {m(label)}
-          </Text>
-          <Icon name="arrow.up.right" size={13} color={theme.muted} />
-        </Pressable>
-      ))}
+    <View layout={{ alignSelf: "stretch", paddingLeft: 16, paddingRight: 16 }}>
+      {!inbox?.assistant && links.length > 0 ? (
+        <View layout={RAIL} style={{ background: theme.subtle, cornerRadius: 16 }}>
+          {links.map(({ href, label, shortLabel }, index) => (
+            <Pressable
+              key={href}
+              onPress={() => openUrl(href)}
+              accessibilityTitle={m(label)}
+              layout={{ ...ACTION, flex: 1, justifyContent: "center" }}
+            >
+              <Icon
+                name={index === 0 ? "square.3.layers.3d" : "bubble.left"}
+                size={17}
+                color={theme.primaryText}
+              />
+              <Text
+                fontSize={15}
+                fontWeight="medium"
+                numberOfLines={1}
+                color={theme.foreground}
+                layout={{ flexShrink: 1 }}
+              >
+                {m(shortLabel)}
+              </Text>
+              <Icon name="arrow.up.right" size={13} color={theme.muted} />
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {inbox ? <NativeInbox inbox={inbox} links={links} /> : null}
     </View>
   );
 }
 
-export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
+function NativeInbox({
+  inbox,
+  links,
+}: {
+  readonly inbox: WorkInbox;
+  readonly links: ReturnType<typeof swarmLinks>;
+}) {
   const theme = useTheme();
+  const m = useMessages();
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
   const { assistant } = inbox;
@@ -80,47 +107,73 @@ export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
     else setFailed(true);
   };
   return (
-    <View layout={{ paddingLeft: 20, paddingRight: 20 }}>
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+    <>
+      <View
+        layout={assistant ? RAIL : ACTION}
+        style={assistant ? { background: theme.subtle, cornerRadius: 16 } : undefined}
+      >
         <Pressable
           onPress={() => setExpanded(!expanded)}
-          layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
+          layout={{ ...ACTION, flex: 1, paddingLeft: assistant ? 12 : 4 }}
         >
-          <Icon name={expanded ? "chevron.down" : "chevron.right"} size={12} color={theme.muted} />
+          {assistant ? (
+            <Icon name="square.3.layers.3d" size={18} color={theme.primaryText} />
+          ) : null}
           <Text
-            fontSize={16}
+            fontSize={15}
             fontWeight="medium"
             color={theme.foreground}
+            numberOfLines={1}
             layout={{ flexShrink: 1 }}
           >
-            {inbox.title}
+            {assistant ? m(swarmCopy.tasksShort) : inbox.title}
           </Text>
-          {(!expanded || !assistant) && inbox.items.length > 0 ? (
-            <Text fontSize={14} color={theme.warningForeground}>
+          {inbox.items.length > 0 ? (
+            <Text fontSize={14} fontWeight="medium" color={theme.warningForeground}>
               {String(inbox.items.length)}
             </Text>
           ) : null}
           {!expanded && inbox.warning ? (
             <Icon name="exclamationmark.triangle" size={14} color={theme.warningForeground} />
           ) : null}
+          <Icon name={expanded ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
         </Pressable>
         {assistant ? (
           <Pressable
             disabled={opening}
             onPress={() => void openAssistant()}
-            layout={{
-              maxWidth: "45%",
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              minHeight: 44,
-            }}
+            layout={{ ...ACTION, maxWidth: "42%", paddingRight: links.length ? 0 : 12 }}
           >
-            <Icon name="bubble.left" size={15} color={theme.muted} />
-            <Text fontSize={14} color={theme.muted} layout={{ flexShrink: 1 }}>
-              {assistant.title}
+            <Icon name="bubble.left" size={16} color={theme.primaryText} />
+            <Text
+              fontSize={15}
+              fontWeight="medium"
+              numberOfLines={1}
+              color={opening ? theme.muted : theme.foreground}
+              layout={{ flexShrink: 1 }}
+            >
+              {opening ? "…" : m(swarmCopy.assistantShort)}
             </Text>
           </Pressable>
+        ) : null}
+        {assistant && links.length > 0 ? (
+          <View layout={ICON_BUTTON}>
+            <Icon name="globe" size={17} color={theme.muted} />
+            <MenuOverlay
+              accessibilityTitle={m(swarmCopy.web)}
+              items={links.map(({ href, label }) => ({
+                id: href,
+                title: m(label),
+                group: "",
+                on: false,
+                systemImage: "arrow.up.right",
+              }))}
+              onSelect={(id) => {
+                const link = links.find(({ href }) => href === id);
+                if (link) openUrl(link.href);
+              }}
+            />
+          </View>
         ) : null}
       </View>
       {assistant && failed ? (
@@ -128,122 +181,140 @@ export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
           {inbox.failed}
         </Text>
       ) : null}
-      {expanded && (inbox.warning || !inbox.groups.length) ? (
-        <Text fontSize={13} color={inbox.warning ? theme.warningForeground : theme.muted}>
-          {inbox.warning ?? inbox.empty}
-        </Text>
-      ) : null}
-      {expanded &&
-        inbox.groups.map((group) => <InboxGroup key={group.key} group={group} inbox={inbox} />)}
-    </View>
+      <InboxGroups inbox={inbox} expanded={expanded} />
+    </>
   );
 }
 
-function InboxGroup({
+function InboxGroups({
   inbox,
-  group,
+  expanded,
 }: {
   readonly inbox: WorkInbox;
-  readonly group: WorkInbox["groups"][number];
+  readonly expanded: boolean;
 }) {
   const theme = useTheme();
-  const attention = group.key === "attention";
-  const [expanded, setExpanded] = useState(group.key === inbox.initialGroup);
+  const m = useMessages();
+  const [selected, setSelected] = useState<WorkInbox["initialGroup"]>();
+  if (!expanded) return null;
+  const { group: current, caption } = focusedWorkGroup(inbox, selected, m);
+  return (
+    <>
+      {inbox.warning ? (
+        <Text fontSize={13} color={theme.warningForeground} numberOfLines={0}>
+          {inbox.warning}
+        </Text>
+      ) : null}
+      {inbox.assistant && current ? (
+        <ChipRow inset={0}>
+          {inbox.groups.map((group) => {
+            const active = group.key === current.key;
+            return (
+              <Pressable
+                key={group.key}
+                onPress={() => setSelected(group.key)}
+                accessibilityTitle={active ? m(msg("Selected")) : undefined}
+                layout={{ height: 32, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
+                style={
+                  active
+                    ? { background: colorWithAlpha(theme.primary, 0.1), cornerRadius: 16 }
+                    : undefined
+                }
+              >
+                <Text
+                  fontSize={13}
+                  fontWeight="medium"
+                  color={active ? theme.primaryText : theme.muted}
+                  numberOfLines={1}
+                >
+                  {`${group.label} ${group.rows.length}`}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ChipRow>
+      ) : null}
+      {caption ? (
+        <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+          {caption}
+        </Text>
+      ) : null}
+      {current?.rows.map((row) => (
+        <InboxRow key={row.key} inbox={inbox} row={row} showEnvironment={!current.environment} />
+      ))}
+    </>
+  );
+}
+
+function InboxRow({
+  inbox,
+  row,
+  showEnvironment,
+}: {
+  readonly inbox: WorkInbox;
+  readonly row: WorkInbox["items"][number];
+  readonly showEnvironment: boolean;
+}) {
+  const theme = useTheme();
+  const { thread, previousUrl, notionUrl } = row;
+  const { heading, summary, primaryUrl } = workTaskPreview(row, showEnvironment);
+  const details = () => alert(heading, summary);
+  const extra = (url: string | null | undefined, label: string) =>
+    url && url !== primaryUrl ? (
+      <Pressable accessibilityTitle={label} onPress={() => openUrl(url)} layout={ICON_BUTTON}>
+        <Icon
+          name={url === notionUrl ? "arrow.up.right" : "bubble.left"}
+          size={16}
+          color={theme.iconMuted}
+        />
+      </Pressable>
+    ) : null;
   return (
     <View>
-      {inbox.assistant ? (
+      <View layout={ACTION}>
         <Pressable
-          onPress={() => setExpanded(!expanded)}
-          layout={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
+          onPress={
+            thread
+              ? () =>
+                  openAppLink({
+                    kind: "thread",
+                    environmentId: thread.environmentId,
+                    threadId: thread.id,
+                  })
+              : primaryUrl
+                ? () => openUrl(primaryUrl)
+                : details
+          }
+          onLongPress={details}
+          layout={{
+            ...ACTION,
+            flex: 1,
+            paddingTop: 10,
+            paddingBottom: 10,
+          }}
         >
-          <Icon name={expanded ? "chevron.down" : "chevron.right"} size={12} color={theme.muted} />
-          <Text
-            fontSize={14}
-            fontWeight="medium"
-            color={attention ? theme.warningForeground : theme.foreground}
-            layout={{ flex: 1 }}
-          >
-            {group.label}
-          </Text>
-          <Text fontSize={14} color={theme.muted}>
-            {String(group.rows.length)}
-          </Text>
-        </Pressable>
-      ) : null}
-      {(!inbox.assistant || expanded) &&
-        group.rows.map(
-          ({
-            key,
-            thread,
-            environment,
-            title,
-            workId,
-            reason,
-            progress,
-            previousUrl,
-            notionUrl,
-          }) => (
-            <View key={key} layout={{ gap: 4, paddingTop: 8, paddingBottom: 8 }}>
-              {environment ? (
-                <Text fontSize={12} color={theme.muted}>
-                  {environment}
-                </Text>
-              ) : null}
-              <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-                {workId !== null ? `#${workId}  ${title}` : title}
+          <View layout={{ flex: 1, gap: 3 }}>
+            <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
+              {heading}
+            </Text>
+            {summary ? (
+              <Text fontSize={13} color={theme.muted} numberOfLines={2}>
+                {summary}
               </Text>
-              {reason ? (
-                <Text fontSize={14} color={theme.foreground}>
-                  {reason}
-                </Text>
-              ) : null}
-              {progress ? (
-                <Text fontSize={14} color={theme.muted}>
-                  {progress}
-                </Text>
-              ) : null}
-              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 20 }}>
-                {thread ? (
-                  <Pressable
-                    layout={{ minHeight: 44, justifyContent: "center" }}
-                    onPress={() =>
-                      openAppLink({
-                        kind: "thread",
-                        environmentId: thread.environmentId,
-                        threadId: thread.id,
-                      })
-                    }
-                  >
-                    <Text fontSize={14} fontWeight="medium" color={theme.primary}>
-                      {inbox.openLabel}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {previousUrl ? (
-                  <Pressable
-                    layout={{ minHeight: 44, justifyContent: "center" }}
-                    onPress={() => openUrl(previousUrl)}
-                  >
-                    <Text fontSize={14} fontWeight="medium" color={theme.primary}>
-                      {inbox.openLabel}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {notionUrl ? (
-                  <Pressable
-                    layout={{ minHeight: 44, justifyContent: "center" }}
-                    onPress={() => openUrl(notionUrl)}
-                  >
-                    <Text fontSize={14} color={theme.primary}>
-                      {inbox.taskLabel}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-              <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
-            </View>
-          ),
-        )}
+            ) : null}
+          </View>
+          {primaryUrl || (thread && !notionUrl && !previousUrl) ? (
+            <Icon
+              name={primaryUrl ? "arrow.up.right" : "chevron.right"}
+              size={14}
+              color={theme.iconMuted}
+            />
+          ) : null}
+        </Pressable>
+        {extra(previousUrl, inbox.openLabel)}
+        {extra(notionUrl, inbox.taskLabel)}
+      </View>
+      <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
     </View>
   );
 }

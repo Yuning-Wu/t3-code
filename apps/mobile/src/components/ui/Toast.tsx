@@ -43,6 +43,8 @@ export type ToastProps = {
   readonly action?: { readonly label: string; readonly onPress: () => void };
   /** Details a chevron beside the message reveals below it while `expanded`. */
   readonly children?: ReactNode;
+  /** An optional compact control that opens the full message and details. */
+  readonly collapsedTrigger?: ReactNode;
   readonly expanded?: boolean;
   readonly onExpandedChange?: (expanded: boolean) => void;
   /** The toast's height without its details, which stays put while they animate open. */
@@ -83,6 +85,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   useEffect(() => {
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
   }, [props.message]);
+  if (props.collapsedTrigger && !props.expanded) return props.collapsedTrigger;
   const surface = (
     <GlassSurface
       key={props.glassReady === false ? "entering" : "settled"}
@@ -318,7 +321,10 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
   }));
   return (
     <Animated.View
-      className={Platform.OS === "android" ? "overflow-hidden" : undefined}
+      className={cn(
+        Platform.OS === "android" && "overflow-hidden",
+        props.collapsedTrigger != null && !props.expanded && "max-w-[75%] self-start",
+      )}
       pointerEvents="box-none"
       exiting={TOAST_EXITING}
       onAccessibilityEscape={onDismiss}

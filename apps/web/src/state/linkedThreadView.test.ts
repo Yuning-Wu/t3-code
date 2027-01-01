@@ -20,27 +20,8 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => pairing.navigate,
   useRouter: () => ({ state: { location: { href: "/env-1/thread-A" } } }),
 }));
-vi.mock("../connection/onboarding", () => ({
-  connectPairing: "connect",
-  reachesEnvironment: "reaches",
-}));
 vi.mock("./peerLinks", () => ({
-  peerLinkEnvironment: { pairClient: { permissionAtom: vi.fn() } },
-}));
-vi.mock("./use-atom-command", () => ({
-  useAtomCommand: (command: unknown) => {
-    if (command === "connect") return pairing.finish;
-    if (command === "reaches") return async () => ({ _tag: "Success", value: true });
-    return async () => ({
-      _tag: "Success",
-      value: {
-        type: "credential",
-        label: "Remote",
-        urls: ["http://127.0.0.1:1234"],
-        credential: "fixture",
-      },
-    });
-  },
+  linkedDeviceImport: { connectOne: pairing.finish },
 }));
 vi.mock("./environments", () => ({}));
 vi.mock("./query", () => ({}));
@@ -78,7 +59,7 @@ describe("useConnectLinkedEnvironment", () => {
       store.open(ref, "diff");
       store.openLinkedThread(ref, surface);
       const requested = Promise.withResolvers<void>();
-      const response = Promise.withResolvers<{ _tag: "Success" }>();
+      const response = Promise.withResolvers<{ type: "connected" }>();
       pairing.navigate.mockClear();
       pairing.finish.mockImplementationOnce(() => {
         requested.resolve();
@@ -88,7 +69,7 @@ describe("useConnectLinkedEnvironment", () => {
       const result = useConnectLinkedEnvironment(ref, surface).connect();
       await requested.promise;
       act?.();
-      response.resolve({ _tag: "Success" });
+      response.resolve({ type: "connected" });
 
       expect(await result).toEqual({ type: "connected" });
       expect(pairing.navigate).toHaveBeenCalledTimes(navigations);

@@ -1,3 +1,4 @@
+import { createLinkedDeviceImport } from "@t3tools/client-runtime/state/linkedDevices";
 import { useAtomValue } from "@effect/atom-react";
 import { supportsClientThreadHandoff } from "@t3tools/client-runtime/handoff-request";
 import {
@@ -5,10 +6,7 @@ import {
   type LinkableMachine,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
-import {
-  connectLinkedEnvironment,
-  type LinkedThreadTarget,
-} from "@t3tools/client-runtime/linked-thread";
+import { type LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import {
   createPeerLinkEnvironmentAtoms,
   createThreadHandoffEnvironmentAtoms,
@@ -24,13 +22,8 @@ import * as Result from "effect/Result";
 import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import { buildPairingUrl } from "../features/settings/pairing.ts";
 import { relayEnvironmentDiscovery } from "./cloud.ts";
-import {
-  connectExpectedPairingUrl,
-  environmentPresentations,
-  reachesEnvironment,
-} from "./environments.ts";
+import { environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import {
@@ -41,6 +34,12 @@ import {
 import { environmentProjects, environmentThreadShells } from "./threads.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+export const linkedDeviceImport = createLinkedDeviceImport(
+  connectionAtomRuntime,
+  peerLinkEnvironment,
+  environmentPresentations.presentationsAtom,
+  relayEnvironmentDiscovery.stateValueAtom,
+);
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
 export const resolvedThreadHandoffOptions = threadHandoffEnvironment.resolvedOptions({
@@ -109,50 +108,10 @@ export type LinkedEnvironmentConnectState =
  * can get a pairing for this app.
  */
 export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
-  const mayPair = useAtomValue(
-    peerLinkEnvironment.pairClient.permissionAtom(target.viaEnvironmentId),
-  );
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
-  const quiet = { reportFailure: false, reportDefect: false } as const;
   const connect = async () => {
     setState({ phase: "connecting" });
-    const outcome = await connectLinkedEnvironment({
-      label: target.label,
-      requestPairing: async () => {
-        if (!mayPair) return null;
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          peerLinkEnvironment.pairClient,
-          {
-            environmentId: target.viaEnvironmentId,
-            input: { environmentId: target.environmentId },
-          },
-          quiet,
-        );
-        return result._tag === "Success" ? result.value : null;
-      },
-      reaches: async (host) => {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          reachesEnvironment,
-          { host, environmentId: target.environmentId },
-          quiet,
-        );
-        return result._tag === "Success" && result.value;
-      },
-      pair: async ({ host, pairingCode }) => {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          connectExpectedPairingUrl,
-          {
-            pairingUrl: buildPairingUrl(host, pairingCode),
-            expectedEnvironmentId: target.environmentId,
-          },
-          quiet,
-        );
-        return result._tag === "Success";
-      },
-    });
+    const outcome = await linkedDeviceImport.connectOne(appAtomRegistry, target);
     setState(
       outcome.type === "unreachable"
         ? { phase: "unreachable", label: outcome.label }

@@ -6,6 +6,10 @@ export const swarmCopy = {
     "Open Swarm tasks and assistant in your browser from Chats. Leave blank to hide the links.",
   ),
   invalid: msg("Use an HTTPS URL without credentials, a query, or a fragment."),
+  tasksShort: msg("Tasks"),
+  assistantShort: msg("Assistant"),
+  syncing: msg("Syncing…"),
+  web: msg("Open in browser"),
   tasks: msg("Swarm tasks"),
   assistant: msg("Swarm assistant"),
 };
@@ -39,8 +43,12 @@ export function swarmLinks(address: string | null) {
   const href = normalizeSwarmUrl(address);
   return href
     ? [
-        { href, label: swarmCopy.tasks },
-        { href: href + "#assistant", label: swarmCopy.assistant },
+        { href, label: swarmCopy.tasks, shortLabel: swarmCopy.tasksShort },
+        {
+          href: href + "#assistant",
+          label: swarmCopy.assistant,
+          shortLabel: swarmCopy.assistantShort,
+        },
       ]
     : [];
 }

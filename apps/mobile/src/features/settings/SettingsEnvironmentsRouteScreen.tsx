@@ -13,12 +13,15 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { environmentCatalog } from "../../connection/catalog";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { linkedDeviceImport } from "../../state/peerLinks";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useConnectionController } from "../connection/useConnectionController";
@@ -35,7 +38,7 @@ import { refreshServerUpdates, UpdateAllServersSection } from "./UpdateAllServer
 
 const SHOWCASE_ENABLED = process.env.EXPO_PUBLIC_SHOWCASE === "1";
 
-/** Every saved machine once, pinned ones first, then what the account has besides. */
+/** Every saved machine once, pinned ones first, then machines available to add. */
 export function SettingsEnvironmentsRouteScreen() {
   const gt = useGT();
   const m = useMessages();
@@ -67,8 +70,9 @@ export function SettingsEnvironmentsRouteScreen() {
     if (refreshPendingRef.current) return;
     refreshPendingRef.current = true;
     setRefreshing(true);
-    await Promise.all([
+    await Promise.allSettled([
       refreshServerUpdates(),
+      SHOWCASE_ENABLED ? null : linkedDeviceImport.refresh(appAtomRegistry),
       relaySession ? controller.refreshRelayEnvironments() : null,
     ]);
     refreshPendingRef.current = false;
@@ -156,6 +160,7 @@ export function SettingsEnvironmentsRouteScreen() {
               {others.map(row)}
             </SettingsSection>
           )}
+          {SHOWCASE_ENABLED ? null : <LinkedDevicesSection />}
           {available.length === 0 && listError === null && !loading ? null : (
             <SettingsSection separated title={gt`On your ${{ product: "T3 Connect" }} account`}>
               {available.map((entry) => (
@@ -194,6 +199,35 @@ export function SettingsEnvironmentsRouteScreen() {
         </ScrollView>
       </SwipeableScrollGateProvider>
     </SettingsScreen>
+  );
+}
+
+function LinkedDevicesSection() {
+  const gt = useGT();
+  const m = useMessages();
+  const { rows, busy, selectedCount } = useAtomValue(linkedDeviceImport.stateAtom);
+  if (rows.length === 0) return null;
+  return (
+    <SettingsSection separated title={gt`From connected devices`}>
+      {rows.map((row) => (
+        <ListChoiceRow
+          key={row.environmentId}
+          label={row.label}
+          description={m(row.description)}
+          multiple
+          selected={row.selected}
+          disabled={busy}
+          onPress={() => linkedDeviceImport.toggle(appAtomRegistry, row.environmentId)}
+        />
+      ))}
+      <Button
+        fullWidth
+        tone="text"
+        label={busy ? gt`Connecting…` : gt`Connect (${{ count: selectedCount }})`}
+        disabled={busy || selectedCount === 0}
+        onPress={() => void linkedDeviceImport.connectSelected(appAtomRegistry, rows)}
+      />
+    </SettingsSection>
   );
 }
 

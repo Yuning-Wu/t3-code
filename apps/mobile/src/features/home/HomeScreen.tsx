@@ -133,7 +133,7 @@ import {
 } from "./homeThreadList";
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
-import { FabTopContext, useFabScroll } from "./FabScrollContext";
+import { FabTopContext } from "./FabScrollContext";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import {
@@ -354,7 +354,6 @@ export function HomeScreen(props: HomeScreenProps) {
     openSwipeableRef.current?.close();
     openThreadPullRequests(thread, pr);
   };
-  const onFabScroll = useFabScroll();
   const listRef = useRef<LegendListRef>(null);
   const searchMode = threadsTab?.searchMode;
   const restoredOffset = threadsTab?.scrollOffset;
@@ -379,7 +378,6 @@ export function HomeScreen(props: HomeScreenProps) {
   useEffect(() => () => clearTimeout(activationTimerRef.current), []);
   const hasSearchQuery = props.searchQuery.trim().length > 0;
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    onFabScroll?.(event);
     // A shrinking result list clamps the offset; keep the pre-search position for the list's remount.
     if (!hasSearchQuery) {
       workspace?.recordScrollOffset(
@@ -1018,7 +1016,9 @@ export function HomeScreen(props: HomeScreenProps) {
   );
 
   const shortcuts =
-    !hasSearchQuery && !props.searchActive && !selectionMode ? <SwarmLinks /> : null;
+    !inbox?.assistant && !hasSearchQuery && !props.searchActive && !selectionMode ? (
+      <SwarmLinks />
+    ) : null;
   if (!hasAnyThreads) {
     return (
       <View className={containerClassName}>

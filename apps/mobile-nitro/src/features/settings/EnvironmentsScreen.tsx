@@ -34,6 +34,7 @@ import {
   relayEnvironmentDiscovery,
 } from "../../state/cloud.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
+import { linkedDeviceImport } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
@@ -43,7 +44,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { SettingsPage } from "./controls.tsx";
+import { ChoiceRow, SettingsPage } from "./controls.tsx";
 import { runEnvironmentAction, useEnvironmentAccess } from "./environmentActions.ts";
 import { toneColor } from "./EnvironmentHeader.tsx";
 import { phaseColor } from "./environmentStatus.ts";
@@ -76,8 +77,9 @@ export function EnvironmentsScreen() {
     if (refreshPending.current) return;
     refreshPending.current = true;
     setRefreshing(true);
-    await Promise.all([
+    await Promise.allSettled([
       refreshServerUpdates(),
+      linkedDeviceImport.refresh(appAtomRegistry),
       signedIn
         ? runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined)
         : null,
@@ -120,6 +122,7 @@ export function EnvironmentsScreen() {
             {others.map(row)}
           </GroupedSection>
         )}
+        <LinkedDevicesSection key="linked" />
         {signedIn ? <AccountSection key="account" /> : null}
         {catalog.entries.size < 2 ? null : (
           <GroupedSection
@@ -137,6 +140,34 @@ export function EnvironmentsScreen() {
         )}
       </SettingsPage>
     </View>
+  );
+}
+
+function LinkedDevicesSection() {
+  const m = useMessages();
+  const { rows, busy, selectedCount } = useAtomValue(linkedDeviceImport.stateAtom);
+  if (rows.length === 0) return null;
+  return (
+    <GroupedSection separated title={m(msg("From connected devices"))}>
+      {rows.map((row) => (
+        <ChoiceRow
+          key={row.environmentId}
+          title={row.label}
+          description={m(row.description)}
+          multiple
+          selected={row.selected}
+          disabled={busy}
+          onPress={() => linkedDeviceImport.toggle(appAtomRegistry, row.environmentId)}
+        />
+      ))}
+      <Button
+        fullWidth
+        tone="text"
+        label={busy ? m(msg("Connecting…")) : m(msg`Connect (${{ count: selectedCount }})`)}
+        disabled={busy || selectedCount === 0}
+        onPress={() => void linkedDeviceImport.connectSelected(appAtomRegistry, rows)}
+      />
+    </GroupedSection>
   );
 }
 

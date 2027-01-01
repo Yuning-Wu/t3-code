@@ -1,36 +1,79 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { WorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
-import { swarmLinks } from "@t3tools/client-runtime/swarm-desk";
+import {
+  focusedWorkGroup,
+  workTaskPreview,
+  type WorkInbox,
+} from "@t3tools/client-runtime/state/thread-inbox";
+import { swarmCopy, swarmLinks } from "@t3tools/client-runtime/swarm-desk";
 import { useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
+import { Menu } from "../../components/ui/Menu";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { swarmUrlAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { OpenThread } from "./HostPressurePill";
 
-export function SwarmLinks() {
+type OpenTask = (thread: EnvironmentThreadShell) => void;
+type Group = WorkInbox["groups"][number];
+const rail = "mx-4 my-1 flex-row items-center rounded-2xl bg-subtle";
+
+/** The same two destinations stay available without a connected work host. */
+export function SwarmLinks({ compact = false }: { readonly compact?: boolean }) {
   const m = useMessages();
   const links = swarmLinks(useAtomValue(swarmUrlAtom));
   if (!links.length) return null;
+  if (compact) {
+    return (
+      <Menu
+        title={m(swarmCopy.web)}
+        actions={links.map(({ href, label }) => ({ id: href, title: m(label) }))}
+        onPressAction={({ nativeEvent }) => {
+          const link = links.find(({ href }) => href === nativeEvent.event);
+          if (link) void tryOpenExternalUrl(link.href);
+        }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={m(swarmCopy.web)}
+          className="size-11 items-center justify-center active:opacity-60"
+        >
+          <SymbolView
+            name="globe"
+            size={17}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      </Menu>
+    );
+  }
   return (
-    <View className="flex-row items-center justify-between gap-2 px-5">
-      {links.map(({ href, label }) => (
+    <View className={rail}>
+      {links.map(({ href, label, shortLabel }, index) => (
         <Pressable
           key={href}
           accessibilityRole="link"
-          className="min-h-11 shrink flex-row items-center gap-1 active:opacity-60"
+          accessibilityLabel={m(label)}
+          className="min-h-12 flex-1 flex-row items-center justify-center gap-2 px-2 active:opacity-60"
           onPress={() => void tryOpenExternalUrl(href)}
         >
-          <Text className="shrink font-t3-medium text-sm text-foreground">{m(label)}</Text>
+          <SymbolView
+            name={index === 0 ? "checklist" : "bubble.left"}
+            size={17}
+            tintColorClassName="accent-primary-text"
+            type="monochrome"
+          />
+          <Text className="shrink font-t3-medium text-sm text-foreground">{m(shortLabel)}</Text>
           <SymbolView
             name="arrow.up.right"
-            size={13}
-            tintColorClassName="accent-foreground-muted"
+            size={12}
+            tintColorClassName="accent-icon-muted"
             type="monochrome"
           />
         </Pressable>
@@ -45,14 +88,17 @@ export function WorkInboxHeader({
   onOpenAssistant,
 }: {
   readonly inbox: WorkInbox;
-  readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
+  readonly onOpenThread: OpenTask;
   readonly onOpenAssistant: OpenThread;
 }) {
+  const m = useMessages();
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
   const open = useAtomCommand(serverEnvironment.openWorkAssistant, { reportFailure: false });
   const { assistant } = inbox;
   const [expanded, setExpanded] = useState(false);
+  const [selected, select] = useState<Group["key"]>();
+  const { group, caption } = focusedWorkGroup(inbox, selected, m);
   const openAssistant = async () => {
     if (!assistant || opening) return;
     setOpening(true);
@@ -66,23 +112,33 @@ export function WorkInboxHeader({
     else setFailed(true);
   };
   return (
-    <View className="px-5">
-      <View className="flex-row items-center gap-4">
+    <View>
+      <View className={assistant ? rail : "flex-row items-center px-5"}>
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded }}
-          className="min-h-11 flex-1 flex-row items-center gap-2 active:opacity-60"
+          className={
+            assistant
+              ? "min-h-12 flex-1 flex-row items-center gap-2 pl-3 active:opacity-60"
+              : "min-h-11 flex-1 flex-row items-center gap-2 active:opacity-60"
+          }
           onPress={() => setExpanded(!expanded)}
         >
-          <SymbolView
-            name={expanded ? "chevron.down" : "chevron.right"}
-            size={12}
-            tintColorClassName="accent-foreground-muted"
-            type="monochrome"
-          />
-          <Text className="shrink font-t3-medium text-base text-foreground">{inbox.title}</Text>
-          {(!expanded || !assistant) && inbox.items.length > 0 && (
-            <Text className="text-sm text-warning-foreground">{inbox.items.length}</Text>
+          {assistant && (
+            <SymbolView
+              name="checklist"
+              size={18}
+              tintColorClassName="accent-primary-text"
+              type="monochrome"
+            />
+          )}
+          <Text className="shrink font-t3-medium text-base text-foreground">
+            {assistant ? m(swarmCopy.tasksShort) : inbox.title}
+          </Text>
+          {inbox.items.length > 0 && (
+            <Text className="font-t3-medium text-sm text-warning-foreground">
+              {inbox.items.length}
+            </Text>
           )}
           {!expanded && inbox.warning && (
             <SymbolView
@@ -92,138 +148,183 @@ export function WorkInboxHeader({
               type="monochrome"
             />
           )}
+          <SymbolView
+            name={expanded ? "chevron.up" : "chevron.down"}
+            size={12}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
         </Pressable>
         {assistant && (
-          <Pressable
-            accessibilityRole="button"
-            disabled={opening}
-            onPress={() => void openAssistant()}
-            className="min-h-11 max-w-[45%] flex-row items-center gap-2 active:opacity-60"
-          >
-            <SymbolView
-              name="bubble.left"
-              size={15}
-              tintColorClassName="accent-foreground-muted"
-              type="monochrome"
-            />
-            <Text className="shrink text-sm text-foreground-muted">{assistant.title}</Text>
-          </Pressable>
+          <>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ busy: opening }}
+              disabled={opening}
+              onPress={() => void openAssistant()}
+              className="min-h-11 max-w-[42%] flex-row items-center gap-1.5 px-3 active:opacity-60"
+            >
+              <SymbolView
+                name="bubble.left"
+                size={17}
+                tintColorClassName="accent-primary-text"
+                type="monochrome"
+              />
+              <Text numberOfLines={1} className="shrink font-t3-medium text-sm text-foreground">
+                {opening ? "…" : m(swarmCopy.assistantShort)}
+              </Text>
+            </Pressable>
+            <SwarmLinks compact />
+          </>
         )}
       </View>
       {assistant && failed && (
-        <Text accessibilityRole="alert" className="pb-2 text-sm text-warning-foreground">
+        <Text accessibilityRole="alert" className="px-5 py-2 text-sm text-warning-foreground">
           {inbox.failed}
         </Text>
       )}
-      {expanded && (inbox.warning || !inbox.groups.length) && (
-        <Text
-          className={
-            inbox.warning
-              ? "pb-2 text-sm text-warning-foreground"
-              : "pb-2 text-sm text-foreground-muted"
-          }
-        >
-          {inbox.warning ?? inbox.empty}
-        </Text>
+      {expanded && (
+        <>
+          {inbox.warning && (
+            <Text accessibilityRole="alert" className="px-5 py-2 text-sm text-warning-foreground">
+              {inbox.warning}
+            </Text>
+          )}
+          {assistant && group && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 16, gap: 4 }}
+            >
+              {inbox.groups.map(({ key, label, rows }) => {
+                const active = group.key === key;
+                return (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => select(key)}
+                    className="min-h-11 justify-center active:opacity-60"
+                  >
+                    <View
+                      className={
+                        active
+                          ? "flex-row items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1.5"
+                          : "flex-row items-center gap-1.5 px-2 py-1.5"
+                      }
+                    >
+                      <Text
+                        className={
+                          active
+                            ? "font-t3-medium text-sm text-primary-text"
+                            : "text-sm text-foreground-muted"
+                        }
+                      >
+                        {label}
+                      </Text>
+                      <Text
+                        className={
+                          active ? "text-xs text-primary-text" : "text-xs text-foreground-muted"
+                        }
+                      >
+                        {rows.length}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+          <View className="px-5">
+            {caption && (
+              <Text numberOfLines={1} className="py-1 text-xs text-foreground-muted">
+                {caption}
+              </Text>
+            )}
+            {group?.rows.map((row) => (
+              <TaskRow
+                key={row.key}
+                row={row}
+                inbox={inbox}
+                showHost={!group.environment}
+                onOpenThread={onOpenThread}
+              />
+            ))}
+          </View>
+        </>
       )}
-      {expanded &&
-        inbox.groups.map((group) => (
-          <InboxGroup key={group.key} inbox={inbox} group={group} onOpenThread={onOpenThread} />
-        ))}
     </View>
   );
 }
 
-function InboxGroup({
+function TaskRow({
+  row,
   inbox,
-  group,
+  showHost,
   onOpenThread,
 }: {
+  readonly row: Group["rows"][number];
   readonly inbox: WorkInbox;
-  readonly group: WorkInbox["groups"][number];
-  readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
+  readonly showHost: boolean;
+  readonly onOpenThread: OpenTask;
 }) {
-  const attention = group.key === "attention";
-  const [expanded, setExpanded] = useState(group.key === inbox.initialGroup);
+  const { thread, previousUrl, notionUrl } = row;
+  const { heading, summary: detail, primaryUrl } = workTaskPreview(row, showHost);
+  const showDetails = () => Dialog.alert(heading, detail);
+  const extra = (url: string | null | undefined, label: string) =>
+    url && url !== primaryUrl ? (
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={label}
+        className="size-11 items-center justify-center active:opacity-60"
+        onPress={() => void tryOpenExternalUrl(url)}
+      >
+        <SymbolView
+          name={url === notionUrl ? "arrow.up.right" : "bubble.left"}
+          size={16}
+          tintColorClassName="accent-icon-muted"
+          type="monochrome"
+        />
+      </Pressable>
+    ) : null;
   return (
-    <View>
-      {inbox.assistant && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
-          onPress={() => setExpanded(!expanded)}
-          className="min-h-11 flex-row items-center gap-2 active:opacity-60"
-        >
+    <View className="flex-row items-center border-b border-border-subtle">
+      <Pressable
+        accessibilityRole={primaryUrl ? "link" : "button"}
+        accessibilityHint={
+          thread || previousUrl ? inbox.openLabel : notionUrl ? inbox.taskLabel : undefined
+        }
+        className="min-h-12 flex-1 flex-row items-center gap-2 py-3 active:opacity-60"
+        onLongPress={showDetails}
+        onPress={
+          thread
+            ? () => onOpenThread(thread)
+            : primaryUrl
+              ? () => void tryOpenExternalUrl(primaryUrl)
+              : showDetails
+        }
+      >
+        <View className="flex-1 gap-1">
+          <Text className="font-t3-medium text-sm text-foreground" numberOfLines={2}>
+            {heading}
+          </Text>
+          {!!detail && (
+            <Text className="text-xs text-foreground-muted" numberOfLines={2}>
+              {detail}
+            </Text>
+          )}
+        </View>
+        {(primaryUrl || (thread && !notionUrl && !previousUrl)) && (
           <SymbolView
-            name={expanded ? "chevron.down" : "chevron.right"}
-            size={12}
-            tintColorClassName="accent-foreground-muted"
+            name={primaryUrl ? "arrow.up.right" : "chevron.right"}
+            size={14}
+            tintColorClassName="accent-icon-muted"
             type="monochrome"
           />
-          <Text
-            className={
-              attention
-                ? "flex-1 font-t3-medium text-sm text-warning-foreground"
-                : "flex-1 font-t3-medium text-sm text-foreground"
-            }
-          >
-            {group.label}
-          </Text>
-          <Text className="text-sm text-foreground-muted">{group.rows.length}</Text>
-        </Pressable>
-      )}
-      {(!inbox.assistant || expanded) &&
-        group.rows.map(
-          ({
-            key,
-            thread,
-            environment,
-            title,
-            workId,
-            reason,
-            progress,
-            notionUrl,
-            previousUrl,
-          }) => (
-            <View key={key} className="gap-1 border-b border-border-subtle py-2">
-              {environment && <Text className="text-xs text-foreground-muted">{environment}</Text>}
-              <Text className="font-t3-medium text-base text-foreground">
-                {workId !== null ? `#${workId}  ${title}` : title}
-              </Text>
-              {!!reason && <Text className="text-sm text-foreground">{reason}</Text>}
-              {!!progress && <Text className="text-sm text-foreground-muted">{progress}</Text>}
-              <View className="flex-row flex-wrap gap-5">
-                {thread && (
-                  <Pressable
-                    accessibilityRole="button"
-                    className="min-h-11 justify-center active:opacity-60"
-                    onPress={() => onOpenThread(thread)}
-                  >
-                    <Text className="font-t3-medium text-sm text-primary">{inbox.openLabel}</Text>
-                  </Pressable>
-                )}
-                {previousUrl && (
-                  <Pressable
-                    accessibilityRole="link"
-                    className="min-h-11 justify-center active:opacity-60"
-                    onPress={() => void tryOpenExternalUrl(previousUrl)}
-                  >
-                    <Text className="font-t3-medium text-sm text-primary">{inbox.openLabel}</Text>
-                  </Pressable>
-                )}
-                {notionUrl && (
-                  <Pressable
-                    accessibilityRole="link"
-                    className="min-h-11 justify-center active:opacity-60"
-                    onPress={() => void tryOpenExternalUrl(notionUrl)}
-                  >
-                    <Text className="text-sm text-primary">{inbox.taskLabel}</Text>
-                  </Pressable>
-                )}
-              </View>
-            </View>
-          ),
         )}
+      </Pressable>
+      {extra(previousUrl, inbox.openLabel)}
+      {extra(notionUrl, inbox.taskLabel)}
     </View>
   );
 }
