@@ -1,4 +1,3 @@
-import { normalizeSwarmUrl } from "@t3tools/client-runtime/swarm-desk";
 import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
@@ -305,7 +304,6 @@ const Preferences = Schema.Struct({
   threadRowLayout: ThreadRowLayoutSchema,
   /** When `threadRowLayout` last changed here or by an agent; only newer agent sets apply. */
   threadRowLayoutSetAt: Schema.String,
-  swarmUrl: Schema.String,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
@@ -386,7 +384,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
   threadRowLayoutSetAt: "",
-  swarmUrl: "",
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
@@ -612,7 +609,6 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.threadRowLayoutSetAt,
       DEFAULT_PREFERENCES.threadRowLayoutSetAt,
     ),
-    swarmUrl: normalizeSwarmUrl(record.swarmUrl) ?? "",
     connectionTracesEnabled: boolOr(
       record.connectionTracesEnabled,
       DEFAULT_PREFERENCES.connectionTracesEnabled,

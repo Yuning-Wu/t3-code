@@ -225,7 +225,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
   shelfGap: null;
-  inbox: { readonly inbox: WorkInbox | null; readonly address: string };
+  inbox: WorkInbox;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
   thread: ThreadRowData;
@@ -281,7 +281,7 @@ const SHELF_PREFERENCE = {
 
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
-  inbox: ({ item }) => <WorkInboxHeader {...item.data} />,
+  inbox: ({ item }) => <WorkInboxHeader inbox={item.data} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
@@ -408,8 +408,7 @@ function threadRowCellType(
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
-  inbox: (left, right) =>
-    left.data.inbox === right.data.inbox && left.data.address === right.data.address,
+  inbox: (left, right) => left.data === right.data,
   chips: (left, right) => left.key === right.key,
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
@@ -1520,7 +1519,6 @@ function ChatsContent() {
       ),
     [inboxSources, layout.inboxThreads, labelByEnvironmentId, projectRefs, m],
   );
-  const swarmAddress = !searching && !searchOpen && !selectionMode ? preferences.swarmUrl : "";
   const hasAnyThreads =
     workInbox !== null ||
     threads.some((thread) => thread.archivedAt === null) ||
@@ -1559,13 +1557,7 @@ function ChatsContent() {
           ]
         : [];
     const listRows: ListItem<Rows>[] = [];
-    if (workInbox || swarmAddress) {
-      listRows.push({
-        type: "inbox",
-        key: "work-inbox",
-        data: { inbox: workInbox, address: swarmAddress },
-      });
-    }
+    if (workInbox) listRows.push({ type: "inbox", key: "work-inbox", data: workInbox });
     let includesThread = false;
     for (const entry of items) {
       if (entry.type === "list-thread") {
@@ -1720,7 +1712,6 @@ function ChatsContent() {
   }, [
     focused,
     hasAnyThreads,
-    swarmAddress,
     workInbox,
     environmentCount,
     rowChipsKey,
@@ -1949,7 +1940,6 @@ function ChatsContent() {
         chatsList
       ) : (
         <HomeEmptyState
-          header={<WorkInboxHeader inbox={null} address={swarmAddress} />}
           title={emptyState.title}
           detail={emptyState.detail}
           loading={emptyState.loading}

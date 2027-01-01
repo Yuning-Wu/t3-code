@@ -5,7 +5,6 @@ import type { WorkInboxSnapshot } from "@t3tools/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
-import { swarmCopy } from "../swarmDesk.ts";
 import { resolveThreadRequest } from "./threadStatus.ts";
 import {
   activeOrderKeyAt,
@@ -14,6 +13,12 @@ import {
   toSortableTimestamp,
 } from "./threadSort.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
+
+export const workInboxCopy = {
+  tasksShort: msg("Tasks"),
+  assistantShort: msg("Assistant"),
+  syncing: msg("Syncing…"),
+};
 
 type InboxSource = {
   readonly environmentId: EnvironmentId;
@@ -313,7 +318,7 @@ export type WorkInbox = NonNullable<ReturnType<typeof buildWorkInbox>>;
 /** A single focused group keeps the mobile inbox from pushing conversations off-screen. */
 export function focusedWorkGroup(inbox: WorkInbox, selected: WorkInbox["initialGroup"], m: M) {
   const group = inbox.groups.find(({ key }) => key === selected) ?? inbox.groups[0];
-  const context = [group?.environment, inbox.syncing && m(swarmCopy.syncing)]
+  const context = [group?.environment, inbox.syncing && m(workInboxCopy.syncing)]
     .filter(Boolean)
     .join(" · ");
   return { group, caption: context || (!group && !inbox.warning ? inbox.empty : null) };

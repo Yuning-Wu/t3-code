@@ -1,9 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { swarmCopy, swarmLinks } from "@t3tools/client-runtime/swarm-desk";
 import { useState } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { buildWorkInbox, type WorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  buildWorkInbox,
+  workInboxCopy,
+  type WorkInbox,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react";
@@ -17,7 +20,6 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 
-import { useSwarmDesk } from "~/hooks/useSwarmDesk";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
@@ -33,60 +35,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "../ui/dialog";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-function SwarmLinks({ menu = false }: { readonly menu?: boolean }) {
-  const m = useMessages();
-  const [address] = useSwarmDesk();
-  const links = swarmLinks(address);
-  if (!links.length) return null;
-  if (menu) {
-    const label = m(swarmCopy.web);
-    return (
-      <Menu>
-        <SharedTooltipTrigger
-          label={label}
-          render={
-            <MenuTrigger
-              render={<Button variant="ghost-muted" size="icon-sm" aria-label={label} />}
-            />
-          }
-        >
-          <ArrowUpRightIcon aria-hidden />
-        </SharedTooltipTrigger>
-        <MenuPopup align="end">
-          {links.map((link) => (
-            <MenuItem
-              key={link.href}
-              render={<a href={link.href} target="_blank" rel="noreferrer" />}
-            >
-              {m(link.label)}
-              <ArrowUpRightIcon aria-hidden className="ms-auto" />
-            </MenuItem>
-          ))}
-        </MenuPopup>
-      </Menu>
-    );
-  }
-  return (
-    <div className="mt-1 flex items-center gap-1 px-2">
-      {links.map(({ href, label, shortLabel }) => (
-        <Button
-          key={href}
-          variant="ghost"
-          size="sm-touch"
-          className="min-w-0 flex-1"
-          aria-label={m(label)}
-          render={<a href={href} target="_blank" rel="noreferrer" />}
-        >
-          <span className="truncate">{m(shortLabel)}</span>
-          <ArrowUpRightIcon aria-hidden className="text-muted-foreground" />
-        </Button>
-      ))}
-    </div>
-  );
-}
 
 export function WorkInboxButton(props: {
   readonly activeThread: ScopedThreadRef | null;
@@ -112,7 +61,7 @@ export function WorkInboxButton(props: {
     },
     m,
   );
-  if (!inbox) return <SwarmLinks />;
+  if (!inbox) return null;
   const { assistant } = inbox;
   const current =
     assistant &&
@@ -133,24 +82,20 @@ export function WorkInboxButton(props: {
   };
   return (
     <>
-      {!assistant && <SwarmLinks />}
       <div className="mt-1 flex items-center gap-1 px-2">
         <InboxDialog inbox={inbox} onOpenThread={props.onOpenThread} />
         {assistant && (
-          <>
-            <Button
-              variant={current ? "secondary" : "ghost-muted"}
-              aria-current={current ? "page" : undefined}
-              size="sm-touch"
-              className="min-w-0 flex-1"
-              disabled={opening}
-              onClick={() => void openAssistant()}
-            >
-              <MessageCircleIcon aria-hidden />
-              <span className="truncate">{m(swarmCopy.assistantShort)}</span>
-            </Button>
-            <SwarmLinks menu />
-          </>
+          <Button
+            variant={current ? "secondary" : "ghost-muted"}
+            aria-current={current ? "page" : undefined}
+            size="sm-touch"
+            className="min-w-0 flex-1"
+            disabled={opening}
+            onClick={() => void openAssistant()}
+          >
+            <MessageCircleIcon aria-hidden />
+            <span className="truncate">{m(workInboxCopy.assistantShort)}</span>
+          </Button>
         )}
       </div>
       {assistant && failed && (
@@ -176,12 +121,12 @@ function InboxDialog({ inbox, onOpenThread }: InboxProps) {
         {warning ? (
           <TriangleAlertIcon aria-label={warning} className="text-warning-foreground" />
         ) : syncing ? (
-          <RefreshCwIcon aria-label={m(swarmCopy.syncing)} className="text-muted-foreground" />
+          <RefreshCwIcon aria-label={m(workInboxCopy.syncing)} className="text-muted-foreground" />
         ) : (
           <InboxIcon aria-hidden className="text-primary" />
         )}
         <span className={assistant ? "truncate" : "flex-1 truncate text-start"}>
-          {assistant ? m(swarmCopy.tasksShort) : title}
+          {assistant ? m(workInboxCopy.tasksShort) : title}
         </span>
         {items.length > 0 && <Badge variant="warning">{items.length}</Badge>}
         {!assistant && <ChevronRightIcon aria-hidden className="text-muted-foreground" />}
@@ -192,7 +137,7 @@ function InboxDialog({ inbox, onOpenThread }: InboxProps) {
             {title}
             {syncing && (
               <span role="status" className="ms-2 text-xs font-normal text-muted-foreground">
-                {m(swarmCopy.syncing)}
+                {m(workInboxCopy.syncing)}
               </span>
             )}
           </DialogTitle>

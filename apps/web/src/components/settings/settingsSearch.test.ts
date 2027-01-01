@@ -156,9 +156,6 @@ describe("searchSettings", () => {
       hasThreadAutoSettlement: false,
     });
 
-    expect(searchSettings("Swarm assistant", available)).toContainEqual(
-      expect.objectContaining({ id: "swarm-url", to: "/settings/general" }),
-    );
     const gatedIds = new Set<string>([
       "follow-change-request-templates",
       "git-fetch-interval",

@@ -18,7 +18,7 @@ import { msg, plural, part } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import type { DetailRoutes } from "../../routes.ts";
 import { Platform } from "nitro-ui-core";
-import { type ReactNode, useRef } from "react";
+import { useRef } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -612,7 +612,6 @@ export function ListEmptyCard(props: { readonly title: string; readonly detail: 
 
 /** apps/mobile's plain EmptyState, centered, for a workspace with no threads to list. */
 export function HomeEmptyState(props: {
-  readonly header?: ReactNode;
   readonly title: string;
   readonly detail: string;
   /** Shows a spinner below, while environments or the first snapshot load. */
@@ -636,7 +635,6 @@ export function HomeEmptyState(props: {
       }}
       style={{ background: props.sidebarPane === true ? theme.drawer : theme.screen }}
     >
-      {props.header}
       <View layout={{ alignSelf: "stretch", maxWidth: 430, alignItems: "center", padding: 32 }}>
         <Text
           fontSize={21}

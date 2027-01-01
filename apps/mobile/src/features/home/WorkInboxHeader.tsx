@@ -1,20 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  buildWorkInbox,
   focusedWorkGroup,
+  workInboxCopy,
   workTaskPreview,
   type WorkInbox,
 } from "@t3tools/client-runtime/state/thread-inbox";
-import { swarmCopy, swarmLinks } from "@t3tools/client-runtime/swarm-desk";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { Menu } from "../../components/ui/Menu";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { swarmUrlAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { OpenThread } from "./HostPressurePill";
@@ -23,63 +23,18 @@ type OpenTask = (thread: EnvironmentThreadShell) => void;
 type Group = WorkInbox["groups"][number];
 const rail = "mx-4 my-1 flex-row items-center rounded-2xl bg-subtle";
 
-/** The same two destinations stay available without a connected work host. */
-export function SwarmLinks({ compact = false }: { readonly compact?: boolean }) {
+export function useWorkInbox(input: {
+  readonly environmentIds: readonly EnvironmentId[];
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly labels: ReadonlyMap<EnvironmentId, string>;
+  readonly projectFiltered: boolean;
+  readonly enabled: boolean;
+}) {
   const m = useMessages();
-  const links = swarmLinks(useAtomValue(swarmUrlAtom));
-  if (!links.length) return null;
-  if (compact) {
-    return (
-      <Menu
-        title={m(swarmCopy.web)}
-        actions={links.map(({ href, label }) => ({ id: href, title: m(label) }))}
-        onPressAction={({ nativeEvent }) => {
-          const link = links.find(({ href }) => href === nativeEvent.event);
-          if (link) void tryOpenExternalUrl(link.href);
-        }}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={m(swarmCopy.web)}
-          className="size-11 items-center justify-center active:opacity-60"
-        >
-          <SymbolView
-            name="globe"
-            size={17}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
-        </Pressable>
-      </Menu>
-    );
-  }
-  return (
-    <View className={rail}>
-      {links.map(({ href, label, shortLabel }, index) => (
-        <Pressable
-          key={href}
-          accessibilityRole="link"
-          accessibilityLabel={m(label)}
-          className="min-h-12 flex-1 flex-row items-center justify-center gap-2 px-2 active:opacity-60"
-          onPress={() => void tryOpenExternalUrl(href)}
-        >
-          <SymbolView
-            name={index === 0 ? "checklist" : "bubble.left"}
-            size={17}
-            tintColorClassName="accent-primary-text"
-            type="monochrome"
-          />
-          <Text className="shrink font-t3-medium text-sm text-foreground">{m(shortLabel)}</Text>
-          <SymbolView
-            name="arrow.up.right"
-            size={12}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
-        </Pressable>
-      ))}
-    </View>
+  const sources = useAtomValue(
+    serverEnvironment.workInboxAcross(JSON.stringify(input.enabled ? input.environmentIds : [])),
   );
+  return input.enabled ? buildWorkInbox({ ...input, sources }, m) : null;
 }
 
 export function WorkInboxHeader({
@@ -133,7 +88,7 @@ export function WorkInboxHeader({
             />
           )}
           <Text className="shrink font-t3-medium text-base text-foreground">
-            {assistant ? m(swarmCopy.tasksShort) : inbox.title}
+            {assistant ? m(workInboxCopy.tasksShort) : inbox.title}
           </Text>
           {inbox.items.length > 0 && (
             <Text className="font-t3-medium text-sm text-warning-foreground">
@@ -157,12 +112,13 @@ export function WorkInboxHeader({
         </Pressable>
         {assistant && (
           <>
+            <View className="h-5 w-px bg-border" />
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ busy: opening }}
               disabled={opening}
               onPress={() => void openAssistant()}
-              className="min-h-11 max-w-[42%] flex-row items-center gap-1.5 px-3 active:opacity-60"
+              className="min-h-12 max-w-[46%] flex-row items-center justify-center gap-2 px-4 active:opacity-60"
             >
               <SymbolView
                 name="bubble.left"
@@ -171,10 +127,9 @@ export function WorkInboxHeader({
                 type="monochrome"
               />
               <Text numberOfLines={1} className="shrink font-t3-medium text-sm text-foreground">
-                {opening ? "…" : m(swarmCopy.assistantShort)}
+                {opening ? "…" : m(workInboxCopy.assistantShort)}
               </Text>
             </Pressable>
-            <SwarmLinks compact />
           </>
         )}
       </View>

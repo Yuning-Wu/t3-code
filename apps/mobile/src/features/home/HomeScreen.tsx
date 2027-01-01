@@ -9,9 +9,7 @@ import {
   threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
-import { buildWorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
-import { serverEnvironment } from "../../state/server";
-import { SwarmLinks, WorkInboxHeader } from "./WorkInboxHeader";
+import { useWorkInbox, WorkInboxHeader } from "./WorkInboxHeader";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
@@ -626,22 +624,13 @@ export function HomeScreen(props: HomeScreenProps) {
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
-  const inboxSources = useAtomValue(
-    serverEnvironment.workInboxAcross(
-      JSON.stringify(
-        props.visible && !hasSearchQuery && !selectionMode ? searchEnvironmentIds : [],
-      ),
-    ),
-  );
-  const inbox = buildWorkInbox(
-    {
-      sources: inboxSources,
-      threads: threadListLayout.inboxThreads,
-      labels: environmentLabelsById,
-      projectFiltered: scopedProjectGroup !== null,
-    },
-    m,
-  );
+  const inbox = useWorkInbox({
+    enabled: props.visible && !hasSearchQuery && !props.searchActive && !selectionMode,
+    environmentIds: searchEnvironmentIds,
+    threads: threadListLayout.inboxThreads,
+    labels: environmentLabelsById,
+    projectFiltered: scopedProjectGroup !== null,
+  });
   const hasAnyThreads =
     inbox !== null ||
     props.threads.some((thread) => thread.archivedAt === null) ||
@@ -1015,10 +1004,6 @@ export function HomeScreen(props: HomeScreenProps) {
     />
   );
 
-  const shortcuts =
-    !inbox?.assistant && !hasSearchQuery && !props.searchActive && !selectionMode ? (
-      <SwarmLinks />
-    ) : null;
   if (!hasAnyThreads) {
     return (
       <View className={containerClassName}>
@@ -1038,7 +1023,6 @@ export function HomeScreen(props: HomeScreenProps) {
               }}
             >
               <View className="w-full max-w-[430px]">
-                {shortcuts}
                 <EmptyState
                   title={emptyState.title}
                   detail={emptyState.detail}
@@ -1104,7 +1088,6 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
-      {shortcuts}
       {inbox && (
         <WorkInboxHeader
           inbox={inbox}
@@ -1159,7 +1142,6 @@ export function HomeScreen(props: HomeScreenProps) {
       <View className={containerClassName}>
         <ScreenContent surface="screen">
           <View className="flex-1">
-            {shortcuts}
             <View
               className="flex-1 items-center justify-center px-4"
               style={{ paddingBottom: insets.bottom }}

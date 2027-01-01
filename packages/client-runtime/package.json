@@ -178,7 +178,6 @@
     "./state/attachments": "./src/state/attachments.ts",
     "./state/attachment-uploads": "./src/state/attachmentUploads.ts",
     "./text-paste": "./src/textPaste.ts",
-    "./swarm-desk": "./src/swarmDesk.ts",
     "./webhook-address": "./src/webhookAddress.ts",
     "./queued-run-edit": "./src/queuedRunEdit.ts",
     "./clock": "./src/clock.ts",

@@ -113,22 +113,6 @@ describe("mobile connection storage", () => {
     vi.clearAllMocks();
   });
 
-  it.effect("keeps Swarm links local without a paired environment and allows clearing them", () =>
-    Effect.gen(function* () {
-      mocks.setPreferencesJson(
-        JSON.stringify({ swarmUrl: "https://desk.example/?key=example" }),
-        10,
-      );
-      expect((yield* loadPreferences).swarmUrl).toBeUndefined();
-      const swarmUrl = "https://desk.example/work/";
-      yield* savePreferencesPatch({ swarmUrl });
-      expect(yield* loadPreferences).toEqual({ swarmUrl });
-      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ swarmUrl });
-      yield* savePreferencesPatch({ swarmUrl: "" });
-      expect((yield* loadPreferences).swarmUrl).toBeUndefined();
-    }).pipe(Effect.provide(PreferencesLayer)),
-  );
-
   it.effect(
     "reads stored preferences once at launch and saves a settled toggle with one write",
     () =>

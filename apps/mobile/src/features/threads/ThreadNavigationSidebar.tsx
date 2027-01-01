@@ -12,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
-import { SwarmLinks } from "../home/WorkInboxHeader";
+import { useWorkInbox, WorkInboxHeader } from "../home/WorkInboxHeader";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
@@ -877,7 +877,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     </View>
   );
 
-  const shortcuts = !searching && !searchActive && !selectionMode ? <SwarmLinks /> : null;
+  const inbox = useWorkInbox({
+    enabled: listActive && !searching && !searchActive && !selectionMode,
+    environmentIds: searchEnvironmentIds,
+    threads: threadListLayout.inboxThreads,
+    labels: environmentLabelsById,
+    projectFiltered: selectedProjectScope !== null,
+  });
+  const workHeader = inbox && (
+    <WorkInboxHeader
+      inbox={inbox}
+      onOpenThread={onSelectThread}
+      onOpenAssistant={props.onOpenThread}
+    />
+  );
   const recentSearchesOverlay = (
     <RecentSearchList
       active={searchActive && !searching}
@@ -932,7 +945,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
-                ListHeaderComponent={shortcuts}
+                ListHeaderComponent={workHeader}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -964,8 +977,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           overflow: "hidden",
         }}
       >
-        {shortcuts}
-        {listItems.length === 0 ? (
+        {listItems.length === 0 && !workHeader ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
@@ -998,6 +1010,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={workHeader}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>

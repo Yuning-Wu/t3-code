@@ -24,7 +24,6 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -36,7 +35,6 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -132,56 +130,8 @@ it("keeps the Closure wordmark in the desktop sidebar", async () => {
   await expect.element(mark).toHaveAttribute("src", "/apple-touch-icon.png");
 });
 
-function swarmAddress(stack: DisposableStack) {
-  const key = "closure.swarmUrl";
-  const previous = window.localStorage.getItem(key);
-  stack.defer(() =>
-    previous === null
-      ? window.localStorage.removeItem(key)
-      : window.localStorage.setItem(key, previous),
-  );
-  window.localStorage.removeItem(key);
-  return (value: string) => act(() => writeLocalStorageValue(key, value, "", Schema.String));
-}
-
-it("shows independent Swarm links in an empty sidebar without any T3 environment", async () => {
-  await using _viewport = await useDesktopViewport();
+it("shows only the native work bar and keeps syncing separate from warnings", async () => {
   using stack = new DisposableStack();
-  const save = swarmAddress(stack);
-  vi.mocked(useEnvironmentIdentities).mockReturnValue([]);
-  vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set<EnvironmentId>());
-  vi.mocked(useProjects).mockReturnValue([]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([]);
-  stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
-  stack.defer(() => vi.mocked(useServerConfigEnvironmentIds).mockRestore());
-  stack.defer(() => vi.mocked(useProjects).mockRestore());
-  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
-
-  await using screen = await render(
-    <SidebarProvider>
-      <style>{appCss}</style>
-      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-    </SidebarProvider>,
-  );
-  const tasks = screen.getByRole("link", { name: "Swarm tasks" });
-  const assistant = screen.getByRole("link", { name: "Swarm assistant" });
-  await expect.element(tasks).not.toBeInTheDocument();
-  await save("https://desk.example/work/");
-  for (const link of [tasks, assistant]) {
-    await expect.element(link).toBeVisible();
-    await expect.element(link).toHaveAttribute("target", "_blank");
-    await expect.element(link).toHaveAttribute("rel", "noreferrer");
-  }
-  await expect.element(tasks).toHaveAttribute("href", "https://desk.example/work/");
-  await expect.element(assistant).toHaveAttribute("href", "https://desk.example/work/#assistant");
-  await save("");
-  await expect.element(tasks).not.toBeInTheDocument();
-  await expect.element(assistant).not.toBeInTheDocument();
-});
-
-it("keeps web links off the native work bar but reachable by keyboard while syncing", async () => {
-  using stack = new DisposableStack();
-  await swarmAddress(stack)("https://desk.example/work/");
   const environmentId = EnvironmentId.make("desk");
   const atom = serverEnvironment.workInboxAcross(JSON.stringify([environmentId]));
   const source = {
@@ -212,16 +162,9 @@ it("keeps web links off the native work bar but reachable by keyboard while sync
   await expect
     .element(screen.getByRole("button", { name: "Assistant" }))
     .toHaveAttribute("aria-current", "page");
-  const web = screen.getByRole("button", { name: "Open in browser" });
-  await act(() => web.element().focus());
-  await userEvent.keyboard("{ArrowDown}");
   await expect
-    .element(page.getByRole("menuitem", { name: "Swarm tasks" }))
-    .toHaveAttribute("href", "https://desk.example/work/");
-  await expect
-    .element(page.getByRole("menuitem", { name: "Swarm assistant" }))
-    .toHaveAttribute("href", "https://desk.example/work/#assistant");
-  await userEvent.keyboard("{Escape}");
+    .element(screen.getByRole("button", { name: "Open in browser" }))
+    .not.toBeInTheDocument();
   await screen.getByRole("button", { name: /Tasks/ }).click();
   await expect.element(page.getByRole("status")).toHaveTextContent("Syncing…");
 });

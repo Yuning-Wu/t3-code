@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { normalizeSwarmUrl, swarmCopy } from "@t3tools/client-runtime/swarm-desk";
 import { isClosure, storeUpdateAtom } from "../app-store/storeUpdate";
 import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
 import {
@@ -16,7 +15,6 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigationState } from "@react-navigation/native";
@@ -28,8 +26,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
-import { saveMobilePreferences, swarmUrlAtom } from "../../state/preferences";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
@@ -207,34 +203,8 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
-  const swarmUrl = useAtomValue(swarmUrlAtom);
-  const save = useAtomCommand(saveMobilePreferences);
-  const swarm: SettingsListRow = {
-    id: "swarm",
-    icon: "square.grid.2x2",
-    label: m(swarmCopy.url),
-    terms: [swarmCopy.tasks, swarmCopy.assistant],
-    value: swarmUrl ?? "",
-    disabled: swarmUrl === null,
-    onPress: () =>
-      void Dialog.prompt({
-        title: m(swarmCopy.url),
-        message: m(swarmCopy.hint),
-        initialValue: swarmUrl ?? "",
-        confirmText: gt`Save`,
-        onConfirm: (text) => {
-          const value = normalizeSwarmUrl(text);
-          if (value === null) Dialog.alert(m(swarmCopy.invalid));
-          else void save({ swarmUrl: value });
-        },
-      }),
-  };
   const sections = filterSettingsSections(
-    [
-      { rows: overflowRows },
-      { title: gt`Connections`, rows: [...props.connections, swarm] },
-      ...indexSections,
-    ],
+    [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
     query,
     m,
   );

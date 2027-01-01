@@ -1,10 +1,10 @@
 import {
   focusedWorkGroup,
+  workInboxCopy,
   workTaskPreview,
   type WorkInbox,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { swarmCopy, swarmLinks } from "@t3tools/client-runtime/swarm-desk";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 import { useState } from "react";
@@ -15,7 +15,6 @@ import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ChipRow } from "../../ui/MenuChips.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
@@ -30,59 +29,7 @@ const ICON_BUTTON = {
   justifyContent: "center",
 } as const;
 
-export function WorkInboxHeader({
-  inbox,
-  address,
-}: {
-  readonly inbox: WorkInbox | null;
-  readonly address: string;
-}) {
-  const m = useMessages();
-  const theme = useTheme();
-  const links = swarmLinks(address);
-  if (!inbox && !links.length) return null;
-  return (
-    <View layout={{ alignSelf: "stretch", paddingLeft: 16, paddingRight: 16 }}>
-      {!inbox?.assistant && links.length > 0 ? (
-        <View layout={RAIL} style={{ background: theme.subtle, cornerRadius: 16 }}>
-          {links.map(({ href, label, shortLabel }, index) => (
-            <Pressable
-              key={href}
-              onPress={() => openUrl(href)}
-              accessibilityTitle={m(label)}
-              layout={{ ...ACTION, flex: 1, justifyContent: "center" }}
-            >
-              <Icon
-                name={index === 0 ? "square.3.layers.3d" : "bubble.left"}
-                size={17}
-                color={theme.primaryText}
-              />
-              <Text
-                fontSize={15}
-                fontWeight="medium"
-                numberOfLines={1}
-                color={theme.foreground}
-                layout={{ flexShrink: 1 }}
-              >
-                {m(shortLabel)}
-              </Text>
-              <Icon name="arrow.up.right" size={13} color={theme.muted} />
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-      {inbox ? <NativeInbox inbox={inbox} links={links} /> : null}
-    </View>
-  );
-}
-
-function NativeInbox({
-  inbox,
-  links,
-}: {
-  readonly inbox: WorkInbox;
-  readonly links: ReturnType<typeof swarmLinks>;
-}) {
+export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
   const theme = useTheme();
   const m = useMessages();
   const [opening, setOpening] = useState(false);
@@ -107,7 +54,7 @@ function NativeInbox({
     else setFailed(true);
   };
   return (
-    <>
+    <View layout={{ alignSelf: "stretch", paddingLeft: 16, paddingRight: 16 }}>
       <View
         layout={assistant ? RAIL : ACTION}
         style={assistant ? { background: theme.subtle, cornerRadius: 16 } : undefined}
@@ -126,7 +73,7 @@ function NativeInbox({
             numberOfLines={1}
             layout={{ flexShrink: 1 }}
           >
-            {assistant ? m(swarmCopy.tasksShort) : inbox.title}
+            {assistant ? m(workInboxCopy.tasksShort) : inbox.title}
           </Text>
           {inbox.items.length > 0 ? (
             <Text fontSize={14} fontWeight="medium" color={theme.warningForeground}>
@@ -142,7 +89,7 @@ function NativeInbox({
           <Pressable
             disabled={opening}
             onPress={() => void openAssistant()}
-            layout={{ ...ACTION, maxWidth: "42%", paddingRight: links.length ? 0 : 12 }}
+            layout={{ ...ACTION, maxWidth: "42%", paddingRight: 12 }}
           >
             <Icon name="bubble.left" size={16} color={theme.primaryText} />
             <Text
@@ -152,28 +99,9 @@ function NativeInbox({
               color={opening ? theme.muted : theme.foreground}
               layout={{ flexShrink: 1 }}
             >
-              {opening ? "…" : m(swarmCopy.assistantShort)}
+              {opening ? "…" : m(workInboxCopy.assistantShort)}
             </Text>
           </Pressable>
-        ) : null}
-        {assistant && links.length > 0 ? (
-          <View layout={ICON_BUTTON}>
-            <Icon name="globe" size={17} color={theme.muted} />
-            <MenuOverlay
-              accessibilityTitle={m(swarmCopy.web)}
-              items={links.map(({ href, label }) => ({
-                id: href,
-                title: m(label),
-                group: "",
-                on: false,
-                systemImage: "arrow.up.right",
-              }))}
-              onSelect={(id) => {
-                const link = links.find(({ href }) => href === id);
-                if (link) openUrl(link.href);
-              }}
-            />
-          </View>
         ) : null}
       </View>
       {assistant && failed ? (
@@ -182,7 +110,7 @@ function NativeInbox({
         </Text>
       ) : null}
       <InboxGroups inbox={inbox} expanded={expanded} />
-    </>
+    </View>
   );
 }
 
