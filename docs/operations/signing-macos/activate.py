@@ -33,8 +33,8 @@ def executable(app):
     require(info.resolve(strict=True) == info, "应用路径包含链接，已停止。")
     meta = plistlib.loads(info.read_bytes())
     name = meta.get("CFBundleExecutable")
-    require(meta.get("CFBundleIdentifier") == BUNDLE and name in ("Yo Workbench", "T3 Code"),
-            "不是预期的个人版 T3 Code。")
+    require(meta.get("CFBundleIdentifier") == BUNDLE and name in ("Yo Workbench", "T3 Code", "Closure"),
+            "不是预期的 Closure 个人版或兼容旧版本。")
     exe = contents / "MacOS" / name
     require(exe.resolve(strict=True) == exe and exe.is_file() and os.access(exe, os.X_OK),
             "主程序不存在或路径异常。")
@@ -42,7 +42,7 @@ def executable(app):
 
 
 def running():
-    # Includes the embedded server, Electron helpers and either executable name.
+    # Includes the embedded server, Electron helpers and legacy executable names.
     prefix = str(APP / "Contents") + "/"
     processes = sp.check_output(["/bin/ps", "-axww", "-o", "comm="], text=True, timeout=10)
     require(processes.strip(), "无法确认运行状态。")
@@ -50,7 +50,7 @@ def running():
 
 
 def require_closed():
-    require(not running(), "T3 或其后端仍在运行。请保留当前会话，空闲并正常退出后再安装。")
+    require(not running(), "应用或其后端仍在运行。请保留当前会话，空闲并正常退出后再安装。")
 
 
 def verify(app, rule=None, strict=True):
@@ -181,7 +181,7 @@ def install(key, rule):
         except BaseException:
             swap(APP / "Contents", contents)
             raise
-    print("安装通过。请正常打开 T3 Code；未改动任何会话数据。")
+    print("安装通过。请正常打开应用；未改动任何会话数据。")
 
 
 def main():

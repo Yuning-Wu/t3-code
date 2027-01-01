@@ -21,12 +21,12 @@ class Activation(unittest.TestCase):
         a.STATE.mkdir()
         self.contents = a.APP / "Contents"
         (self.contents / "MacOS").mkdir(parents=True)
-        self.binary("Yo Workbench")
+        self.binary("Closure")
         self.asset = self.contents / "resource"
         self.asset.write_text("old")
 
-    def binary(self, name):
-        data = {"CFBundleExecutable": name, "CFBundleIdentifier": a.BUNDLE}
+    def binary(self, name, bundle=a.BUNDLE):
+        data = {"CFBundleExecutable": name, "CFBundleIdentifier": bundle}
         (self.contents / "Info.plist").write_bytes(plistlib.dumps(data))
         if "/" not in name:
             exe = self.contents / "MacOS" / name
@@ -34,7 +34,13 @@ class Activation(unittest.TestCase):
             exe.chmod(0o700)
 
     def test_names_and_unsafe_paths(self):
-        for name in ("Yo Workbench", "T3 Code"):
+        self.binary("Closure", bundle="com.t3tools.t3code")
+        with self.assertRaises(ValueError):
+            a.executable(a.APP)
+        self.binary("Other")
+        with self.assertRaises(ValueError):
+            a.executable(a.APP)
+        for name in ("Yo Workbench", "T3 Code", "Closure"):
             self.binary(name)
             self.assertEqual(a.executable(a.APP).name, name)
         exe = a.executable(a.APP)
@@ -47,7 +53,7 @@ class Activation(unittest.TestCase):
             a.executable(a.APP)
 
     def test_any_running_component_blocks_install(self):
-        for rel in ("MacOS/Yo Workbench", "MacOS/T3 Code", "Frameworks/Helper"):
+        for rel in ("MacOS/Yo Workbench", "MacOS/T3 Code", "MacOS/Closure", "Frameworks/Helper"):
             with patch.object(a.sp, "check_output", return_value=str(self.contents / rel) + "\n"):
                 with self.assertRaisesRegex(ValueError, "仍在运行"):
                     a.install("unused", "unused")
