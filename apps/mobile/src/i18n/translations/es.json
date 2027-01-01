@@ -5965,6 +5965,8 @@
   "607d719bf7cd6933": ["Activar ", ["environment"]],
   "a35685d9ad9de747": "Cargando entornos en la nube vinculados.",
   "91ca3ba7b2f9d6b6": "No hay más entornos en la nube vinculados.",
+  "fc32ed64845b46a4": ["No se pudo confirmar el resultado en ", ["environment"]],
+  "d53c8ef862a7e923": "Comprueba en Configuración → Compartir y acceso si la solicitud sigue pendiente.",
   "30da3cd3e5597bc9": "Qué probar",
   "561f8e3097bf9636": ["Contraer los detalles de ", ["environment"]],
   "e3bd74271920fc48": ["Expandir los detalles de ", ["environment"]],

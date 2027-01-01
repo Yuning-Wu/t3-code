@@ -56,6 +56,27 @@ describe("createApprovalPromptQueue", () => {
     expect(shown).toEqual(["a", "a", "b"]);
   });
 
+  it("skips resolved requests, leaves other hosts queued and allows manual review after dismissal", () => {
+    const shown: string[] = [];
+    const answers: Array<(outcome: "done") => void> = [];
+    const queue = createApprovalPromptQueue<{ pairingLinkId: string; host: string }>(
+      (entry, answer) => {
+        shown.push(entry.pairingLinkId);
+        answers.push(answer);
+      },
+    );
+    const first = { pairingLinkId: "first", host: "a" };
+    const other = { pairingLinkId: "next", host: "b" };
+    queue.offer([first, { pairingLinkId: "stale", host: "a" }, other]);
+    queue.drop((item) => item.host === "a" && item.pairingLinkId !== "first");
+    answers[0]!("done");
+    queue.offer([first]);
+    answers[1]!("done");
+    expect(shown).toEqual(["first", "next"]);
+    queue.open(first);
+    expect(shown).toEqual(["first", "next", "first"]);
+  });
+
   it("opens a request again on demand, and never beside the prompt on screen", () => {
     const shown: string[] = [];
     const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];

@@ -5489,6 +5489,8 @@
   "607d719bf7cd6933": ["Enable ", ["environment"]],
   "a35685d9ad9de747": "Loading linked cloud environments.",
   "91ca3ba7b2f9d6b6": "No additional linked cloud environments.",
+  "fc32ed64845b46a4": ["Could not confirm the result on ", ["environment"]],
+  "d53c8ef862a7e923": "Check Settings → Sharing & access to see whether the request is still pending.",
   "30da3cd3e5597bc9": "What to try",
   "561f8e3097bf9636": ["Collapse details for ", ["environment"]],
   "e3bd74271920fc48": ["Expand details for ", ["environment"]],

@@ -1,4 +1,5 @@
 import { useMessages, getMessages, msg, plural, part, type M } from "gt-react-native";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
 import {
   mergeUnseenConnectDevices,
@@ -250,41 +251,44 @@ const watchedEnvironments = new Set<EnvironmentId>();
 // One queue for every host: a second Android alert would replace an unanswered first one.
 const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt, answer) => {
   const m = prompt.resolve;
-  const respond = (action: () => Promise<ApprovalAnswer>, failure: string) => () =>
+  const pending = (): boolean =>
+    approvalPrompts.known.has(prompt.pairingLinkId) &&
+    prompt.expiresAtMs > toServerClock(prompt.environmentId, Date.now());
+  const done = () => answer("done");
+  if (!pending()) return done();
+  const respond = (action: () => Promise<ApprovalAnswer>) => () => {
+    if (!pending()) return done();
     void action().then((outcome) => {
-      // A host that went away or lost access cannot be retried; let the next prompt show.
-      if (outcome === "done" || !watchedEnvironments.has(prompt.environmentId)) {
-        return answer("done");
-      }
-      if (outcome === "gone") {
-        return Dialog.alert(
-          m(msg("Request no longer waiting")),
-          m(msg("It expired or was answered elsewhere.")),
-          [{ text: m(msg("OK")), onPress: () => answer("done") }],
-          { onDismiss: () => answer("done") },
-        );
-      }
-      const retryIfWatched = () =>
-        answer(watchedEnvironments.has(prompt.environmentId) ? "retry" : "done");
+      if (outcome === "done" || !pending()) return done();
+      // A lost response may follow a successful mutation. Refresh, never resubmit.
+      appAtomRegistry.refresh(
+        authEnvironment.accessChanges({ environmentId: prompt.environmentId, input: null }),
+      );
       Dialog.alert(
-        failure,
-        m(msg("The request is still waiting. Try again.")),
-        [{ text: m(msg("OK")), onPress: retryIfWatched }],
-        // Another dialog took the screen; offer the request again on the next update.
-        { onDismiss: () => answer("later") },
+        outcome === "gone"
+          ? m(msg("Request no longer waiting"))
+          : m(msg`Could not confirm the result on ${{ environment: prompt.environmentLabel }}`),
+        outcome === "gone"
+          ? m(msg("It expired or was answered elsewhere."))
+          : m(
+              msg("Check Settings → Sharing & access to see whether the request is still pending."),
+            ),
+        [{ text: m(msg("OK")), onPress: done }],
+        { cancelable: true, onDismiss: done },
       );
     });
+  };
   Dialog.alert(
     prompt.title,
     prompt.message,
     [
       {
         text: m(msg("Deny")),
-        onPress: respond(prompt.deny, m(msg("Could not deny the device"))),
+        onPress: respond(prompt.deny),
       },
       {
         text: m(msg("Approve")),
-        onPress: respond(prompt.approve, m(msg("Could not approve the device"))),
+        onPress: respond(prompt.approve),
       },
     ],
     // Another dialog took the screen; offer the request again on the next update.
@@ -352,6 +356,13 @@ function EnvironmentApprovalWatcher(props: {
     access.data?.type === "snapshot" ? access.data.payload.pairingLinks : undefined;
 
   const offerPrompts = useEffectEvent((links: ReadonlyArray<AuthPairingLink>) => {
+    const pending = new Set(
+      links.filter((link) => link.connectDeviceRequest).map((link) => link.id),
+    );
+    approvalPrompts.drop(
+      (prompt) =>
+        prompt.environmentId === props.environmentId && !pending.has(prompt.pairingLinkId),
+    );
     const prompts = connectDeviceApprovalPrompts(
       {
         environmentLabel: props.environmentLabel,

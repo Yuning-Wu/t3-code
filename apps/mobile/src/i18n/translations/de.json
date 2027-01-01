@@ -6107,6 +6107,8 @@
   "607d719bf7cd6933": [["environment"], " aktivieren"],
   "a35685d9ad9de747": "Verknüpfte Cloud-Umgebungen werden geladen.",
   "91ca3ba7b2f9d6b6": "Keine weiteren verknüpften Cloud-Umgebungen.",
+  "fc32ed64845b46a4": ["Ergebnis auf ", ["environment"], " konnte nicht bestätigt werden"],
+  "d53c8ef862a7e923": "Prüfe unter Einstellungen → Freigabe & Zugriff, ob die Anfrage noch offen ist.",
   "30da3cd3e5597bc9": "Was du versuchen kannst",
   "561f8e3097bf9636": ["Details für ", ["environment"], " einklappen"],
   "e3bd74271920fc48": ["Details für ", ["environment"], " ausklappen"],

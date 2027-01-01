@@ -5741,6 +5741,8 @@
   "607d719bf7cd6933": ["Aktivera ", ["environment"]],
   "a35685d9ad9de747": "Läser in länkade molnmiljöer.",
   "91ca3ba7b2f9d6b6": "Inga ytterligare länkade molnmiljöer.",
+  "fc32ed64845b46a4": ["Det gick inte att bekräfta resultatet på ", ["environment"]],
+  "d53c8ef862a7e923": "Kontrollera under Inställningar → Delning och åtkomst om förfrågan fortfarande väntar.",
   "30da3cd3e5597bc9": "Vad du kan prova",
   "561f8e3097bf9636": ["Fäll ihop detaljer för ", ["environment"]],
   "e3bd74271920fc48": ["Fäll ut detaljer för ", ["environment"]],

@@ -3,6 +3,8 @@ import { type M, mSource, msg } from "gt-react-native";
 
 export interface ConnectDeviceApprovalPrompt {
   readonly pairingLinkId: string;
+  readonly environmentLabel: string;
+  readonly expiresAtMs: number;
   readonly title: string;
   readonly message: string;
 }
@@ -35,6 +37,8 @@ export function connectDeviceApprovalPrompts(
     )
     .map(({ link, verificationCode, client: device }) => ({
       pairingLinkId: link.id,
+      environmentLabel: input.environmentLabel,
+      expiresAtMs: link.expiresAt.epochMilliseconds,
       title: m(msg("Approve this device?")),
       message: m(
         msg`${{ device: describeConnectDevice(device, m) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,

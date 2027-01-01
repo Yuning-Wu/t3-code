@@ -5993,6 +5993,8 @@
   "607d719bf7cd6933": ["Activer ", ["environment"]],
   "a35685d9ad9de747": "Chargement des environnements cloud associés.",
   "91ca3ba7b2f9d6b6": "Aucun autre environnement cloud associé.",
+  "fc32ed64845b46a4": ["Impossible de confirmer le résultat sur ", ["environment"]],
+  "d53c8ef862a7e923": "Vérifiez dans Paramètres → Partage et accès si la demande est toujours en attente.",
   "30da3cd3e5597bc9": "À essayer",
   "561f8e3097bf9636": ["Réduire les détails de ", ["environment"]],
   "e3bd74271920fc48": ["Développer les détails de ", ["environment"]],
