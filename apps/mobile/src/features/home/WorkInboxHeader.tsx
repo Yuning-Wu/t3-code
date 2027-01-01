@@ -1,13 +1,43 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { WorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
+import { swarmLinks } from "@t3tools/client-runtime/swarm-desk";
+import { useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { swarmUrlAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { OpenThread } from "./HostPressurePill";
+
+export function SwarmLinks() {
+  const m = useMessages();
+  const links = swarmLinks(useAtomValue(swarmUrlAtom));
+  if (!links.length) return null;
+  return (
+    <View className="flex-row items-center justify-between gap-2 px-5">
+      {links.map(({ href, label }) => (
+        <Pressable
+          key={href}
+          accessibilityRole="link"
+          className="min-h-11 shrink flex-row items-center gap-1 active:opacity-60"
+          onPress={() => void tryOpenExternalUrl(href)}
+        >
+          <Text className="shrink font-t3-medium text-sm text-foreground">{m(label)}</Text>
+          <SymbolView
+            name="arrow.up.right"
+            size={13}
+            tintColorClassName="accent-foreground-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
 
 export function WorkInboxHeader({
   inbox,

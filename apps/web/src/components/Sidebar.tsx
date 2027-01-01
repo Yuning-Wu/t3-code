@@ -279,7 +279,7 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
-import { WorkInboxButton } from "./sidebar/WorkInboxButton";
+import { SwarmLinks, WorkInboxButton } from "./sidebar/WorkInboxButton";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -3876,6 +3876,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            {showThreadList && <SwarmLinks />}
             {showThreadList && (
               <WorkInboxButton
                 activeThread={routeThreadRef}

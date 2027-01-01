@@ -1,4 +1,5 @@
 import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
+import { normalizeSwarmUrl, swarmCopy } from "@t3tools/client-runtime/swarm-desk";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -11,6 +12,7 @@ import {
   DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
   useResizeImageAttachments,
 } from "../../hooks/useResizeImageAttachments";
+import { useSwarmDesk } from "../../hooks/useSwarmDesk";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -885,6 +887,7 @@ function AutoSettleDaysInput({
 }
 
 export function GeneralSettingsPanel() {
+  const [swarmUrl, setSwarmUrl] = useSwarmDesk();
   const subsection = useSettingsSubsection();
   const gt = useGT();
   const m = useMessages();
@@ -956,6 +959,30 @@ export function GeneralSettingsPanel() {
 
       <SettingsSection {...subsection("sidebar")}>
         <SidebarNavigationSettings />
+        <SettingsRow
+          {...setting("swarm-url")}
+          description={m(swarmCopy.hint)}
+          control={
+            <DraftInput
+              value={swarmUrl}
+              type="url"
+              className="w-full sm:w-72"
+              aria-label={m(swarmCopy.url)}
+              autoComplete="off"
+              spellCheck={false}
+              onCommit={(text) => {
+                const value = normalizeSwarmUrl(text);
+                if (value === null) {
+                  toastManager.add(
+                    stackedThreadToast({ type: "error", title: m(swarmCopy.invalid) }),
+                  );
+                  return;
+                }
+                setSwarmUrl(value);
+              }}
+            />
+          }
+        />
         <SettingsRow
           {...setting("project-grouping")}
           description={<T>Combine matching repositories across environments.</T>}

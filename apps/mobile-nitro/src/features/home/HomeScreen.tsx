@@ -2,7 +2,7 @@ import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
 import { buildWorkInbox, type WorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
 import { serverEnvironment } from "../../state/server.ts";
-import { WorkInboxHeader } from "./WorkInboxHeader.tsx";
+import { SwarmLinks, WorkInboxHeader } from "./WorkInboxHeader.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type {
@@ -225,6 +225,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
   shelfGap: null;
+  swarm: string;
   inbox: WorkInbox;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
@@ -281,6 +282,7 @@ const SHELF_PREFERENCE = {
 
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
+  swarm: ({ item }) => <SwarmLinks address={item.data} />,
   inbox: ({ item }) => <WorkInboxHeader inbox={item.data} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
@@ -372,6 +374,7 @@ function measureChatRows(
   }
   const renderers: ListRenderers<Rows> = {
     ...chatRenderers,
+    swarm: measured("swarm"),
     inbox: measured("inbox"),
     chips: measured("chips"),
     group: measured("group"),
@@ -408,6 +411,7 @@ function threadRowCellType(
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
+  swarm: (left, right) => left.data === right.data,
   inbox: (left, right) => left.data === right.data,
   chips: (left, right) => left.key === right.key,
   group: (left, right) =>
@@ -1519,6 +1523,7 @@ function ChatsContent() {
       ),
     [inboxSources, layout.inboxThreads, labelByEnvironmentId, projectRefs, m],
   );
+  const swarmAddress = !searching && !searchOpen && !selectionMode ? preferences.swarmUrl : "";
   const hasAnyThreads =
     workInbox !== null ||
     threads.some((thread) => thread.archivedAt === null) ||
@@ -1557,6 +1562,7 @@ function ChatsContent() {
           ]
         : [];
     const listRows: ListItem<Rows>[] = [];
+    if (swarmAddress) listRows.push({ type: "swarm", key: "swarm", data: swarmAddress });
     if (workInbox) listRows.push({ type: "inbox", key: "work-inbox", data: workInbox });
     let includesThread = false;
     for (const entry of items) {
@@ -1712,6 +1718,7 @@ function ChatsContent() {
   }, [
     focused,
     hasAnyThreads,
+    swarmAddress,
     workInbox,
     environmentCount,
     rowChipsKey,
@@ -1940,6 +1947,7 @@ function ChatsContent() {
         chatsList
       ) : (
         <HomeEmptyState
+          header={<SwarmLinks address={swarmAddress} />}
           title={emptyState.title}
           detail={emptyState.detail}
           loading={emptyState.loading}

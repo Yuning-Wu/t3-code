@@ -1,3 +1,4 @@
+import { normalizeSwarmUrl, swarmCopy } from "@t3tools/client-runtime/swarm-desk";
 import { useAtomValue } from "@effect/atom-react";
 import {
   hiddenSettingsVisible,
@@ -37,7 +38,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { dismissKeyboard } from "../../ui/uikit.ts";
+import { alert, dismissKeyboard, prompt } from "../../ui/uikit.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
@@ -199,6 +200,7 @@ const OVERFLOW_ROUTE: Readonly<
 
 /** apps/mobile's settings list, in its groups. Terms mirror its settings search keywords. */
 function settingsSections(input: {
+  readonly swarmUrl: string;
   readonly overflowTabs: ReadonlyArray<NavigationTab>;
   readonly environmentCount: number;
   readonly accountLabel: string;
@@ -276,6 +278,25 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`stop sharing`,
           ],
           open: openPage("Access"),
+        },
+        {
+          id: "swarm",
+          icon: "square.grid.2x2",
+          title: m(swarmCopy.url),
+          detail: input.swarmUrl,
+          terms: [swarmCopy.tasks, swarmCopy.assistant],
+          open: async () => {
+            const text = await prompt({
+              title: m(swarmCopy.url),
+              message: m(swarmCopy.hint),
+              initialValue: input.swarmUrl,
+              confirmText: m(msg("Save")),
+            });
+            if (text === undefined) return;
+            const value = normalizeSwarmUrl(text);
+            if (value === null) alert(m(swarmCopy.invalid), "");
+            else void savePreferences({ swarmUrl: value });
+          },
         },
         {
           id: "notifications",
@@ -732,6 +753,7 @@ export function SettingsScreen() {
   const allSections = useMemo(
     () =>
       settingsSections({
+        swarmUrl: preferences.swarmUrl,
         overflowTabs,
         environmentCount,
         accountLabel,
@@ -742,6 +764,7 @@ export function SettingsScreen() {
         m,
       }),
     [
+      preferences.swarmUrl,
       overflowTabs,
       environmentCount,
       accountLabel,

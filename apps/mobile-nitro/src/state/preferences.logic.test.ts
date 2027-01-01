@@ -27,6 +27,7 @@ describe("decodePreferences", () => {
       decodePreferences(
         JSON.stringify({
           theme: "dark",
+          swarmUrl: "https://desk.example/?key=example",
           followUpBehavior: "later",
           projectGroupingMode: "separate",
           toolCallVisibility: "zen",
@@ -135,6 +136,7 @@ describe("decodePreferences", () => {
         keep: [],
       },
       threadRowLayoutSetAt: "2026-11-30T10:00:00.000Z",
+      swarmUrl: "https://desk.example/work/",
       connectionTracesEnabled: false,
       threadListWorkingShelfExpanded: true,
       threadListCollapsedProjectFolders: ["repo:github.com/t3/code"],

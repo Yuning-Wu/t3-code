@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { swarmLinks } from "@t3tools/client-runtime/swarm-desk";
 import { useState } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -14,6 +15,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 
+import { useSwarmDesk } from "~/hooks/useSwarmDesk";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
@@ -29,6 +31,29 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "../ui/dialog";
+
+export function SwarmLinks() {
+  const m = useMessages();
+  const [address] = useSwarmDesk();
+  const links = swarmLinks(address);
+  if (!links.length) return null;
+  return (
+    <div className="mt-1 flex items-center justify-between px-2">
+      {links.map(({ href, label }) => (
+        <Button
+          key={href}
+          variant="ghost"
+          size="sm-touch"
+          className="min-w-0"
+          render={<a href={href} target="_blank" rel="noreferrer" />}
+        >
+          <span className="truncate">{m(label)}</span>
+          <ArrowUpRightIcon aria-hidden className="text-muted-foreground" />
+        </Button>
+      ))}
+    </div>
+  );
+}
 
 export function WorkInboxButton(props: {
   readonly activeThread: ScopedThreadRef | null;

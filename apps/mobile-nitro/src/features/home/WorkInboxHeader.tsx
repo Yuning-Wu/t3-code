@@ -1,14 +1,60 @@
+import { swarmLinks } from "@t3tools/client-runtime/swarm-desk";
 import type { WorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
+import { useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
+
+export function SwarmLinks({ address }: { readonly address: string }) {
+  const m = useMessages();
+  const theme = useTheme();
+  const links = swarmLinks(address);
+  if (!links.length) return null;
+  return (
+    <View
+      layout={{
+        alignSelf: "stretch",
+        paddingLeft: 20,
+        paddingRight: 20,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+      }}
+    >
+      {links.map(({ href, label }) => (
+        <Pressable
+          key={href}
+          onPress={() => openUrl(href)}
+          layout={{
+            flexShrink: 1,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            minHeight: 44,
+          }}
+        >
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.foreground}
+            layout={{ flexShrink: 1 }}
+          >
+            {m(label)}
+          </Text>
+          <Icon name="arrow.up.right" size={13} color={theme.muted} />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
 
 export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
   const theme = useTheme();

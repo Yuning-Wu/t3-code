@@ -1,3 +1,4 @@
+import { swarmCopy } from "@t3tools/client-runtime/swarm-desk";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -522,6 +523,12 @@ const SETTINGS_ROWS = [
     title: msg("Shared panel width"),
     to: "/settings/appearance",
     searchTerms: [msg("right side panel diff changes browser resize size every all threads")],
+  },
+  {
+    id: "swarm-url",
+    title: swarmCopy.url,
+    to: "/settings/general",
+    searchTerms: [swarmCopy.tasks, swarmCopy.assistant],
   },
   {
     id: "project-grouping",
@@ -1851,6 +1858,7 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Sidebar"),
     rows: [
       "navigation-entries",
+      "swarm-url",
       "project-grouping",
       "project-order",
       "working-shelf",

@@ -11,7 +11,7 @@ import {
 import { useGT, useMessages } from "gt-react-native";
 import { buildWorkInbox } from "@t3tools/client-runtime/state/thread-inbox";
 import { serverEnvironment } from "../../state/server";
-import { WorkInboxHeader } from "./WorkInboxHeader";
+import { SwarmLinks, WorkInboxHeader } from "./WorkInboxHeader";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
@@ -1017,6 +1017,8 @@ export function HomeScreen(props: HomeScreenProps) {
     />
   );
 
+  const shortcuts =
+    !hasSearchQuery && !props.searchActive && !selectionMode ? <SwarmLinks /> : null;
   if (!hasAnyThreads) {
     return (
       <View className={containerClassName}>
@@ -1036,6 +1038,7 @@ export function HomeScreen(props: HomeScreenProps) {
               }}
             >
               <View className="w-full max-w-[430px]">
+                {shortcuts}
                 <EmptyState
                   title={emptyState.title}
                   detail={emptyState.detail}
@@ -1101,6 +1104,7 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
+      {shortcuts}
       {inbox && (
         <WorkInboxHeader
           inbox={inbox}
@@ -1155,6 +1159,7 @@ export function HomeScreen(props: HomeScreenProps) {
       <View className={containerClassName}>
         <ScreenContent surface="screen">
           <View className="flex-1">
+            {shortcuts}
             <View
               className="flex-1 items-center justify-center px-4"
               style={{ paddingBottom: insets.bottom }}
