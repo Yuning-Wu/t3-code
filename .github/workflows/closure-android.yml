@@ -1,0 +1,104 @@
+name: Closure Android
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: closure-android
+  cancel-in-progress: false
+
+env:
+  CLOSURE_ANDROID_VERSION: 0.1.${{ github.run_number }}
+  CLOSURE_ANDROID_VERSION_CODE: ${{ github.run_number }}
+
+jobs:
+  build:
+    if: github.repository == 'Yuning-Wu/t3-code' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      APP_VARIANT: closure
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_NO_DOTENV: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: ./.github/actions/drop-checkout-credentials
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build the standalone arm64 client without signing credentials
+        shell: bash
+        run: |
+          CLOSURE_STAGING=1 node scripts/closure-brand.ts mobile
+          cd apps/mobile
+          vp exec expo prebuild --platform android --no-install
+          cd android
+          # Expo's template signs release builds with its debug key. Produce only an unsigned APK.
+          printf '\nandroid.buildTypes.release.signingConfig = null\n' >> app/build.gradle
+          install -Dm644 ../../../LICENSE app/src/main/assets/closure-license.txt
+          ./gradlew --no-daemon --max-workers=2 :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$GITHUB_WORKSPACE/unsigned.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: closure-unsigned
+          path: unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  draft:
+    needs: build
+    if: github.repository == 'Yuning-Wu/t3-code' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # No checkout, Gradle, project code or dependency scripts on the signing runner.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: closure-unsigned
+      - name: Verify identity and bundled notices
+        shell: bash
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/aapt2" dump badging unsigned.apk > "$RUNNER_TEMP/badging"
+          grep -F "package: name='com.yuningwu.closure' versionCode='$CLOSURE_ANDROID_VERSION_CODE' versionName='$CLOSURE_ANDROID_VERSION'" "$RUNNER_TEMP/badging"
+          grep -Fx "application-label:'Closure'" "$RUNNER_TEMP/badging"
+          unzip -p unsigned.apk assets/closure-license.txt > LICENSE
+          grep -F 'Copyright (c) 2026 T3 Tools Inc.' LICENSE
+          echo "APK=Closure-$CLOSURE_ANDROID_VERSION-arm64.apk" >> "$GITHUB_ENV"
+      - name: Sign and verify the APK
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.CLOSURE_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.CLOSURE_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.CLOSURE_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.CLOSURE_ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          : "${KEYSTORE:?Missing Android signing key}" "${STORE_PASSWORD:?Missing store password}" "${KEY_ALIAS:?Missing key alias}" "${KEY_PASSWORD:?Missing key password}"
+          keystore="$(mktemp)"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$keystore"
+          unset KEYSTORE
+          apksigner sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$APK" unsigned.apk
+          apksigner verify --verbose "$APK"
+          sha256sum "$APK" > "$APK.sha256"
+      - name: Create a draft only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "closure-android-v$CLOSURE_ANDROID_VERSION" "$APK" "$APK.sha256" LICENSE \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Closure Android $CLOSURE_ANDROID_VERSION" \
+            --notes "Unofficial fork of T3 Code. Not affiliated with, endorsed by or maintained by T3 Tools, Inc. Android arm64 only. Direct pairing; no official updates or push services. MIT license attached. Source: $GITHUB_SHA."

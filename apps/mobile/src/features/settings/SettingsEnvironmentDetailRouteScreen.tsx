@@ -57,6 +57,7 @@ import {
 import { EnvironmentHeader } from "./EnvironmentHeader";
 import { EnvironmentIconPicker } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
+import { isClosure } from "../app-store/storeUpdate";
 import { useEnvironmentUpdate } from "./useEnvironmentUpdate";
 
 /** One saved environment: the machine on top, then only what belongs to it. */
@@ -172,7 +173,7 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
 
   const canReadLinks = useEnvironmentScope(environmentId, AuthAccessReadScope);
   const offersLinks = canReadLinks && offersLinkedEnvironments(serverConfig);
-  const { offer } = update;
+  const offer = isClosure ? null : update.offer;
   const pressOffer = () => {
     if (offer === null) return;
     const { targetVersion, problem } = offer;

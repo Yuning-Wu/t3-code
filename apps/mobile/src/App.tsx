@@ -76,7 +76,6 @@ import {
 } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
-import { useControlTheme } from "./components/ui/useControlTheme";
 import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
 import {
   consumeInitialAppURL,
@@ -335,7 +334,6 @@ function ConnectLaunch() {
   );
   const pending = !isSignedIn && (empty === undefined || (empty && !isLoaded));
   const decided = useRef(false);
-  const { colorScheme } = useControlTheme();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Choose the first route once, even when account restoration outlasts the native splash.
   useLayoutEffect(() => {
@@ -349,7 +347,7 @@ function ConnectLaunch() {
       holdLaunchSplashForWelcome();
       // Welcome opens over the splash, so its first frame must already hold the decoded artwork.
       void Promise.race([
-        preloadWelcomeArt(colorScheme).catch(() => {}),
+        preloadWelcomeArt().catch(() => {}),
         new Promise((resolve) => setTimeout(resolve, WELCOME_PRELOAD_MS)),
       ]).then(() => {
         const current = rootNavigationRef.getRootState()?.routes;
@@ -358,7 +356,7 @@ function ConnectLaunch() {
         }
       });
     });
-  }, [colorScheme, pending, empty, isSignedIn]);
+  }, [pending, empty, isSignedIn]);
 
   return <SplashScreenCoordinator welcomePending={pending} />;
 }

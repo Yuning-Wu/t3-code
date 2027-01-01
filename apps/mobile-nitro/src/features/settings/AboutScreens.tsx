@@ -46,13 +46,14 @@ export function AboutScreen() {
       <GroupedSection
         title={m(msg({ context: "settings section about this mobile app" })`App`)}
         footer={
-          isAndroid
+          "Unofficial fork of T3 Code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc. " +
+          (isAndroid
             ? m(
-                msg`${{ product: "T3 Code" }} for Android, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
+                msg`${{ product: "Closure" }} for Android, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
               )
             : m(
-                msg`${{ product: "T3 Code" }} for iOS, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
-              )
+                msg`${{ product: "Closure" }} for iOS, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
+              ))
         }
       >
         <GroupedRow

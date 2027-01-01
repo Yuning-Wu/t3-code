@@ -270,12 +270,13 @@ private fun saveToMediaLibrary(context: Context, source: Uri, mimeType: String, 
   val video = mimeType.startsWith("video/")
   val kind = if (video) "video" else "image"
   val resolver = context.contentResolver
+  val album = context.applicationInfo.loadLabel(context.packageManager)
   val values = ContentValues().apply {
     put(MediaStore.MediaColumns.DISPLAY_NAME, name)
     put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
     put(
       MediaStore.MediaColumns.RELATIVE_PATH,
-      "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/T3 Code"
+      "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/$album"
     )
     put(MediaStore.MediaColumns.IS_PENDING, 1)
   }

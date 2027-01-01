@@ -108,6 +108,33 @@ function setup(
 }
 
 describe("SidebarUpdatePill update everything", () => {
+  it("restarts only the already deployed thin client even when other machines have provider updates", async () => {
+    const commit = "a".repeat(40);
+    const restartPersonalUpdate = vi.fn(async () => true);
+    const installUpdate = vi.fn();
+    using _bridge = stubGlobal("desktopBridge", { restartPersonalUpdate, installUpdate });
+    setup(
+      {
+        ...nightlyUpdate([]),
+        enabled: false,
+        status: "disabled",
+        availableVersion: null,
+        personalUpdateCommit: commit,
+      },
+      { hasUpdates: true },
+    );
+    await using screen = await render(<SidebarUpdatePill />);
+    await expect.element(screen.getByRole("button", { name: "Update everything" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Restart to update" }));
+    expect(restartPersonalUpdate).not.toHaveBeenCalled();
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Restart to update" }),
+    );
+    expect(restartPersonalUpdate).toHaveBeenCalledWith(commit);
+    expect(installUpdate).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
   it("checks this app too when it has no update on offer", async () => {
     const upToDate: DesktopUpdateState = {
       ...nightlyUpdate([]),

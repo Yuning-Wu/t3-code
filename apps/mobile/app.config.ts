@@ -3,7 +3,7 @@ import type { ExpoConfig } from "expo/config";
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
-type AppVariant = "development" | "preview" | "production";
+type AppVariant = "development" | "preview" | "production" | "closure";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
@@ -11,7 +11,8 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
-const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
+const closure = APP_VARIANT === "closure";
+const isIosPersonalTeamBuild = !closure && repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
   (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
@@ -21,9 +22,10 @@ const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
 // Compiled into the native project. Without a relay, Observe's native side could dispatch to
 // Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
-const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
-  ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
-  : "https://observe.invalid";
+const observeEndpointUrl =
+  !closure && repoEnv.T3CODE_RELAY_URL?.trim()
+    ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
+    : "https://observe.invalid";
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
@@ -71,7 +73,26 @@ const RELEASE_ASSETS = {
   androidNotificationColor: "#FFFFFF",
 } as const;
 
+const closureIcon = fromRepoRoot("assets/yo-workbench.png");
+
 const VARIANT_CONFIG = {
+  closure: {
+    appName: "Closure",
+    scheme: "closure",
+    iosBundleIdentifier: "com.yuningwu.closure",
+    androidPackage: "com.yuningwu.closure",
+    relyingParty: "",
+    assets: {
+      appIcon: closureIcon,
+      iosIcon: closureIcon,
+      androidAdaptiveForeground: closureIcon,
+      androidAdaptiveBackgroundColor: "#17151F",
+      androidAdaptiveBackgroundImage: undefined,
+      androidMonochromeIcon: closureIcon,
+      androidNotificationIcon: closureIcon,
+      androidNotificationColor: "#17151F",
+    },
+  },
   development: {
     appName: "T3 Code Dev",
     scheme: "t3code-dev",
@@ -103,11 +124,12 @@ function resolveAppVariant(value: string | undefined): AppVariant {
     case "development":
     case "preview":
     case "production":
+    case "closure":
       return value;
     case undefined:
       return "production";
     default:
-      throw new Error("APP_VARIANT must be development, preview, or production.");
+      throw new Error("APP_VARIANT must be development, preview, production, or closure.");
   }
 }
 
@@ -134,7 +156,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
   {
     bundleIdentifier: `${iosBundleIdentifier}.widgets`,
     groupIdentifier: `group.${iosBundleIdentifier}`,
-    enablePushNotifications: true,
+    enablePushNotifications: !closure,
     // Frequent updates need the iOS entitlement to avoid early throttling.
     frequentUpdates: true,
     enableAndroid: true,
@@ -142,7 +164,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "SubscriptionUsage",
         displayName: "Subscription usage",
-        description: "Subscription quotas from your connected T3 Code environments.",
+        description: `Subscription quotas from your connected ${variant.appName} environments.`,
         ios: {
           configuration: {
             title: "Subscription usage",
@@ -194,7 +216,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "AgentActivity",
         displayName: "Agent Activity",
-        description: "Shows the current state of active T3 Code agents.",
+        description: `Shows the current state of active ${variant.appName} agents.`,
         android: null,
         ios: {
           supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"],
@@ -212,7 +234,7 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
   {
     ios: {
       // Personal Teams cannot sign App Groups or extension targets; keep local builds usable.
-      enabled: !isIosPersonalTeamBuild,
+      enabled: !closure && !isIosPersonalTeamBuild,
       extensionBundleIdentifier: `${iosBundleIdentifier}.sharing`,
       appGroupId: `group.${iosBundleIdentifier}`,
       activationRule: {
@@ -233,8 +255,7 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
-const microphonePermission =
-  "Allow T3 Code to use your microphone for voice input and video recording.";
+const microphonePermission = `Allow ${variant.appName} to use your microphone for voice input and video recording.`;
 
 const config: ExpoConfig = {
   name: variant.appName,
@@ -304,7 +325,7 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
+    ...(!closure && repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
     adaptiveIcon: {
@@ -319,14 +340,16 @@ const config: ExpoConfig = {
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
-    intentFilters: [
-      {
-        action: "VIEW",
-        autoVerify: true,
-        data: [{ scheme: "https", host: HOSTED_APP_HOST, pathPrefix: "/threads/" }],
-        category: ["BROWSABLE", "DEFAULT"],
-      },
-    ],
+    intentFilters: closure
+      ? []
+      : [
+          {
+            action: "VIEW",
+            autoVerify: true,
+            data: [{ scheme: "https", host: HOSTED_APP_HOST, pathPrefix: "/threads/" }],
+            category: ["BROWSABLE", "DEFAULT"],
+          },
+        ],
   },
   web: {
     favicon: variant.assets.appIcon,
@@ -418,8 +441,7 @@ const config: ExpoConfig = {
     [
       "expo-camera",
       {
-        cameraPermission:
-          "Allow T3 Code to use your camera to scan pairing QR codes and capture photos and videos to attach.",
+        cameraPermission: `Allow ${variant.appName} to use your camera to scan pairing QR codes and capture photos and videos to attach.`,
         microphonePermission,
         barcodeScannerEnabled: true,
         recordAudioAndroid: true,
@@ -436,6 +458,7 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
+        ...(closure ? { image: closureIcon, imageWidth: 112 } : {}),
         backgroundColor: "#ffffff",
         dark: {
           backgroundColor: "#0a0a0a",
@@ -527,5 +550,30 @@ const config: ExpoConfig = {
     reactCompiler: true,
   },
 };
+
+// No T3 Connect, hosted links, Expo project, store identity, OTA, push or telemetry
+// configuration is inherited from the developer's checkout by the standalone APK.
+if (closure) {
+  const code = Number(repoEnv.CLOSURE_ANDROID_VERSION_CODE ?? "1");
+  const version = repoEnv.CLOSURE_ANDROID_VERSION ?? "0.1.0";
+  if (
+    !Number.isSafeInteger(code) ||
+    code < 1 ||
+    code > 2_100_000_000 ||
+    !/^\d+\.\d+\.\d+$/.test(version)
+  ) {
+    throw new Error("Invalid Closure Android version or version code");
+  }
+  config.slug = "closure";
+  config.version = version;
+  config.platforms = ["android"];
+  config.android = { ...config.android, versionCode: code };
+  config.updates = { enabled: false };
+  config.extra = { appVariant: APP_VARIANT, eas: { observe: { endpointUrl: observeEndpointUrl } } };
+  // The sharing plugin also reads the bundle ID while evaluating an Android-only build.
+  config.ios = { bundleIdentifier: iosBundleIdentifier };
+  delete config.owner;
+  delete config.runtimeVersion;
+}
 
 export default config;

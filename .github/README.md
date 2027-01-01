@@ -1,6 +1,12 @@
-# T3 Code
+# Closure
 
-Unofficial personal fork based on the [T3 Code source](https://github.com/pingdotgg/t3code). Independent of T3 Tools, Inc. This repository distributes source only. See the [MIT license](../LICENSE) and [upstream trademark policy](../TRADEMARK.md).
+**Unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.** 与《明日方舟》官方无关。保留[上游 MIT 许可证](../LICENSE)和[商标政策](../TRADEMARK.md)。个人安装沿用原图标；代码许可不涵盖第三方图像，公开分发前需另核实图像授权。
+
+## 个人版安装与升级
+
+Windows 和 Mac 由每台机器的个人发布器根据提交更新。程序、配置路径和协议标识继续兼容已有安装。Windows 后台切换成功后，支持新版入口的旧窗口会显示「重启以更新」，也可下次启动生效。不要用官方升级命令覆盖个人版。打包时只在**可丢弃的构建副本**中运行 `CLOSURE_STAGING=1 node scripts/closure-brand.ts desktop`，它同步处理原有界面文案和翻译键；开发目录不运行此步骤。
+
+安卓首选主客户端（ARM64），与官方包独立安装，使用自己的服务器配对。打开 [Closure Android](https://github.com/Yuning-Wu/t3-code/actions/workflows/closure-android.yml) 在 main 手动创建草稿；不会随提交发布。先在 Actions secrets 配置 `CLOSURE_ANDROID_KEYSTORE_BASE64`、`CLOSURE_ANDROID_KEYSTORE_PASSWORD`、`CLOSURE_ANDROID_KEY_ALIAS`、`CLOSURE_ANDROID_KEY_PASSWORD`，妥善保管同一签名。工作流构建、签名并验证 APK，附上校验值和许可证。草稿不等于发布，测试包、素材和权限检查完成后再决定是否分发。后续从设置 → 关于打开个人 Releases，安装同一签名的新版本。未启用官方推送、商店更新或 OTA。
 
 ## 新 Mac 安装
 
@@ -8,7 +14,7 @@ Unofficial personal fork based on the [T3 Code source](https://github.com/pingdo
 
 ## Local macOS build
 
-The Apple Silicon build creates **T3 Code.app** with its own bundle identifier, `com.yuningwu.yoworkbench`. Its Electron profile and local server data live in `~/Library/Application Support/yo-workbench` and `~/Library/Application Support/yo-workbench-data` respectively. The server scans for a free port starting at 3873. Keep this build in a separate folder if the official app is already installed under the same name. The existing `t3` command and production `t3code://` links are unchanged. Clerk sign-in uses `t3code-dev://`, which may conflict with an upstream development build. It does not import history or install updates from the upstream release feed.
+The Apple Silicon build creates **Closure.app** with its own bundle identifier, `com.yuningwu.yoworkbench`. Its Electron profile and local server data live in `~/Library/Application Support/yo-workbench` and `~/Library/Application Support/yo-workbench-data` respectively. The server scans for a free port starting at 3873. Keep this build in a separate folder if the official app is already installed under the same name. The existing `t3` command and production `t3code://` links are unchanged. Clerk sign-in uses `t3code-dev://`, which may conflict with an upstream development build. It does not import history or install updates from the upstream release feed.
 
 Use the [development guide](../docs/operations/00_development.md) to prepare the toolchain. To include T3 Connect, use the [public configuration](../docs/operations/02_connect-setup.md) from `.env.example` before building. Sign in separately for this environment. Build locally with `node scripts/build-desktop-artifact.ts --platform mac --arch arm64 --target dir`. Rebuild after reviewing and integrating source updates.
 

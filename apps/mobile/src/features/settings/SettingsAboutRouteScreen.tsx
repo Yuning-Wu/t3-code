@@ -10,11 +10,12 @@ import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { APP_NAME } from "../../components/brandAssets";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useDeadlinePassed } from "../../lib/clock";
-import { openStorePage, storePlatform, storeUpdateAtom } from "../app-store/storeUpdate";
+import { isClosure, openStorePage, storePlatform, storeUpdateAtom } from "../app-store/storeUpdate";
 import {
   type AppUpdateCheckState,
   isAppUpdateCheckAvailable,
@@ -24,6 +25,8 @@ import {
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
+
+const releasesLabel = "GitHub Releases";
 
 export function SettingsAboutRouteScreen() {
   const gt = useGT();
@@ -61,12 +64,12 @@ function AppSettingsSection() {
   const version = Constants.expoConfig?.version ?? "0.0.0";
   // Match app.config.ts's production fallback to avoid mislabeling builds as development.
   const variant = (Constants.expoConfig?.extra?.appVariant as string | undefined) ?? "production";
-  const variantLabel = variant === "production" ? "" : capitalize(variant);
+  const variantLabel = variant === "production" || isClosure ? "" : capitalize(variant);
   // EAS assigns build numbers remotely; only the installed binary knows its own.
   const build = Application.nativeBuildVersion;
   const versionWithBuild = build ? `${version} (${build})` : version;
   const versionLabel = variantLabel ? `${versionWithBuild} · ${variantLabel}` : versionWithBuild;
-  const updateCheckAvailable = isAppUpdateCheckAvailable();
+  const updateCheckAvailable = !isClosure && isAppUpdateCheckAvailable();
   const busy =
     updateState === "checking" || updateState === "downloading" || updateState === "restarting";
 
@@ -132,8 +135,13 @@ function AppSettingsSection() {
     </View>
   );
 
+  const upstreamNotice =
+    "Unofficial fork of T3 Code. Not affiliated with, endorsed by or maintained by T3 Tools, Inc.";
   return (
-    <SettingsSection title={gt({ context: "settings section about this mobile app" })`App`}>
+    <SettingsSection
+      title={isClosure ? APP_NAME : gt({ context: "settings section about this mobile app" })`App`}
+      {...(isClosure ? { footer: upstreamNotice } : {})}
+    >
       {storeUpdate === null ? null : (
         <SettingsRow
           icon="arrow.down.circle"
@@ -141,11 +149,15 @@ function AppSettingsSection() {
           onPress={openStorePage}
         />
       )}
-      <SettingsRow
-        icon="star"
-        label={gt`Rate T3 Code`}
-        onPress={() => void tryOpenExternalUrl(storeReviewUrl(storePlatform))}
-      />
+      {isClosure ? (
+        <SettingsRow icon="arrow.down.circle" label={releasesLabel} onPress={openStorePage} />
+      ) : (
+        <SettingsRow
+          icon="star"
+          label={gt`Rate T3 Code`}
+          onPress={() => void tryOpenExternalUrl(storeReviewUrl(storePlatform))}
+        />
+      )}
       <SettingsRow icon="internaldrive" label={gt`Client Storage`} target="SettingsClientStorage" />
       <SettingsRow icon="stethoscope" label={gt`Diagnostics`} target="SettingsDiagnostics" />
       <SettingsRow
@@ -153,7 +165,9 @@ function AppSettingsSection() {
         label={gt`Open source licenses`}
         target="SettingsOpenSourceLicenses"
       />
-      <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
+      {isClosure ? null : (
+        <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
+      )}
       {updateCheckAvailable ? (
         <Pressable
           accessibilityLabel={gt`Version ${{ version: versionLabel }}`}

@@ -11,7 +11,7 @@ interface AndroidAgentNotifications {
 }
 
 const native =
-  Platform.OS === "android"
+  Platform.OS === "android" && Constants.expoConfig?.extra?.appVariant !== "closure"
     ? requireOptionalNativeModule<AndroidAgentNotifications>("T3AgentNotifications")
     : null;
 

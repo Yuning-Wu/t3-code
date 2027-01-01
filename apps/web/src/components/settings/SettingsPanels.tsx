@@ -43,7 +43,7 @@ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model"
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import { APP_BASE_NAME, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
@@ -2817,6 +2817,10 @@ export function AboutSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection {...subsection("about")}>
+        <SettingsRow
+          title={APP_BASE_NAME}
+          description={gt`Unofficial fork of T3 Code. Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.`}
+        />
         {primaryPolicy ? (
           <SettingsRow
             title={gt`Organization`}

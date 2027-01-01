@@ -13,6 +13,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { isClosure } from "../app-store/storeUpdate";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   describeOutdatedServer,
@@ -90,7 +91,8 @@ export function useEnvironmentUpdate(input: {
       );
     }
   };
-  const install = (targetVersion: string) =>
+  const install = (targetVersion: string) => {
+    if (isClosure) return;
     void Dialog.confirm({
       title: gt`Update ${{ environment: label }}?`,
       message:
@@ -100,6 +102,7 @@ export function useEnvironmentUpdate(input: {
       confirmText: gt({ context: "verb, install an update" })`Update`,
       onConfirm: () => void run(targetVersion),
     });
+  };
 
   const accessNote =
     outdated || allowed || !connected
@@ -111,8 +114,9 @@ export function useEnvironmentUpdate(input: {
           )
         : gt`This connection does not have permission to manage the environment.`;
   const mayCheck =
-    outdated ||
-    (allowed && config !== null && managedUpdatesDenial(config.managedPolicy, m) === undefined);
+    !isClosure &&
+    (outdated ||
+      (allowed && config !== null && managedUpdatesDenial(config.managedPolicy, m) === undefined));
   const checkOnce = useEffectEvent(runCheck);
   const checked = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- looks for an update once, as soon as the open page's connection allows it

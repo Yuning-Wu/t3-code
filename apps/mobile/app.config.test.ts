@@ -6,7 +6,12 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    T3CODE_ANDROID_GOOGLE_SERVICES_FILE: "./services.json",
+    T3CODE_RELAY_URL: "https://relay.example.com",
+    CLOSURE_ANDROID_VERSION_CODE: process.env.CLOSURE_ANDROID_VERSION_CODE,
+  }),
 }));
 
 afterEach(() => {
@@ -21,7 +26,7 @@ async function loadConfig(variant: string | undefined) {
 
 it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
   await expect(loadConfig(value)).rejects.toThrow(
-    "APP_VARIANT must be development, preview, or production.",
+    "APP_VARIANT must be development, preview, production, or closure.",
   );
 });
 
@@ -42,4 +47,26 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it("isolates the standalone APK even in a configured checkout", async () => {
+  vi.stubEnv("CLOSURE_ANDROID_VERSION_CODE", "42");
+  const config = await loadConfig("closure");
+  expect(config).toMatchObject({
+    name: "Closure",
+    scheme: "closure",
+    platforms: ["android"],
+    android: { package: "com.yuningwu.closure", versionCode: 42, intentFilters: [] },
+    updates: { enabled: false },
+  });
+  expect(config.owner).toBeUndefined();
+  expect(config.updates?.url).toBeUndefined();
+  expect(config.android?.googleServicesFile).toBeUndefined();
+  expect(config.extra).toEqual({
+    appVariant: "closure",
+    eas: { observe: { endpointUrl: "https://observe.invalid" } },
+  });
+  expect(config.android?.adaptiveIcon?.foregroundImage).toBe("../../assets/yo-workbench.png");
+  vi.stubEnv("CLOSURE_ANDROID_VERSION_CODE", "0");
+  await expect(loadConfig("closure")).rejects.toThrow("Invalid Closure Android version");
 });

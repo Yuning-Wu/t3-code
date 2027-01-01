@@ -3,7 +3,6 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   connectableWrappedEnvironments,
   deduplicateWrappedEnvironments,
-  T3_WORDMARK_PATH,
   WRAPPED_START as START,
   type WrappedMachineStatus,
 } from "@t3tools/client-runtime/state/wrapped";
@@ -15,7 +14,7 @@ import { Platform } from "nitro-ui-core";
 import { useEffect, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
-import { ImageLoader } from "nitro-ui-renderer/hybrids";
+import mark from "../../../../../assets/yo-workbench.png";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -34,15 +33,12 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, rasterizeSvg } from "../../ui/uikit.ts";
+import { alert } from "../../ui/uikit.ts";
 import { UsageAccessCard } from "../usage/UsageAccessCard.tsx";
 import { WrappedStoryView } from "./WrappedStoryView.tsx";
 
 const MARK = 230;
 const HORIZON = Math.round(MARK * 0.6034);
-
-// The mark is 94.4 wide and 57 tall, so this square holds it and two thirds of its reflection.
-const MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="15.5309 37 94.3941 94.3941"><path fill="${START.accent}" d="${T3_WORDMARK_PATH}"/><path fill="${START.accent}" transform="matrix(1 0 0 -1 0 187.92)" d="${T3_WORDMARK_PATH}"/></svg>`;
 
 /** The app's button in the slide's colors. */
 function SlideButton(props: {
@@ -69,11 +65,7 @@ function SlideButton(props: {
   );
 }
 
-/** The T3 on its own reflection. */
-function T3Reflection() {
-  const [image] = useState(
-    () => new ImageLoader(() => rasterizeSvg(MARK_SVG, MARK * 3), { allowCaching: true }),
-  );
+function BrandReflection() {
   return (
     <View layout={{ height: MARK }}>
       <View
@@ -81,7 +73,7 @@ function T3Reflection() {
         style={{ background: START.water }}
       />
       <Image
-        image={image}
+        image={mark}
         resizeMode="contain"
         layout={{ position: "absolute", top: 0, left: 0, width: MARK, height: MARK }}
       />
@@ -231,7 +223,7 @@ export function WrappedScreen() {
                 {isTooFew ? m(msg("Not enough prompts.")) : m(msg("Your year in T3 Code."))}
               </Text>
               <View layout={{ height: 18 }} />
-              <T3Reflection />
+              <BrandReflection />
               <View layout={{ gap: 6, paddingTop: 18 }}>
                 {machines.map((machine) => (
                   <View

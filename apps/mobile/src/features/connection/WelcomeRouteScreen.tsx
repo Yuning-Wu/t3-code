@@ -206,7 +206,7 @@ export function WelcomeAfterSignOut() {
     let cancelled = false;
     // Welcome's first frame must already hold the decoded artwork, as at launch.
     void Promise.all([
-      Promise.race([preloadWelcomeArt(colorScheme).catch(() => {}), wait(SIGN_OUT_PRELOAD_MS)]),
+      Promise.race([preloadWelcomeArt().catch(() => {}), wait(SIGN_OUT_PRELOAD_MS)]),
       wait(SIGN_OUT_FADE_MS),
     ]).then(() => {
       if (!cancelled) setCover("ready");
@@ -217,7 +217,7 @@ export function WelcomeAfterSignOut() {
       clearTimeout(limit);
       if (uncoverSignOut === uncover) uncoverSignOut = null;
     };
-  }, [colorScheme, covering]);
+  }, [covering]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- UIKit cannot present Welcome until the account sheet has finished dismissing.
   useEffect(() => {

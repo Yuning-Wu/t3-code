@@ -4,11 +4,12 @@ import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import * as Schema from "effect/Schema";
-import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowUpCircleIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { APP_BASE_NAME } from "../../branding";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -279,6 +280,41 @@ function ManualUpdateNotice({
               <T>Open downloads</T>
             </Button>
           </div>
+        </PopoverPopup>
+      </Popover>
+    </SidebarMenuItem>
+  );
+}
+
+function PersonalDesktopUpdate({
+  commit,
+  restart,
+}: {
+  readonly commit: string;
+  readonly restart: NonNullable<DesktopBridge["restartPersonalUpdate"]>;
+}) {
+  const gt = useGT();
+  const [pending, setPending] = useState(false);
+  const label = gt`Restart to update`;
+  const version = `${APP_BASE_NAME} · ${commit.slice(0, 8)}`;
+  const apply = async () => {
+    setPending(true);
+    const result = await settlePromise(() => restart(commit));
+    if (result._tag === "Success" && result.value) return;
+    setPending(false);
+    toastManager.add(stackedThreadToast({ type: "error", title: gt`Update failed` }));
+  };
+  return (
+    <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
+      <Popover>
+        <PopoverTrigger render={<Button size="icon-sm-pill" aria-label={label} />}>
+          <RotateCwIcon />
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="end" width="sm">
+          <PopoverTitle>{gt`Update ${{ version }} available`}</PopoverTitle>
+          <Button className="mt-3 w-full" size="sm" disabled={pending} onClick={() => void apply()}>
+            {label}
+          </Button>
         </PopoverPopup>
       </Popover>
     </SidebarMenuItem>
@@ -726,6 +762,16 @@ function SidebarUpdateControl() {
 
   return (
     <>
+      {isElectron &&
+      !updatesDenial &&
+      !run &&
+      state?.personalUpdateCommit &&
+      window.desktopBridge?.restartPersonalUpdate ? (
+        <PersonalDesktopUpdate
+          commit={state.personalUpdateCommit}
+          restart={window.desktopBridge.restartPersonalUpdate}
+        />
+      ) : null}
       {manualVersion && state && !run ? (
         <ManualUpdateNotice version={manualVersion} channel={state.channel} />
       ) : null}

@@ -623,6 +623,8 @@ function useConnectionStatus() {
   return shown || presentation?.syncing === true ? presentation : null;
 }
 
+const APP_NAME = "Closure";
+
 export function HomeScreen() {
   return (
     <>
@@ -1897,7 +1899,7 @@ function ChatsContent() {
       {focused ? null : <HiddenInboxObserver searching={searching} />}
       <NavigationBar
         title={{
-          text: "T3 Code",
+          text: APP_NAME,
           brand: true,
           ...(connectionStatus === null
             ? {}

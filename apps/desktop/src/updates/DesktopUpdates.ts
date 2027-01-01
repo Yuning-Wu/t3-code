@@ -46,6 +46,7 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m, onLocaleChange } from "../i18n/messages.ts";
+import { personalDesktopUpdate, runningPersonalCommit } from "./personalDesktopUpdate.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
@@ -1727,6 +1728,22 @@ export const make = Effect.gen(function* () {
         ),
       );
       if (Option.isSome(disabledReason)) {
+        // A personal Windows shell has no bundled server or official update feed. The local
+        // deployment task does the work; this only watches for a verified change of package.
+        if (!settings.localEnvironmentEnabled && policy.message === null) {
+          const running = yield* runningPersonalCommit(environment, fileSystem);
+          if (running) {
+            const refresh = Effect.gen(function* () {
+              const ready = yield* personalDesktopUpdate(environment, fileSystem);
+              const commit = ready?.commit === running ? undefined : ready?.commit;
+              const state = yield* Ref.get(updateStateRef);
+              if (state.personalUpdateCommit === commit) return;
+              const { personalUpdateCommit: _old, ...base } = state;
+              yield* setState(commit ? { ...base, personalUpdateCommit: commit } : base);
+            });
+            yield* refresh.pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.forkScoped);
+          }
+        }
         // The menu loads the saved language after the updater publishes its initial state.
         const refreshMessage = Effect.gen(function* () {
           const message = Option.getOrNull(yield* resolveDisabledReason);

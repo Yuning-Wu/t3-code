@@ -1,12 +1,15 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import { DesktopUpdateStateSchema } from "@t3tools/contracts/ipc";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -20,6 +23,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
+import { personalDesktopUpdate, runningPersonalCommit } from "./personalDesktopUpdate.ts";
 import { flushCallbacks, makeHarness, type UpdatesHarnessOptions } from "./updatesTestHarness.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
@@ -36,6 +40,50 @@ const nextPublishedState = (emit: () => void) =>
   });
 
 describe("DesktopUpdates", () => {
+  it.effect(
+    "requires a matching deployment, Windows junction and personal package before relaunch",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const homeDirectory = yield* fs.makeTempDirectoryScoped();
+        const versions = path.join(homeDirectory, "t3code-personal", "versions");
+        const current = path.join(versions, "current");
+        const appRoot = path.join(current, "resources", "app.asar");
+        const host = { platform: "win32", isPackaged: true, path, homeDirectory, appRoot } as const;
+        const commit = "a".repeat(40);
+        const desktopInstalled = path.join(versions, "main-aaaaaaaa");
+        const target = path.join(desktopInstalled, "resources", "app.asar");
+        const execPath = path.join(desktopInstalled, "T3 Code.exe");
+        const state = path.join(homeDirectory, ".t3-fork", "state");
+        const manifest = (sha: string) =>
+          JSON.stringify({ name: "t3code-personal", t3codeCommitHash: sha });
+        for (const dir of [state, target, appRoot])
+          yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(path.join(appRoot, "package.json"), manifest("b".repeat(40)));
+        assert.equal(yield* runningPersonalCommit(host, fs), "b".repeat(40));
+        yield* fs.writeFileString(execPath, "thin client");
+        yield* fs.writeFileString(path.join(target, "package.json"), manifest(commit));
+        yield* fs.writeFileString(
+          path.join(state, "current-release.json"),
+          JSON.stringify({ commit, desktopInstalled }),
+        );
+        assert.isNull(yield* personalDesktopUpdate(host, fs));
+        // No elevated symlink permission needed on Windows; model just the junction.
+        const check = personalDesktopUpdate(host, {
+          readFileString: fs.readFileString,
+          stat: fs.stat,
+          realPath: (file) => Effect.succeed(file === current ? desktopInstalled : file),
+        });
+        assert.deepEqual(yield* check, { commit, execPath });
+        yield* fs.writeFileString(
+          path.join(target, "package.json"),
+          manifest("a".repeat(39) + "b"),
+        );
+        assert.isNull(yield* check);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("updates dpkg-owned Linux installs but leaves repackaged copies off", () =>
     Effect.gen(function* () {
       const linuxState = (options: UpdatesHarnessOptions) =>

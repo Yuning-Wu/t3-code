@@ -6,6 +6,7 @@ import {
 import * as Atom from "effect/reactivity/Atom";
 import { requireNativeModule } from "expo";
 import * as Application from "expo-application";
+import Constants from "expo-constants";
 import { Platform } from "react-native";
 
 import { subscribeAppActive } from "../../lib/appState";
@@ -13,6 +14,8 @@ import { whenLaunchSettled } from "../../lib/launchSettled";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
 
+export const isClosure = Constants.expoConfig?.extra?.appVariant === "closure";
+export const closureReleases = "https://github.com/Yuning-Wu/t3-code/releases";
 export const storePlatform = Platform.OS === "ios" ? "ios" : "android";
 
 /** The newer store release this device can install, or null. */
@@ -40,6 +43,7 @@ async function readStoreUpdate(): Promise<string | null> {
 }
 
 export function installStoreUpdateChecks(): () => void {
+  if (isClosure) return () => {};
   const check = createHourlyCheck(async () => {
     appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
   });
@@ -49,5 +53,5 @@ export function installStoreUpdateChecks(): () => void {
 }
 
 export function openStorePage(): void {
-  void tryOpenExternalUrl(storePageUrl(storePlatform));
+  void tryOpenExternalUrl(isClosure ? closureReleases : storePageUrl(storePlatform));
 }
