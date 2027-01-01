@@ -116,3 +116,26 @@ it("only offers a newer stable Closure APK from the fork, even among unrelated r
   vi.stubGlobal("fetch", async () => new Response(null, { status: 403 }));
   await expect(findClosureUpdate("0.1.9")).rejects.toThrow();
 });
+
+it("unlocks Closure update checks even when Android ignores cancellation while reading releases", async () => {
+  vi.useFakeTimers();
+  try {
+    const response = Response.json([]);
+    const body = Promise.withResolvers<unknown>();
+    vi.spyOn(response, "json").mockReturnValue(body.promise);
+    const request = vi.fn<typeof fetch>().mockResolvedValue(response);
+    vi.stubGlobal("fetch", request);
+
+    const check = findClosureUpdate("0.1.4").then(
+      () => "success",
+      () => "failed",
+    );
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(await Promise.race([check, Promise.resolve("pending")])).toBe("failed");
+    body.resolve([]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

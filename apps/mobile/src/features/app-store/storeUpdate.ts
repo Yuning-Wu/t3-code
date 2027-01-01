@@ -12,6 +12,7 @@ import { Platform } from "react-native";
 import { closureApkUrl, closureReleases, findClosureUpdate } from "./closureUpdate";
 import { subscribeAppActive } from "../../lib/appState";
 import { whenLaunchSettled } from "../../lib/launchSettled";
+import { liveFetch } from "../../lib/liveFetch";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
 
@@ -46,7 +47,7 @@ let checking: Promise<void> | undefined;
 
 export function checkClosureUpdate(): Promise<void> {
   if (!isClosure || Platform.OS !== "android") return Promise.resolve();
-  checking ??= findClosureUpdate(Application.nativeApplicationVersion ?? "0.0.0")
+  checking ??= findClosureUpdate(Application.nativeApplicationVersion ?? "0.0.0", liveFetch)
     .then((version) => appAtomRegistry.set(storeUpdateAtom, version))
     .finally(() => {
       checking = undefined;

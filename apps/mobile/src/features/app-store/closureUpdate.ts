@@ -20,18 +20,34 @@ const decodeReleases = Schema.decodeUnknownSync(
   ),
 );
 
+async function loadReleases(request: typeof fetch, signal: AbortSignal) {
+  const response = await request(`https://api.github.com/repos/${repo}/releases`, {
+    signal,
+    headers: { Accept: "application/vnd.github+json" },
+  });
+  if (!response.ok) throw new Error("Could not load Closure releases");
+  return decodeReleases(await response.json());
+}
+
 // Other targets may publish to this repo. Don't follow arbitrary asset URLs or a desktop "latest".
-export async function findClosureUpdate(current: string): Promise<string | null> {
+export async function findClosureUpdate(
+  current: string,
+  request: typeof fetch = fetch,
+): Promise<string | null> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
+  // Android may not settle a stale request on abort. Bound the shared check, including body reads.
+  const deadline = Promise.withResolvers<never>();
+  const timeout = setTimeout(() => {
+    deadline.reject(new Error("Closure update check timed out"));
+    controller.abort();
+  }, 12_000);
   try {
-    const response = await fetch(`https://api.github.com/repos/${repo}/releases`, {
-      signal: controller.signal,
-      headers: { Accept: "application/vnd.github+json" },
-    });
-    if (!response.ok) throw new Error("Could not load Closure releases");
+    const releases = await Promise.race([
+      loadReleases(request, controller.signal),
+      deadline.promise,
+    ]);
     let latest: string | null = null;
-    for (const release of decodeReleases(await response.json())) {
+    for (const release of releases) {
       if (release.draft || release.prerelease || !release.tag_name.startsWith(tagPrefix)) continue;
       const version = release.tag_name.slice(tagPrefix.length);
       const parts = parseSemver(version);

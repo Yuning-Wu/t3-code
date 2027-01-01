@@ -34,6 +34,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 
 const releasesLabel = "GitHub Releases";
+const openReleases = () => void tryOpenExternalUrl(closureReleases);
 
 export function SettingsAboutRouteScreen() {
   const gt = useGT();
@@ -90,7 +91,10 @@ function AppSettingsSection() {
       updateInFlight.current = false;
       if (result._tag === "Failure") {
         setCheckState({ state: "idle", settledUntil: null });
-        Dialog.alert(gt`Update failed`, gt`Could not check for updates.`);
+        Dialog.alert(gt`Update failed`, gt`Could not check for updates.`, [
+          { text: gt`Cancel`, style: "cancel" },
+          { text: releasesLabel, onPress: openReleases },
+        ]);
       } else {
         setCheckState({ state: "current", settledUntil: Date.now() + 3000 });
       }
@@ -178,11 +182,7 @@ function AppSettingsSection() {
         />
       )}
       {isClosure ? (
-        <SettingsRow
-          icon="arrow.down.circle"
-          label={releasesLabel}
-          onPress={() => void tryOpenExternalUrl(closureReleases)}
-        />
+        <SettingsRow icon="arrow.down.circle" label={releasesLabel} onPress={openReleases} />
       ) : (
         <SettingsRow
           icon="star"
