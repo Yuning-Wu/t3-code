@@ -8,6 +8,12 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 vi.mock("../../scripts/lib/public-config.ts", () => ({
   loadRepoEnv: () => ({
     APP_VARIANT: process.env.APP_VARIANT,
+    EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "public-test-id",
+    EXPO_PUBLIC_CLERK_JWT_TEMPLATE: "test-template",
+    EXPO_PUBLIC_OTLP_TRACES_DATASET: "ignored",
+    ...(process.env.CLOSURE_ANDROID_GOOGLE_SERVICES_FILE
+      ? { CLOSURE_ANDROID_GOOGLE_SERVICES_FILE: process.env.CLOSURE_ANDROID_GOOGLE_SERVICES_FILE }
+      : {}),
     T3CODE_ANDROID_GOOGLE_SERVICES_FILE: "./services.json",
     T3CODE_RELAY_URL: "https://relay.example.com",
     CLOSURE_ANDROID_VERSION_CODE: process.env.CLOSURE_ANDROID_VERSION_CODE,
@@ -49,7 +55,7 @@ it.each([
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
 
-it("isolates the standalone APK even in a configured checkout", async () => {
+it("keeps Connect without inheriting upstream app services in the standalone APK", async () => {
   vi.stubEnv("CLOSURE_ANDROID_VERSION_CODE", "42");
   const config = await loadConfig("closure");
   expect(config).toMatchObject({
@@ -64,9 +70,15 @@ it("isolates the standalone APK even in a configured checkout", async () => {
   expect(config.android?.googleServicesFile).toBeUndefined();
   expect(config.extra).toEqual({
     appVariant: "closure",
-    eas: { observe: { endpointUrl: "https://observe.invalid" } },
+    clerk: { publishableKey: "public-test-id", jwtTemplate: "test-template" },
+    relay: { url: "https://relay.example.com" },
+    androidPushConfigured: false,
   });
   expect(config.android?.adaptiveIcon?.foregroundImage).toBe("../../assets/yo-workbench.png");
+  vi.stubEnv("CLOSURE_ANDROID_GOOGLE_SERVICES_FILE", "./closure-services.json");
+  const withPush = await loadConfig("closure");
+  expect(withPush.android?.googleServicesFile).toBe("./closure-services.json");
+  expect(withPush.extra?.androidPushConfigured).toBe(true);
   vi.stubEnv("CLOSURE_ANDROID_VERSION_CODE", "0");
   await expect(loadConfig("closure")).rejects.toThrow("Invalid Closure Android version");
 });

@@ -36,6 +36,8 @@ jobs:
       - name: Build the standalone arm64 client without signing credentials
         shell: bash
         run: |
+          # The upstream source-build defaults contain public T3 Connect client IDs only.
+          cp .env.example .env
           CLOSURE_STAGING=1 node scripts/closure-brand.ts mobile
           cd apps/mobile
           # Observe requires an EAS project at native module registration, before JS can opt out.
@@ -79,6 +81,12 @@ jobs:
           "$tools/aapt2" dump badging unsigned.apk > "$RUNNER_TEMP/badging"
           grep -F "package: name='com.yuningwu.closure' versionCode='$CLOSURE_ANDROID_VERSION_CODE' versionName='$CLOSURE_ANDROID_VERSION'" "$RUNNER_TEMP/badging"
           grep -Fx "application-label:'Closure'" "$RUNNER_TEMP/badging"
+          unzip -p unsigned.apk assets/app.config | jq -e '
+            .extra.appVariant == "closure" and .updates.enabled == false and
+            .extra.relay.url == "https://relay.t3.codes" and
+            (.extra.clerk.publishableKey | startswith("pk_live_")) and
+            (.extra.clerk.jwtTemplate | length > 0) and .extra.eas.projectId == null and
+            .extra.observability == null'
           unzip -p unsigned.apk assets/closure-license.txt > LICENSE
           grep -F 'Copyright (c) 2026 T3 Tools Inc.' LICENSE
           echo "APK=Closure-$CLOSURE_ANDROID_VERSION-arm64.apk" >> "$GITHUB_ENV"
@@ -107,4 +115,4 @@ jobs:
           gh release create "closure-android-v$CLOSURE_ANDROID_VERSION" "$APK" "$APK.sha256" LICENSE \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "Closure Android $CLOSURE_ANDROID_VERSION" \
-            --notes "Unofficial fork of T3 Code. Not affiliated with, endorsed by or maintained by T3 Tools, Inc. Android arm64 only. Direct pairing; no official updates or push services. MIT license attached. Source: $GITHUB_SHA."
+            --notes "Unofficial fork of T3 Code. Not affiliated with, endorsed by or maintained by T3 Tools, Inc. Android arm64 only. T3 account or direct pairing. Updates from this fork only; no push service. MIT license attached. Source: $GITHUB_SHA."

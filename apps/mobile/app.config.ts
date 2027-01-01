@@ -12,6 +12,10 @@ process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
 const closure = APP_VARIANT === "closure";
+// A Firebase app must match the installed package, not the upstream app.
+const googleServicesFile = closure
+  ? repoEnv.CLOSURE_ANDROID_GOOGLE_SERVICES_FILE
+  : repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE;
 const isIosPersonalTeamBuild = !closure && repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
@@ -325,9 +329,7 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(!closure && repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
-      ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
-      : {}),
+    ...(googleServicesFile ? { googleServicesFile } : {}),
     adaptiveIcon: {
       backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
       ...(variant.assets.androidAdaptiveBackgroundImage
@@ -553,8 +555,8 @@ const config: ExpoConfig = {
   },
 };
 
-// No T3 Connect, hosted links, Expo project, store identity, OTA, push or telemetry
-// configuration is inherited from the developer's checkout by the standalone APK.
+// Allow only the public Connect client configuration. The fork has its own identity,
+// release channel and optional Firebase registration, and does not use Expo services.
 if (closure) {
   const code = Number(repoEnv.CLOSURE_ANDROID_VERSION_CODE ?? "1");
   const version = repoEnv.CLOSURE_ANDROID_VERSION ?? "0.1.0";
@@ -571,7 +573,12 @@ if (closure) {
   config.platforms = ["android"];
   config.android = { ...config.android, versionCode: code };
   config.updates = { enabled: false };
-  config.extra = { appVariant: APP_VARIANT, eas: { observe: { endpointUrl: observeEndpointUrl } } };
+  config.extra = {
+    appVariant: APP_VARIANT,
+    clerk: config.extra?.clerk,
+    relay: config.extra?.relay,
+    androidPushConfigured: Boolean(googleServicesFile),
+  };
   // The sharing plugin also reads the bundle ID while evaluating an Android-only build.
   config.ios = { bundleIdentifier: iosBundleIdentifier };
   delete config.owner;

@@ -1,6 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { closureApkUrl, findClosureUpdate } from "../app-store/closureUpdate";
 import { canMaintainEnvironment, findEnvironmentUpdate } from "./environment-maintenance";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -86,4 +87,32 @@ describe("environment release checks", () => {
     );
     expect(await findEnvironmentUpdate("1.0.0-preview.20260925.1", signal)).toBeNull();
   });
+});
+
+it("only offers a newer stable Closure APK from the fork, even among unrelated releases", async () => {
+  const release = (version: string) => ({
+    tag_name: "closure-android-v" + version,
+    draft: false,
+    prerelease: false,
+    assets: [{ state: "uploaded", browser_download_url: closureApkUrl(version) }],
+  });
+  const releases = [
+    { ...release("8.0.0"), tag_name: "desktop-v8.0.0" },
+    { ...release("7.0.0"), draft: true },
+    { ...release("6.0.0"), prerelease: true },
+    {
+      ...release("5.0.0"),
+      assets: [
+        { state: "uploaded", browser_download_url: "https://example.com/Closure-5.0.0-arm64.apk" },
+      ],
+    },
+    release("0.1.10"),
+    release("0.1.9"),
+  ];
+  vi.stubGlobal("fetch", async () => Response.json(releases));
+  expect(await findClosureUpdate("0.1.9")).toBe("0.1.10");
+  expect(await findClosureUpdate("0.1.10")).toBeNull();
+  expect(await findClosureUpdate("0.1.11")).toBeNull();
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 403 }));
+  await expect(findClosureUpdate("0.1.9")).rejects.toThrow();
 });

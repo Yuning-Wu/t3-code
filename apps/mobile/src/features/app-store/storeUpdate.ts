@@ -9,13 +9,13 @@ import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 
+import { closureApkUrl, closureReleases, findClosureUpdate } from "./closureUpdate";
 import { subscribeAppActive } from "../../lib/appState";
 import { whenLaunchSettled } from "../../lib/launchSettled";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
 
 export const isClosure = Constants.expoConfig?.extra?.appVariant === "closure";
-export const closureReleases = "https://github.com/Yuning-Wu/t3-code/releases";
 export const storePlatform = Platform.OS === "ios" ? "ios" : "android";
 
 /** The newer store release this device can install, or null. */
@@ -42,9 +42,22 @@ async function readStoreUpdate(): Promise<string | null> {
   });
 }
 
+let checking: Promise<void> | undefined;
+
+export function checkClosureUpdate(): Promise<void> {
+  if (!isClosure || Platform.OS !== "android") return Promise.resolve();
+  checking ??= findClosureUpdate(Application.nativeApplicationVersion ?? "0.0.0")
+    .then((version) => appAtomRegistry.set(storeUpdateAtom, version))
+    .finally(() => {
+      checking = undefined;
+    });
+  return checking;
+}
+
 export function installStoreUpdateChecks(): () => void {
-  if (isClosure) return () => {};
   const check = createHourlyCheck(async () => {
+    // A failed background lookup should not retry on every foreground. Manual checks bypass this timer.
+    if (isClosure) return checkClosureUpdate().catch(() => {});
     appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
   });
   const checkAfterLaunch = () => void whenLaunchSettled().then(check);
@@ -53,5 +66,8 @@ export function installStoreUpdateChecks(): () => void {
 }
 
 export function openStorePage(): void {
-  void tryOpenExternalUrl(isClosure ? closureReleases : storePageUrl(storePlatform));
+  const version = appAtomRegistry.get(storeUpdateAtom);
+  void tryOpenExternalUrl(
+    isClosure ? (version ? closureApkUrl(version) : closureReleases) : storePageUrl(storePlatform),
+  );
 }

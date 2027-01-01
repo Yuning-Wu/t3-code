@@ -15,7 +15,14 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useDeadlinePassed } from "../../lib/clock";
-import { isClosure, openStorePage, storePlatform, storeUpdateAtom } from "../app-store/storeUpdate";
+import { closureReleases } from "../app-store/closureUpdate";
+import {
+  checkClosureUpdate,
+  isClosure,
+  openStorePage,
+  storePlatform,
+  storeUpdateAtom,
+} from "../app-store/storeUpdate";
 import {
   type AppUpdateCheckState,
   isAppUpdateCheckAvailable,
@@ -77,6 +84,18 @@ function AppSettingsSection() {
     // disabled updates next render; the ref blocks same-frame double taps.
     if (updateInFlight.current) return;
     updateInFlight.current = true;
+    if (isClosure) {
+      setCheckState({ state: "checking", settledUntil: null });
+      const result = await settlePromise(checkClosureUpdate);
+      updateInFlight.current = false;
+      if (result._tag === "Failure") {
+        setCheckState({ state: "idle", settledUntil: null });
+        Dialog.alert(gt`Update failed`, gt`Could not check for updates.`);
+      } else {
+        setCheckState({ state: "current", settledUntil: Date.now() + 3000 });
+      }
+      return;
+    }
     // Failures arrive through onFailure; the settled result only matters for unlocking.
     await settlePromise(() =>
       runAppUpdateCheck({
@@ -142,15 +161,28 @@ function AppSettingsSection() {
       title={isClosure ? APP_NAME : gt({ context: "settings section about this mobile app" })`App`}
       {...(isClosure ? { footer: upstreamNotice } : {})}
     >
+      {isClosure && storeUpdate === null ? (
+        <SettingsRow
+          icon="arrow.clockwise"
+          label={gt`Check for updates`}
+          disabled={busy}
+          onPress={() => void checkForUpdate()}
+        />
+      ) : null}
       {storeUpdate === null ? null : (
         <SettingsRow
           icon="arrow.down.circle"
           label={gt`Update available`}
+          {...(isClosure ? { value: storeUpdate } : {})}
           onPress={openStorePage}
         />
       )}
       {isClosure ? (
-        <SettingsRow icon="arrow.down.circle" label={releasesLabel} onPress={openStorePage} />
+        <SettingsRow
+          icon="arrow.down.circle"
+          label={releasesLabel}
+          onPress={() => void tryOpenExternalUrl(closureReleases)}
+        />
       ) : (
         <SettingsRow
           icon="star"

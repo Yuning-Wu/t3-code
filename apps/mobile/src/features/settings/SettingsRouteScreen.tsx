@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isClosure, storeUpdateAtom } from "../app-store/storeUpdate";
 import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
 import {
   NAVIGATION_TAB_ICONS,
@@ -245,6 +247,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 }
 
 function useSettingsIndexSections(): SettingsListSection[] {
+  const storeUpdate = useAtomValue(storeUpdateAtom);
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const showsHiddenSettings = hiddenSettingsVisible(useHiddenSettingsState());
@@ -328,7 +331,12 @@ function useSettingsIndexSections(): SettingsListSection[] {
           ...page("SettingsLabs", "flask", gt`Labs`),
           terms: showsHiddenSettings ? [msg("Fold background updates")] : [],
         },
-        page("SettingsAbout", "info.circle", gt`About`),
+        page(
+          "SettingsAbout",
+          "info.circle",
+          gt`About`,
+          isClosure && storeUpdate ? { value: gt`Update available` } : undefined,
+        ),
         page("SettingsArchive", "archivebox", gt`Archive`),
       ],
     },

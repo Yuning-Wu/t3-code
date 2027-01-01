@@ -6,7 +6,9 @@
 
 Windows 和 Mac 由每台机器的个人发布器根据提交更新。程序、配置路径和协议标识继续兼容已有安装。Windows 后台切换成功后，支持新版入口的旧窗口会显示「重启以更新」，也可下次启动生效。不要用官方升级命令覆盖个人版。打包时只在**可丢弃的构建副本**中运行 `CLOSURE_STAGING=1 node scripts/closure-brand.ts desktop`，它同步处理原有界面文案和翻译键；开发目录不运行此步骤。
 
-安卓首选主客户端（ARM64），与官方包独立安装，使用自己的服务器配对。打开 [Closure Android](https://github.com/Yuning-Wu/t3-code/actions/workflows/closure-android.yml) 在 main 手动创建草稿；不会随提交发布。先在 Actions secrets 配置 `CLOSURE_ANDROID_KEYSTORE_BASE64`、`CLOSURE_ANDROID_KEYSTORE_PASSWORD`、`CLOSURE_ANDROID_KEY_ALIAS`、`CLOSURE_ANDROID_KEY_PASSWORD`，妥善保管同一签名。工作流构建、签名并验证 APK，附上校验值和许可证。草稿不等于发布，测试包、素材和权限检查完成后再决定是否分发。后续从设置 → 关于打开个人 Releases，安装同一签名的新版本。未启用官方推送、商店更新或 OTA。
+安卓首选主客户端（ARM64），与原版独立安装。登录原 T3 账号会自动添加该账号下的机器，仍可单独扫码直连。启用新设备审批的主机需要已有设备批准。打开 [Closure Android](https://github.com/Yuning-Wu/t3-code/actions/workflows/closure-android.yml) 在 main 手动创建草稿；不会随提交发布。先在 Actions secrets 配置 `CLOSURE_ANDROID_KEYSTORE_BASE64`、`CLOSURE_ANDROID_KEYSTORE_PASSWORD`、`CLOSURE_ANDROID_KEY_ALIAS`、`CLOSURE_ANDROID_KEY_PASSWORD`，妥善保管同一签名。工作流构建、签名并验证 APK，附上校验值和许可证。草稿不等于发布，测试包、素材和权限检查完成后再决定是否分发。新版本从本仓库 GitHub Releases 检查；可在「设置 → 关于」手动检查，下载后选择更新，沿用 Closure 签名和配置，不使用上游商店或 OTA。
+
+发行工作流只从上游示例取公开的登录和中继配置。后台推送另需中继发送方所属 Firebase 项目为 `com.yuningwu.closure` 注册应用，取得匹配包名的配置后才能在构建时指定 `CLOSURE_ANDROID_GOOGLE_SERVICES_FILE`。当前公开包不含推送配置，需提醒时保留原版登录和通知。
 
 ## 新 Mac 安装
 

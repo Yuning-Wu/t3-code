@@ -189,7 +189,8 @@ function useNotificationsReady(): boolean {
 
 export function SettingsNotificationsRouteScreen() {
   const gt = useGT();
-  if (!hasCloudPublicConfig()) {
+  const configured = hasCloudPublicConfig();
+  if (!configured || (Platform.OS === "android" && !supportsAgentAwarenessPush())) {
     return (
       <SettingsScreen title={gt`Notifications`}>
         <ScrollView
@@ -197,7 +198,9 @@ export function SettingsNotificationsRouteScreen() {
           contentContainerClassName="px-5 pt-4"
         >
           <Text className="text-base text-foreground-muted">
-            {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
+            {configured
+              ? gt`This build does not support push notifications. Stay signed in to the original app to keep receiving alerts.`
+              : gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
           </Text>
         </ScrollView>
       </SettingsScreen>
