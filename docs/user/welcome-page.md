@@ -37,8 +37,8 @@ T3 Code scans directories used by Claude Code, Codex, and Pi (turn on Pi under *
 
 - Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects). Use **Review all** to customize the selection.
 - Your home directory, the system temporary directory, and `Downloads` are never offered on their own. Add one as a project first, for example `t3 project add ~`, and it appears in **Review all** with its conversations.
-- Recent Codex conversations without a project under `~/Documents/Codex` are pre-selected together as **No project**. Each keeps its original working folder. Chats assigned to a Codex project follow that project.
-- Conversations active in the last 30 days are imported as active threads. Importing again preserves the status of existing threads.
+- Codex chats kept in its scratch folder count toward their Codex project.
+- Conversations active in the last 30 days are imported so you can continue them in T3 Code.
 
 ### Import limits
 

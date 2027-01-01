@@ -69,6 +69,8 @@ To add a connection anyway, open **Settings → Providers → Add provider → C
 
 On macOS and Windows hosts, new **No project** chats use `scratch/Documents/Codex/YYYY-MM-DD-…` so ChatGPT groups them under Recent instead of showing a folder per chat. The project root remains `scratch`. Existing paths are not moved. Storage cleanup leaves the nested tree alone because imported chats can share folders. Linux hosts keep the direct layout.
 
+When importing, recent Codex conversations without a project under `~/Documents/Codex` are pre-selected as **No project** and keep their original working folders. Chats assigned to a Codex project follow that project. Conversations active in the last 30 days are imported as active threads. Importing again preserves the status of existing threads.
+
 ## Idle sessions
 
 When a resumable Codex thread is open but idle, T3 normally keeps the session warm for 8 minutes. Macs with 8 GiB of memory or less use 2 minutes instead. To choose a different interval, set `T3CODE_CODEX_VIEWED_IDLE_MINUTES` to a whole number from 2 to 30 in the **server's** environment before starting it. Other values use the host default.
