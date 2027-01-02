@@ -17,8 +17,8 @@ vi.mock("./appInit", () => ({
   },
 }));
 vi.mock("./AppRoot", () => ({ AppRoot: () => null }));
-vi.mock("./lib/bootError", () => ({ showBootError: vi.fn() }));
 vi.mock("./i18n/runtime", () => ({ whenLocaleReady: async () => {} }));
+vi.mock("./lib/bootError", () => ({ showBootError: vi.fn() }));
 vi.mock("react-dom/client", () => ({ default: { createRoot: () => ({ render: () => {} }) } }));
 
 // Boots the entry in a fresh page that shares the tab's sessionStorage, as a reload does.
