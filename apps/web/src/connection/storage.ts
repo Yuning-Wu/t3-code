@@ -526,10 +526,28 @@ function removeDatabaseValuesInRange(
   );
 }
 
+const THREAD_CHUNK_BYTES = 65_536;
+
 const unpackThread = (gzip: Uint8Array<ArrayBuffer>) =>
   Effect.tryPromise({
-    try: () =>
-      new Response(new Blob([gzip]).stream().pipeThrough(new DecompressionStream("gzip"))).text(),
+    try: async (signal) => {
+      // Keep small hits in the current task so they can paint with the sidebar.
+      // Let the browser deliver larger inputs in chunks to leave room for input.
+      const bytes =
+        gzip.byteLength <= THREAD_CHUNK_BYTES
+          ? new Response(gzip).body!
+          : new Blob([gzip]).stream();
+      const reader = bytes
+        .pipeThrough(new DecompressionStream("gzip"), { signal })
+        .pipeThrough(new TextDecoderStream())
+        .getReader();
+      let text = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return text;
+        text += value;
+      }
+    },
     catch: (cause) => persistenceError("load-thread", cause),
   });
 
@@ -539,8 +557,8 @@ const packThread = Effect.fn("web.connectionStorage.packThread")(function* (text
   const writer = writable.getWriter();
   const gzip = new Response(readable).arrayBuffer();
   const bytes = new TextEncoder().encode(text);
-  for (let start = 0; start < bytes.length; start += 65_536) {
-    yield* Effect.promise(() => writer.write(bytes.subarray(start, start + 65_536)));
+  for (let start = 0; start < bytes.length; start += THREAD_CHUNK_BYTES) {
+    yield* Effect.promise(() => writer.write(bytes.subarray(start, start + THREAD_CHUNK_BYTES)));
     yield* yieldToBrowserTask;
   }
   yield* Effect.promise(() => writer.close());
@@ -991,6 +1009,9 @@ export const layer = Layer.effectContext(
         })),
     });
     const serverConfigReuse = makeServerConfigReuse();
+    // Share one browser turn on startup so concurrent shell and thread hits can
+    // reach the first render together. Later reads and misses need no extra turn.
+    const firstRestore = yield* Effect.cached(yieldToBrowserTask);
     const cacheStore = Persistence.EnvironmentCacheStore.of({
       loadShell: Effect.fn("Persistence.EnvironmentCacheStore.loadShell")(function (environmentId) {
         return readDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
@@ -1016,6 +1037,7 @@ export const layer = Layer.effectContext(
               removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
             );
           }),
+          Effect.tap((snapshot) => (Option.isSome(snapshot) ? firstRestore : Effect.void)),
           Effect.mapError((cause) => persistenceError("load-shell", cause)),
         );
       }),
@@ -1105,6 +1127,7 @@ export const layer = Layer.effectContext(
                 ),
               );
             }),
+            Effect.tap((snapshot) => (Option.isSome(snapshot) ? firstRestore : Effect.void)),
             Effect.mapError((cause) => persistenceError("load-thread", cause)),
           );
         },

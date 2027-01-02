@@ -7,11 +7,11 @@ import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
 
 import { projectFaviconCache } from "../assets/projectFaviconCache";
-import { makeThreadProjectionFixture } from "../test-fixtures";
+import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import * as ConnectionStorage from "./storage";
 
 describe("IndexedDB shell cache", () => {
-  it.effect("restores the shell while project icons are still loading", () =>
+  it.effect("restores the shell and multi-chunk text without waiting for icons", () =>
     Effect.gen(function* () {
       const cache = yield* Persistence.EnvironmentCacheStore;
       const environmentId = EnvironmentId.make("shell-icons");
@@ -23,10 +23,31 @@ describe("IndexedDB shell cache", () => {
         archivedThreads: [],
       } as const;
       yield* cache.saveShell(environmentId, snapshot);
+      // Vary each line so even the compressed payload spans more than one chunk.
+      const text = Array.from({ length: 32_768 }, (_, i) => `会话📝${i}`).join("\n");
+      const { threadId, visibleTurnItems } = makeStreamingTimelineFixture(text);
+      const base = makeThreadProjectionFixture();
+      const projection = {
+        ...base,
+        thread: {
+          ...base.thread,
+          id: threadId,
+          lineage: { ...base.thread.lineage, rootThreadId: threadId },
+        },
+        turnItems: visibleTurnItems.map((row) => row.item),
+        visibleTurnItems,
+      };
+      yield* cache.saveThread(environmentId, { snapshotSequence: 3, projection });
       const icons = Promise.withResolvers<void>();
       const hydrate = vi.spyOn(projectFaviconCache, "hydrate").mockReturnValue(icons.promise);
       try {
-        expect(yield* cache.loadShell(environmentId)).toEqual(Option.some(snapshot));
+        const [shell, thread] = yield* Effect.all(
+          [cache.loadShell(environmentId), cache.loadThread(environmentId, threadId)],
+          { concurrency: "unbounded" },
+        );
+        expect(shell).toEqual(Option.some(snapshot));
+        const rows = Option.getOrThrow(thread).projection.visibleTurnItems;
+        expect(rows.at(-1)?.item).toMatchObject({ type: "assistant_message", text });
         expect(hydrate).toHaveBeenCalledOnce();
       } finally {
         icons.resolve();
