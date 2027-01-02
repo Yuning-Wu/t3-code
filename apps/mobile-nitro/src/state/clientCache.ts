@@ -1,5 +1,6 @@
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
@@ -9,12 +10,14 @@ import { connectionAtomRuntime } from "../connection/runtime.ts";
 export const clearEnvironmentCaches = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:client-cache:clear",
   concurrency: { mode: "singleFlight", key: () => "clear" },
-  execute: (environmentIds: ReadonlyArray<EnvironmentId>) =>
-    Persistence.EnvironmentCacheStore.pipe(
-      Effect.flatMap((store) =>
-        Effect.forEach(environmentIds, (environmentId) => store.clear(environmentId), {
-          discard: true,
-        }),
-      ),
-    ),
+  execute: Effect.fn("NitroCache.clearEnvironments")(function* (
+    environmentIds: ReadonlyArray<EnvironmentId>,
+  ) {
+    const store = yield* Persistence.EnvironmentCacheStore;
+    const shells = yield* EnvironmentShells.EnvironmentShells;
+    for (const environmentId of environmentIds) {
+      yield* shells.invalidateCache(environmentId);
+      yield* store.clear(environmentId);
+    }
+  }),
 });

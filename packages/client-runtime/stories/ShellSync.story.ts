@@ -15,6 +15,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentShells from "../src/state/environmentShells.ts";
 import {
@@ -28,6 +29,7 @@ import { makeAtomRuntime, recordRpcStream } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Shell } = Story;
+const encodeShellItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
 const {
   CACHED_SEQUENCE,
   CURRENT_ORIGIN,
@@ -1147,10 +1149,52 @@ describe("Spec: Environment Shell Synchronization", () => {
   );
 
   it.effect(
+    "clearing a live shell discards its pending save and reloads even at the same sequence",
+    () => {
+      const box = Shell.familyBox("env-clear-live-shell");
+      return Story.make({ name: "shell-clear-live", hosts: [box] })(
+        Story.Client.registerBearer(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Story.do("clear while the list is open", (state) =>
+          Effect.gen(function* () {
+            const stream = yield* recordRpcStream(
+              state.host(box),
+              ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+              { encode: encodeShellItem },
+            );
+            const shells = Context.get(state.runtimeContext(), EnvironmentShells.EnvironmentShells);
+            const changes = shells.changes(box.environmentId);
+            yield* changes.pipe(Stream.runDrain, Effect.forkScoped);
+            const live = changes.pipe(
+              Stream.filter((current) => current.status === "live"),
+              Stream.runHead,
+              Effect.map((result) => Option.getOrThrow(Option.getOrThrow(result).snapshot)),
+            );
+            const row = (link: ThreadPullRequestLink) =>
+              Shell.snapshot(42, { threads: [{ ...v2ThreadShell, pullRequests: [link] }] });
+            const first = yield* stream.take();
+            first.send(row(STALE_PR_LINK), Shell.synced());
+            expect((yield* live).threads[0]?.pullRequests).toEqual([STALE_PR_LINK]);
+
+            yield* shells.invalidateCache(box.environmentId);
+            state.storage.shellCache.delete(box.environmentId);
+            const next = yield* stream.take();
+            expect(next.input).not.toHaveProperty("afterSequence");
+            expect(next.input).not.toHaveProperty("eventLogId");
+            yield* TestClock.adjust("1 second");
+            expect(state.storage.shellCache.has(box.environmentId)).toBe(false);
+            next.send(row(TEST_PR_LINK), Shell.synced());
+            expect((yield* live).threads[0]?.pullRequests).toEqual([TEST_PR_LINK]);
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
     "overlays optimistic updates on EnvironmentShells, forgets pending at the receipt sequence, and clears shell state on environment removal",
     () => {
       const box = Shell.box("env-shell-queue-and-removal");
-      const encodeShellItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
 
       return Story.make({ name: "shell-queue-and-removal", hosts: [box] })(
         Story.Client.registerBearer(box),

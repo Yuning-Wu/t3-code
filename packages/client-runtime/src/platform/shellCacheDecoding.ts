@@ -4,11 +4,15 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { makeJsonRowReader } from "./jsonRowReader.ts";
-import { StoredOrchestrationShellSnapshot } from "./orchestrationCache.ts";
+import {
+  ORCHESTRATION_CACHE_SCHEMA_VERSION,
+  StoredOrchestrationShellSnapshot,
+} from "./orchestrationCache.ts";
 
 const decodeEnvelope = Schema.decodeUnknownEffect(
   StoredOrchestrationShellSnapshot.mapFields((fields) => ({
     ...fields,
+    schemaVersion: Schema.Literals([4, ORCHESTRATION_CACHE_SCHEMA_VERSION]),
     snapshot: fields.snapshot.mapFields((snapshotFields) => ({
       ...snapshotFields,
       threads: Schema.Array(Schema.Unknown),
@@ -45,7 +49,7 @@ function memoize(decode: (value: unknown) => Option.Option<unknown>) {
  * codec only for rows that are not in the form this app encodes.
  */
 export const decodeStoredShellRows = Effect.fnUntraced(function* (parsed: unknown) {
-  const envelope = yield* decodeEnvelope(parsed);
+  const { schemaVersion, origin, ...envelope } = yield* decodeEnvelope(parsed);
   const readRow = makeJsonRowReader(
     OrchestrationV2ThreadShellJson,
     Object.fromEntries(fieldDecoders.map(([name, decode]) => [name, memoize(decode)])),
@@ -57,5 +61,12 @@ export const decodeStoredShellRows = Effect.fnUntraced(function* (parsed: unknow
   });
   const threads = yield* decodeRows(envelope.snapshot.threads);
   const archivedThreads = yield* decodeRows(envelope.snapshot.archivedThreads);
-  return { ...envelope, snapshot: { ...envelope.snapshot, threads, archivedThreads } };
+  return {
+    ...envelope,
+    schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
+    ...(schemaVersion === ORCHESTRATION_CACHE_SCHEMA_VERSION && origin !== undefined
+      ? { origin }
+      : {}),
+    snapshot: { ...envelope.snapshot, threads, archivedThreads },
+  };
 });

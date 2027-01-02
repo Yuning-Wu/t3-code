@@ -191,6 +191,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     );
   const shells = EnvironmentShells.EnvironmentShells.of({
     changes: shellChanges,
+    invalidateCache: () => Effect.void,
   });
   const runtime = Atom.runtime(
     ThreadCommandQueue.layer.pipe(

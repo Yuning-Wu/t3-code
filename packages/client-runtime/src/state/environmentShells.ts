@@ -273,7 +273,13 @@ interface LiveShell {
   readonly origin: Persistence.ShellCacheOrigin | undefined;
 }
 
-export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
+interface ShellCacheControl {
+  invalidate: Effect.Effect<void>;
+}
+
+export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* (
+  control?: ShellCacheControl,
+) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
@@ -288,6 +294,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
   // Only a removal counts: an environment the registry never listed still saves its cache.
   const isEnvironmentRegistered = (yield* inRegistry) ? inRegistry : Effect.succeed(true);
+  let clearedDuringRead = false;
+  if (control) {
+    control.invalidate = Effect.sync(() => {
+      clearedDuringRead = true;
+    });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        control.invalidate = Effect.void;
+      }),
+    );
+  }
   const cached = yield* cache.loadShell(environmentId).pipe(
     Effect.catch((error) =>
       Effect.logWarning("Could not load cached environment shell.").pipe(
@@ -798,6 +815,21 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
     return receivedAuthoritativeSnapshot;
   });
+
+  if (control) {
+    // Drain any save before storage is cleared. Neither the pending timer nor the shutdown
+    // flush may write the old cursor back while we wait for the replacement snapshot.
+    control.invalidate = snapshotWriteLock.withPermit(
+      persistenceLock.withPermit(
+        Effect.gen(function* () {
+          lastPersisted = undefined;
+          yield* Ref.set(latestLive, Option.none());
+          yield* applyLocked([{ kind: "snapshot-required" }], null);
+        }),
+      ),
+    );
+    if (clearedDuringRead) yield* Ref.set(origin, undefined);
+  }
 
   const verifiedConfigIdentity = new WeakMap<RpcSession, ShellOriginIdentity | null>();
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
@@ -1397,6 +1429,8 @@ export class EnvironmentShells extends Context.Service<
   {
     /** The environment's shell state, then each change, for as long as the stream runs. */
     readonly changes: (environmentId: EnvironmentId) => Stream.Stream<EnvironmentShellState>;
+    /** Before deleting local storage, invalidate live rows for this environment or all of them. */
+    readonly invalidateCache: (environmentId?: EnvironmentId) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentShells") {}
 
@@ -1407,21 +1441,32 @@ const make = Effect.gen(function* () {
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentShells.sync")(function* (environmentId: EnvironmentId) {
       const state = yield* SubscriptionRef.make(EMPTY_SHELL_STATE);
+      const control: ShellCacheControl = { invalidate: Effect.void };
       yield* followStreamInEnvironment(
         environmentId,
-        Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
+        Stream.unwrap(makeEnvironmentShellState(control).pipe(Effect.map(SubscriptionRef.changes))),
         { onRemoved: Stream.make(EMPTY_SHELL_STATE) },
       ).pipe(
         Stream.runForEach((next) => SubscriptionRef.set(state, next)),
         Effect.forkScoped,
       );
-      return state;
+      return { state, control };
     }),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
   });
   return EnvironmentShells.of({
     changes: (environmentId) =>
-      Stream.unwrap(Effect.map(RcMap.get(states, environmentId), SubscriptionRef.changes)),
+      Stream.unwrap(
+        Effect.map(RcMap.get(states, environmentId), ({ state }) => SubscriptionRef.changes(state)),
+      ),
+    invalidateCache: Effect.fn("EnvironmentShells.invalidateCache")(function* (environmentId) {
+      const ids =
+        environmentId === undefined ? Array.from(yield* RcMap.keys(states)) : [environmentId];
+      for (const id of ids) {
+        const active = yield* RcMap.getOption(states, id);
+        if (Option.isSome(active)) yield* active.value.control.invalidate;
+      }
+    }, Effect.scoped),
   });
 });
 

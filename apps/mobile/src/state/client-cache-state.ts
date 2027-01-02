@@ -1,10 +1,11 @@
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import { connectionAtomRuntime } from "../connection/runtime";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
-import * as Runtime from "../lib/runtime";
 
 export interface EnvironmentClientCacheSummary {
   readonly environmentId: EnvironmentId;
@@ -59,9 +60,7 @@ function aggregateCacheSummary(
   };
 }
 
-const clientCacheRuntime = Atom.runtime(Runtime.layer);
-
-export const clientCacheSummaryAtom = clientCacheRuntime
+export const clientCacheSummaryAtom = connectionAtomRuntime
   .atom(
     MobileDatabase.MobileDatabase.pipe(
       Effect.flatMap((database) => database.inspectCaches),
@@ -70,24 +69,23 @@ export const clientCacheSummaryAtom = clientCacheRuntime
   )
   .pipe(Atom.withLabel("mobile:client-cache:summary"));
 
-export const clearClientCacheAtom = clientCacheRuntime
+export const clearClientCacheAtom = connectionAtomRuntime
   .fn((scope: ClientCacheClearScope, get) =>
-    Effect.promise(() =>
-      scope.type === "all"
-        ? projectFaviconDatabaseCache.clearAll()
-        : projectFaviconDatabaseCache.clearEnvironment(scope.environmentId),
-    ).pipe(
-      Effect.andThen(MobileDatabase.MobileDatabase),
-      Effect.flatMap((database) =>
-        scope.type === "all"
-          ? database.clearAllCaches
-          : database.clearEnvironmentCache(scope.environmentId),
-      ),
-      Effect.tap(() =>
-        Effect.sync(() => {
-          get.refresh(clientCacheSummaryAtom);
-        }),
-      ),
-    ),
+    Effect.gen(function* () {
+      const shells = yield* EnvironmentShells.EnvironmentShells;
+      const database = yield* MobileDatabase.MobileDatabase;
+      if (scope.type === "all") {
+        yield* shells.invalidateCache();
+        yield* Effect.promise(() => projectFaviconDatabaseCache.clearAll());
+        yield* database.clearAllCaches;
+      } else {
+        yield* shells.invalidateCache(scope.environmentId);
+        yield* Effect.promise(() =>
+          projectFaviconDatabaseCache.clearEnvironment(scope.environmentId),
+        );
+        yield* database.clearEnvironmentCache(scope.environmentId);
+      }
+      get.refresh(clientCacheSummaryAtom);
+    }),
   )
   .pipe(Atom.withLabel("mobile:client-cache:clear"));

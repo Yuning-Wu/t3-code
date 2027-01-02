@@ -50,6 +50,9 @@ export const EVENT_LOG_PRUNE_MARK = "event-log-prune-mark";
 /** One row per server run, in start order; its sequence is the log's head when that run began. */
 const EVENT_LOG_RUN_PREFIX = "event-log-run:";
 const RETAINED_EVENT_LOG_RUNS = 1_000;
+// A v1 run may have supplied rows to clients that dropped PR source and release metadata.
+// Replay cannot replace those rows until the PR changes again.
+const SHELL_REPLAY_VERSION = 2;
 
 export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Event
   ? Event extends ApplicationProjectEvent
@@ -134,12 +137,13 @@ export class OrchestrationEventStore extends Context.Service<
     readonly eventLogId: string;
 
     /**
-     * False when this log does not hold what the cursor's reader saw: the database was restored from
-     * a backup taken before it. A cursor without an id, from an older client, is trusted.
+     * A restore can drop a cursor's history. Shells also need compatible baseline rows.
+     * A cursor without an id, from an older client, is trusted.
      */
     readonly holdsCursor: (cursor: {
       readonly sequence: number;
       readonly eventLogId: string | undefined;
+      readonly scope?: "shell" | "thread";
     }) => boolean;
 
     /** Unknown event types fail unless skipUnknownEventTypes logs and drops them; only client replay may opt in. */
@@ -443,21 +447,31 @@ const makeEventStore = Effect.gen(function* () {
       INSERT INTO orchestration_v2_projection_metadata (
         projection_name, schema_version, last_sequence, updated_at
       )
-      SELECT ${EVENT_LOG_RUN_PREFIX} || lower(hex(randomblob(8))), 1,
+      SELECT ${EVENT_LOG_RUN_PREFIX} || lower(hex(randomblob(8))), ${SHELL_REPLAY_VERSION},
         COALESCE((SELECT MAX(sequence) FROM orchestration_events), 0),
         ${DateTime.formatIso(yield* DateTime.now)}
     `;
-    return yield* sql<{ readonly id: string; readonly startedAfter: number }>`
+    return yield* sql<{
+      readonly id: string;
+      readonly startedAfter: number;
+      readonly shellVersion: number;
+    }>`
       SELECT substr(projection_name, ${EVENT_LOG_RUN_PREFIX.length + 1}) AS id,
-        last_sequence AS "startedAfter"
+        last_sequence AS "startedAfter", schema_version AS "shellVersion"
       FROM orchestration_v2_projection_metadata
       WHERE projection_name LIKE ${`${EVENT_LOG_RUN_PREFIX}%`}
       ORDER BY rowid
     `;
   }).pipe(sql.withTransaction, Effect.orDie);
   const eventLogId = runs.at(-1)!.id;
-  const runEnds = new Map(
-    runs.map((run, index) => [run.id, runs[index + 1]?.startedAfter ?? Infinity] as const),
+  const cursors = new Map(
+    runs.map(
+      (run, index) =>
+        [
+          run.id,
+          { through: runs[index + 1]?.startedAfter ?? Infinity, shellVersion: run.shellVersion },
+        ] as const,
+    ),
   );
   if (runs.length > RETAINED_EVENT_LOG_RUNS) {
     yield* sql`
@@ -1020,8 +1034,15 @@ const makeEventStore = Effect.gen(function* () {
     latestApplicationSequence,
     prunedThroughSequence,
     eventLogId,
-    holdsCursor: (cursor) =>
-      cursor.eventLogId === undefined || cursor.sequence <= (runEnds.get(cursor.eventLogId) ?? -1),
+    holdsCursor: (cursor) => {
+      if (cursor.eventLogId === undefined) return true;
+      const run = cursors.get(cursor.eventLogId);
+      return (
+        run !== undefined &&
+        cursor.sequence <= run.through &&
+        (cursor.scope !== "shell" || run.shellVersion === SHELL_REPLAY_VERSION)
+      );
+    },
     readApplicationEvents: catchUpApplicationEvents,
     shellChangesAfter: (afterSequence) =>
       Effect.sync(() => shellChanges.changesAfter(afterSequence)),

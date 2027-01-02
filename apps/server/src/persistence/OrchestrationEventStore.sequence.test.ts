@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { planShellResume } from "../orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
@@ -205,6 +206,27 @@ it.effect(
       );
       assert.isAbove(liveSequence, highWater);
     }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
+);
+
+it.effect("refreshes pre-PR-metadata shell rows once without expiring thread cursors", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_metadata
+        (projection_name, schema_version, last_sequence, updated_at)
+      VALUES ('event-log-run:before-pr-metadata', 1, 0, ${occurredAt})
+    `;
+    const start = Effect.map(
+      Layer.build(Layer.fresh(OrchestrationEventStore.layer)),
+      Context.get(OrchestrationEventStore.OrchestrationEventStore),
+    );
+    const first = yield* start;
+    const current = yield* start;
+    const resume = (id: string) => planShellResume(current, 0, 0, Effect.succeed([]), id);
+    assert.isTrue(current.holdsCursor({ sequence: 0, eventLogId: "before-pr-metadata" }));
+    assert.deepEqual(yield* resume("before-pr-metadata"), { kind: "snapshot" });
+    assert.deepEqual(yield* resume(first.eventLogId), { kind: "events", throughSequence: 0 });
+  }).pipe(Effect.scoped, Effect.provide(Layer.fresh(SqlitePersistence.layerMemory))),
 );
 
 it.effect("holds a cursor across a restart, but not one a restored backup never reached", () =>

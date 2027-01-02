@@ -577,6 +577,32 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
+  it.effect("keeps legacy rows offline but resumes only after refreshing their PR metadata", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const origin = {
+        serverVersion: "0.1.18",
+        databaseMigration: 154,
+        omitIdleSubagents: true,
+        omitOlderSettled: true,
+        snapshotAt: 1_000,
+      };
+      const id = cacheId(ENVIRONMENT_ID, "shell", "snapshot");
+      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
+      const old = { ...JSON.parse(memory.values.get(id)!), schemaVersion: 4 };
+      memory.values.set(id, JSON.stringify(old));
+      const cached = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
+      expect(cached.threads[0]?.id).toBe(THREAD_ID);
+      expect(cached.origin).toBeUndefined();
+
+      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
+      expect(Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID)).origin).toEqual(origin);
+    }),
+  );
+
   it.effect("returns cached threads without scanning icons or decoding pull request links", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
