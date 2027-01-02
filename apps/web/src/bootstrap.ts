@@ -1,7 +1,8 @@
 import { isGuestPage } from "./guestPage";
-import { hasConfiguredBackend, isHostedStaticApp } from "./hostedApp";
 import { showBootError } from "./lib/bootError";
 import { chunkLoadState, handleChunkLoadErrors } from "./lib/chunkReloadGuard";
+
+import { hasConfiguredBackend, isHostedStaticApp } from "./hostedApp";
 
 handleChunkLoadErrors();
 

@@ -8,8 +8,8 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { getClientSettings } from "../hooks/useSettings";
 import { draftHasUnsentWork } from "./draftHasUnsentWork";
+import { getClientSettings } from "../hooks/useSettings";
 import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";

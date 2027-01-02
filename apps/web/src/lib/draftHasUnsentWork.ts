@@ -3,16 +3,16 @@ import { countPreparingComposerImages } from "../components/chat/preparingCompos
 import {
   composerDraftHasUserContent,
   composerTargetKey,
-  type DraftId,
+  type ComposerThreadTarget,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { hasActiveVoiceInput } from "../speech/voiceInputSession";
 
 /** Whether a draft holds content, preparing images, pending keys or active dictation. */
-export function draftHasUnsentWork(draftId: DraftId): boolean {
-  const key = composerTargetKey(draftId);
+export function draftHasUnsentWork(target: ComposerThreadTarget): boolean {
+  const key = composerTargetKey(target);
   return (
-    composerDraftHasUserContent(useComposerDraftStore.getState().getComposerDraft(draftId)) ||
+    composerDraftHasUserContent(useComposerDraftStore.getState().getComposerDraft(target)) ||
     countPreparingComposerImages(key) > 0 ||
     hasPendingKeys(key) ||
     hasActiveVoiceInput(key)
