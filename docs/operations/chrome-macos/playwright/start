@@ -2,7 +2,11 @@
 set -eu
 umask 077
 here=$(CDPATH= cd "$(dirname "$0")" && pwd)
-node_bin=$(cat "$here/node-path")
+if [ -f "$here/node-path" ]; then
+  node_bin=$(cat "$here/node-path")
+else
+  node_bin=$(command -v node || printf '%s\n' /opt/homebrew/bin/node)
+fi
 if [ ! -x "$node_bin" ]; then
   echo 'Node path changed. Refresh node-path using the macOS setup guide.' >&2
   exit 1
@@ -10,9 +14,21 @@ fi
 PLAYWRIGHT_MCP_EXTENSION_TOKEN=$(/usr/bin/security find-generic-password -s local.t3.playwright-extension -a "$(/usr/bin/id -un)" -w)
 test -n "$PLAYWRIGHT_MCP_EXTENSION_TOKEN" || exit 1
 export PLAYWRIGHT_MCP_EXTENSION_TOKEN
-exec "$node_bin" "$here/node_modules/@playwright/mcp/cli.js" \
+set -- \
   --extension --browser chrome --profile-dir-name "${T3_CHROME_PROFILE:-Default}" \
   --background --session-name "${PLAYWRIGHT_MCP_SESSION_NAME:-T3 Code}" \
   --session-color "${PLAYWRIGHT_MCP_SESSION_COLOR:-cyan}" \
   --idle-timeout "${PLAYWRIGHT_MCP_IDLE_TIMEOUT:-180000}" \
-  --init-page "$here/release-empty.cjs" --caps devtools --no-webmcp
+  --output-dir "${PLAYWRIGHT_MCP_OUTPUT_DIR:-/tmp/playwright-mcp}" \
+  --init-page "${PLAYWRIGHT_MCP_INIT_PAGE:-$here/release-empty.cjs}" \
+  --caps "${PLAYWRIGHT_MCP_CAPS:-devtools}" --no-webmcp
+case "${PLAYWRIGHT_MCP_RESUME_SESSION:-}" in
+  1|true|TRUE) set -- "$@" --resume-session ;;
+esac
+case "${PLAYWRIGHT_MCP_CLOSE_TABS_ON_DISCONNECT:-}" in
+  1|true|TRUE) set -- "$@" --close-tabs-on-disconnect ;;
+esac
+if [ "${PLAYWRIGHT_MCP_RESUME_SESSION:-}" = "true" ] || [ "${PLAYWRIGHT_MCP_CLOSE_TABS_ON_DISCONNECT:-}" = "true" ]; then
+  "$node_bin" "$here/reconcile-orphans.mjs" >/dev/null 2>&1 || true
+fi
+exec "$node_bin" "$here/node_modules/@playwright/mcp/cli.js" "$@"

@@ -51,7 +51,7 @@ sh docs/operations/chrome-macos/install-playwright.sh
 }
 ```
 
-[启动器](./playwright/start)默认启用青色任务组、最后一页关闭后自动断连和 3 分钟空闲超时。按需切换由 Agent 按[操作流程](./playwright/tabs.md)执行，项目优先，完成后恢复开关。工具不可用时报告缺少的环节，不开启 9222，不让两个扩展同时调试同一页。
+[启动器](./playwright/start)默认启用青色任务组、最后一页关闭后自动断连和 3 分钟空闲超时。按需切换由 Agent 按[操作流程](./playwright/tabs.md)执行，项目优先，完成后恢复开关。若作为独立 ACP 提供方（如 Antigravity `~/.gemini/config/mcp_config.json`）的常驻默认浏览器通道，可在 `env` 中设置 `PLAYWRIGHT_MCP_IDLE_TIMEOUT=5400000`、`PLAYWRIGHT_MCP_RESUME_SESSION=true` 与 `PLAYWRIGHT_MCP_CLOSE_TABS_ON_DISCONNECT=true`，使长任务期内始终复用单组单页并在断开或进程退出时自动清理受管临时页与崩溃孤儿页。工具不可用时报告缺少的环节，不开启 9222，不让两个扩展同时调试同一页。
 
 ## 3. 在新对话验收
 

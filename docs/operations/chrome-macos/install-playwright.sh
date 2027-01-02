@@ -23,7 +23,7 @@ chmod 700 "$stage/start"
   # The standalone lockfile already carries the root dependency manifest.
   "$node_bin" -e 'require("node:fs").writeFileSync("package.json", JSON.stringify(require("./package-lock.json").packages[""]))'
   npm ci --ignore-scripts --no-fund --no-audit
-  "$node_bin" --test verify-tabs.mjs verify-release.mjs
+  "$node_bin" --test verify-tabs.mjs verify-release.mjs verify-reconcile.mjs
   "$node_bin" node_modules/@playwright/mcp/cli.js --version
 )
 mv "$stage" "$dest"
