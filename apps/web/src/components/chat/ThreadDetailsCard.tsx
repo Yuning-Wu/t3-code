@@ -103,6 +103,8 @@ export function ThreadDetailsCard({
     panels.setThreadPanelOpen(threadRef, "inline", true);
   }, [mode, popoverOpen, threadRef]);
   const { environmentId, threadId } = threadRef;
+  // Render the children first so the compiler can cache the ref independently.
+  const content = children(density);
   const observeContent = (element: HTMLDivElement) => {
     if (density === "essential") return;
     const measure = () => {
@@ -152,7 +154,7 @@ export function ThreadDetailsCard({
       data-thread-details-card
     >
       <ScrollArea scrollFade className="min-h-0">
-        <div ref={observeContent}>{children(density)}</div>
+        <div ref={observeContent}>{content}</div>
       </ScrollArea>
     </div>
   );
