@@ -19,6 +19,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -68,6 +69,10 @@ const SSH_READY_TIMEOUT_MS = 20_000;
 const SSH_READY_PROBE_TIMEOUT_MS = 1_000;
 // Probes through the forward pay several link round trips, about 4s at a 1s RTT.
 const SSH_TUNNEL_READY_PROBE_TIMEOUT_MS = 5_000;
+// A retry includes an identity check and the supervisor's backoff. An isolated
+// slow probe hours ago must not count against the next reconnect.
+const SILENT_FORWARD_WINDOW_MS = 45_000;
+const REPLACEMENT_FORWARD_TIMEOUT_MS = 8_000;
 const TUNNEL_SHUTDOWN_TIMEOUT_MS = 2_000;
 const TUNNEL_STDERR_TAIL_CHARS = 16_384;
 const REMOTE_READY_TIMEOUT_MS = 60_000;
@@ -136,6 +141,7 @@ interface SshTunnelEntry {
   readonly key: string;
   readonly target: DesktopSshEnvironmentTarget;
   readonly remotePort: number;
+  readonly remoteHost: "127.0.0.1" | "::1";
   readonly remoteServerKind: "external" | "managed" | null;
   readonly localPort: number;
   readonly httpBaseUrl: string;
@@ -1795,6 +1801,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
   readonly authOptions: SshAuth.SshAuthOptions;
+  readonly replacement?: boolean;
   /** Forward through this live ControlMaster instead of signing in again. */
   readonly controlPath: string | null;
   readonly remoteServerKind: "external" | "managed" | null;
@@ -1843,7 +1850,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "-o",
     "ControlPersist=no",
     "-o",
-    "ServerAliveInterval=15",
+    "ServerAliveInterval=5",
     "-o",
     "ServerAliveCountMax=3",
     "-n",
@@ -1947,6 +1954,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     key: input.key,
     target: input.resolvedTarget,
     remotePort: input.remotePort,
+    remoteHost: input.remoteHost,
     remoteServerKind: input.remoteServerKind,
     localPort: input.localPort,
     httpBaseUrl: input.httpBaseUrl,
@@ -2035,8 +2043,11 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         const localPortAvailableExit = yield* Effect.exit(
           net.canListenOnHost(input.localPort, "127.0.0.1"),
         );
+        // A speculative forward must never open a second diagnostic SSH session.
         const remoteLogTailExit = yield* Effect.exit(
-          readRemoteServerLogTail(input.resolvedTarget, input.authOptions),
+          input.replacement
+            ? Effect.succeed("")
+            : readRemoteServerLogTail(input.resolvedTarget, input.authOptions),
         );
         const processRunning = Exit.isSuccess(processRunningExit) ? processRunningExit.value : null;
         const localPortAvailable = Exit.isSuccess(localPortAvailableExit)
@@ -2159,6 +2170,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   yield* Scope.addFinalizer(managerScope, closeAllTunnels);
 
   const unverifiedTunnels = new WeakSet<SshTunnelEntry>();
+  const silentForwards = new WeakMap<SshTunnelEntry, number>();
   const markTunnelsUnverified = Effect.sync(() => {
     for (const entry of tunnels.values()) unverifiedTunnels.add(entry);
   });
@@ -2282,19 +2294,32 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     readonly key: string;
     readonly resolvedTarget: DesktopSshEnvironmentTarget;
     readonly runner?: RemoteT3RunnerOptions;
+    readonly replacing?: SshTunnelEntry;
   }): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logDebug("ssh.environment.tunnel.create.start", {
       ...sshTargetLogFields(input.resolvedTarget),
       ...sshRunnerLogFields(input.runner),
       key: input.key,
     });
-    const launcherId = yield* resolveLauncherId;
-    const remoteLaunch = yield* runWithSshAuth({
-      key: input.key,
-      target: input.resolvedTarget,
-      operation: (authOptions) =>
-        launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
-    });
+    // When a forward goes silent the server may be perfectly healthy. Try a
+    // new transport to the same loopback endpoint without running a launcher.
+    const remoteLaunch =
+      input.replacing ??
+      (yield* runWithSshAuth({
+        key: input.key,
+        target: input.resolvedTarget,
+        operation: (authOptions) =>
+          resolveLauncherId.pipe(
+            Effect.flatMap((launcherId) =>
+              launchOrReuseRemoteServer(
+                input.resolvedTarget,
+                authOptions,
+                input.runner,
+                launcherId,
+              ),
+            ),
+          ),
+      }));
     const remotePort = remoteLaunch.remotePort;
     yield* Effect.logDebug("ssh.environment.remotePort.ready", {
       ...sshTargetLogFields(input.resolvedTarget),
@@ -2302,7 +2327,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       remotePort,
       remoteServerKind: remoteLaunch.remoteServerKind,
     });
-    const localPort = yield* reserveLocalTunnelPort(preferredPorts.get(input.key));
+    const localPort = yield* reserveLocalTunnelPort(
+      input.replacing ? undefined : preferredPorts.get(input.key),
+    );
     const httpBaseUrl = `http://127.0.0.1:${localPort}/`;
     const wsBaseUrl = `ws://127.0.0.1:${localPort}/`;
     yield* Effect.logDebug("ssh.environment.localPort.reserved", {
@@ -2312,37 +2339,51 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       remotePort,
     });
     const entryScope = yield* Scope.make("sequential");
-    const tunnelEntry = yield* runWithSshAuth({
-      key: input.key,
-      target: input.resolvedTarget,
-      operation: (authOptions) => {
-        const start = (controlPath: string | null) =>
-          startSshTunnel({
-            key: input.key,
-            resolvedTarget: input.resolvedTarget,
-            remotePort,
-            remoteHost: remoteLaunch.remoteHost,
-            localPort,
-            httpBaseUrl,
-            wsBaseUrl,
-            authOptions,
-            controlPath,
-            remoteServerKind: remoteLaunch.remoteServerKind,
-            scope: entryScope,
-          });
-        // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
-        // ControlMaster already has. Without one, the auth failure goes on to the password prompt.
-        return start(null).pipe(
-          Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
-            findLiveControlPath(input.resolvedTarget).pipe(
-              Effect.flatMap((controlPath) =>
-                controlPath === null ? Effect.fail(error) : start(controlPath),
+    const start = (authOptions: SshAuth.SshAuthOptions, controlPath: string | null) =>
+      startSshTunnel({
+        key: input.key,
+        resolvedTarget: input.resolvedTarget,
+        remotePort,
+        remoteHost: remoteLaunch.remoteHost,
+        localPort,
+        httpBaseUrl,
+        wsBaseUrl,
+        authOptions,
+        controlPath,
+        remoteServerKind: remoteLaunch.remoteServerKind,
+        scope: entryScope,
+        replacement: input.replacing !== undefined,
+      });
+    const open = input.replacing
+      ? start({ batchMode: "yes", interactiveAuth: false }, null).pipe(
+          Effect.timeoutOrElse({
+            duration: Duration.millis(REPLACEMENT_FORWARD_TIMEOUT_MS),
+            orElse: () =>
+              Effect.fail(
+                new SshReadinessError({ message: "Replacement SSH forward did not become ready." }),
               ),
-            ),
-          ),
-        );
-      },
-    }).pipe(Effect.onError(() => Scope.close(entryScope, Exit.void).pipe(Effect.ignore)));
+          }),
+        )
+      : runWithSshAuth({
+          key: input.key,
+          target: input.resolvedTarget,
+          operation: (authOptions) => {
+            // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
+            // ControlMaster already has. Without one, the auth failure goes on to the password prompt.
+            return start(authOptions, null).pipe(
+              Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
+                findLiveControlPath(input.resolvedTarget).pipe(
+                  Effect.flatMap((controlPath) =>
+                    controlPath === null ? Effect.fail(error) : start(authOptions, controlPath),
+                  ),
+                ),
+              ),
+            );
+          },
+        });
+    const tunnelEntry = yield* open.pipe(
+      Effect.onError(() => Scope.close(entryScope, Exit.void).pipe(Effect.ignore)),
+    );
     tunnels.set(input.key, tunnelEntry);
     preferredPorts.set(input.key, localPort);
     const spawnerService = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -2405,6 +2446,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         });
       }).pipe(Effect.ignore),
     );
+    // Retire the old process only after the verified replacement owns the key.
+    // Its finalizer can then close just that forward without stopping the server.
+    if (input.replacing) yield* closeTunnelEntry(input.replacing);
     yield* Effect.logDebug("ssh.environment.tunnel.create.succeeded", {
       ...sshTargetLogFields(input.resolvedTarget),
       key: input.key,
@@ -2456,15 +2500,35 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ),
           )
         : Exit.fail(new SshReadinessError({ message: "The SSH tunnel process exited." }));
-      // ssh closes the channel when nothing listens remotely, so a forward that
-      // is up but got no answer leads to a live server that is only slow.
-      const keepSlowForward =
+      // A listening local port doesn't tell us whether the SSH transport still passes traffic.
+      // Recheck process ownership after the probe, which can outlast a keepalive failure.
+      const silentForward =
         Exit.isFailure(readinessExit) &&
         !answered &&
         sshRunning &&
         !unverifiedTunnels.has(entry) &&
+        (yield* entry.process.isRunning.pipe(Effect.orElseSucceed(() => false))) &&
         (yield* (yield* NetService.NetService).hasListenerOnHost(entry.localPort, "127.0.0.1"));
-      if (keepSlowForward) {
+      if (silentForward) {
+        const now = yield* Clock.currentTimeMillis;
+        const last = silentForwards.get(entry);
+        if (
+          last !== undefined &&
+          now >= last &&
+          now - last <= SILENT_FORWARD_WINDOW_MS &&
+          !pendingClaims.has(entry)
+        ) {
+          // Require two more misses after a failed attempt. Leave the old
+          // transport available if the outage affects both connections.
+          silentForwards.delete(entry);
+          yield* Effect.logWarning("ssh.environment.tunnel.existing.unresponsive", {
+            ...sshTargetLogFields(resolvedTarget),
+            localPort: entry.localPort,
+            sinceLastProbeMs: now - last,
+          });
+          return yield* createTunnelEntry({ key, resolvedTarget, replacing: entry });
+        }
+        silentForwards.set(entry, now);
         yield* Effect.logWarning("ssh.environment.tunnel.existing.slow", {
           ...sshTargetLogFields(resolvedTarget),
           key,
@@ -2474,6 +2538,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         return entry;
       }
       if (Exit.isSuccess(readinessExit)) {
+        silentForwards.delete(entry);
         unverifiedTunnels.delete(entry);
         yield* Effect.logDebug("ssh.environment.tunnel.reused", {
           ...sshTargetLogFields(resolvedTarget),

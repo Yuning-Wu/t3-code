@@ -190,7 +190,13 @@ export const fetchSshEnvironmentDescriptor = DesktopIpc.makeIpcMethod({
   result: ExecutionEnvironmentDescriptor,
   handler: Effect.fn("desktop.ipc.sshEnvironment.fetchDescriptor")(function* ({ httpBaseUrl }) {
     return yield* withLoopbackSshApi("fetch-environment-descriptor", (resolvedHttpBaseUrl) =>
-      fetchRemoteEnvironmentDescriptor({ httpBaseUrl: resolvedHttpBaseUrl }),
+      // A second HTTP connection would share the same stalled SSH transport.
+      // Allow the same five seconds as the forward's readiness probe before retrying.
+      fetchRemoteEnvironmentDescriptor({
+        httpBaseUrl: resolvedHttpBaseUrl,
+        timeoutMs: 5_000,
+        hedge: false,
+      }),
     )(httpBaseUrl);
   }),
 });

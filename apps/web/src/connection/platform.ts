@@ -212,12 +212,14 @@ function sshPreparationError(cause: unknown) {
   });
 }
 
-// IPC keeps running after its waiter is interrupted. A retry can adopt only
-// that interrupted waiter's unfinished setup.
-const pendingSshSetups = new Map<
-  string,
-  { readonly promise: Promise<DesktopSshEnvironmentBootstrap>; signal: AbortSignal }
->();
+// IPC outlives an interrupted waiter. Reconnects can share the tunnel setup,
+// but a pairing credential or onboarding claim must have a single consumer.
+type SshSetupMode = "reconnect" | "pair" | "claim";
+interface PendingSshSetup {
+  readonly promise: Promise<DesktopSshEnvironmentBootstrap>;
+  signal: AbortSignal;
+}
+const pendingSshSetups = new WeakMap<DesktopBridge, Map<string, PendingSshSetup>>();
 
 const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
   Effect.tryPromise({
@@ -225,32 +227,37 @@ const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
     catch: sshPreparationError,
   }).pipe(Effect.ignore({ log: "Warn" }));
 
-const sshSetupKey = (target: DesktopSshEnvironmentTarget, claimTunnel: boolean) =>
-  `${claimTunnel}:${sshTargetKey(target)}`;
+const sshSetupKey = (target: DesktopSshEnvironmentTarget, mode: SshSetupMode) =>
+  `${mode}:${sshTargetKey(target)}`;
 
 const ensureDesktopSshEnvironment = (
   bridge: DesktopBridge,
   target: DesktopSshEnvironmentTarget,
-  claimTunnel: boolean,
+  mode: SshSetupMode,
 ) =>
   Effect.tryPromise({
     try: (signal) => {
-      const key = sshSetupKey(target, claimTunnel);
-      const pending = pendingSshSetups.get(key);
-      if (pending?.signal.aborted) {
+      let setups = pendingSshSetups.get(bridge);
+      if (!setups) {
+        setups = new Map();
+        pendingSshSetups.set(bridge, setups);
+      }
+      const key = sshSetupKey(target, mode);
+      const pending = setups.get(key);
+      if (pending && (mode === "reconnect" || pending.signal.aborted)) {
         pending.signal = signal;
         return pending.promise;
       }
       const setup = {
         promise: bridge.ensureSshEnvironment(target, {
-          issuePairingToken: true,
-          ...(claimTunnel ? { claimTunnel } : {}),
+          issuePairingToken: mode !== "reconnect",
+          ...(mode === "claim" ? { claimTunnel: true } : {}),
         }),
         signal,
       };
-      pendingSshSetups.set(key, setup);
+      setups.set(key, setup);
       const forget = () => {
-        if (pendingSshSetups.get(key) === setup) pendingSshSetups.delete(key);
+        if (setups.get(key) === setup) setups.delete(key);
       };
       void setup.promise.then((bootstrap) => {
         forget();
@@ -273,7 +280,9 @@ export const provisionDesktopSshEnvironment = Effect.fn(
 ) {
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const bootstrap = yield* restore(ensureDesktopSshEnvironment(bridge, target, claimTunnel));
+      const bootstrap = yield* restore(
+        ensureDesktopSshEnvironment(bridge, target, claimTunnel ? "claim" : "pair"),
+      );
       const claim = bootstrap.tunnelClaim;
       const provisioned = yield* restore(
         authenticateDesktopSshEnvironment(bridge, bootstrap, expectedEnvironmentId),
@@ -361,19 +370,16 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       readonly bearerToken?: string;
     },
   ) {
-    const m = yield* Effect.promise(() => getMessages());
     const bearerToken = input.bearerToken;
     if (bearerToken !== undefined) {
-      const bootstrap = yield* Effect.tryPromise({
-        try: () => bridge.ensureSshEnvironment(input.target, { issuePairingToken: false }),
-        catch: sshPreparationError,
-      });
+      const bootstrap = yield* ensureDesktopSshEnvironment(bridge, input.target, "reconnect");
       // Check identity before sending saved credentials or pairing.
       const descriptor = yield* Effect.tryPromise({
         try: () => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl),
         catch: sshPreparationError,
       });
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
+        const m = yield* Effect.promise(() => getMessages());
         return yield* new ConnectionBlockedError({
           reason: "configuration",
           detail: m(
@@ -526,8 +532,10 @@ const layerCapabilities = Layer.effectContext(
         if (bridge === undefined) {
           return;
         }
-        pendingSshSetups.delete(sshSetupKey(target, false));
-        pendingSshSetups.delete(sshSetupKey(target, true));
+        const setups = pendingSshSetups.get(bridge);
+        setups?.delete(sshSetupKey(target, "reconnect"));
+        setups?.delete(sshSetupKey(target, "pair"));
+        setups?.delete(sshSetupKey(target, "claim"));
         yield* Effect.tryPromise({
           try: () => bridge.disconnectSshEnvironment(target),
           catch: (cause) =>

@@ -282,6 +282,76 @@ describe("desktop SSH pairing", () => {
     }),
   );
 
+  it.effect("shares a pending reconnect across retries but checks each caller's identity", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      const setup = pendingSetup();
+      const ensure = vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
+      const session = vi.spyOn(bridge, "fetchSshSessionState");
+      const reconnect = (bearerToken: string, id = "environment-ssh") =>
+        prepareDesktopSshEnvironment(bridge, {
+          target: TARGET,
+          expectedEnvironmentId: EnvironmentId.make(id),
+          bearerToken,
+        });
+      const first = yield* Effect.forkChild(reconnect("interrupted"), { startImmediately: true });
+      expect(ensure).toHaveBeenCalledOnce();
+      yield* Fiber.interrupt(first);
+      const retry = yield* Effect.forkChild(reconnect("retry"), { startImmediately: true });
+      const other = yield* Effect.forkChild(reconnect("other", "other-machine").pipe(Effect.flip), {
+        startImmediately: true,
+      });
+      setup.resolve({ ...SSH_BOOTSTRAP, pairingToken: null });
+      expect((yield* Fiber.join(retry)).bearerToken).toBe("retry");
+      expect(yield* Fiber.join(other)).toMatchObject({ reason: "configuration" });
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, { issuePairingToken: false });
+      expect(session).toHaveBeenCalledExactlyOnceWith(SSH_BOOTSTRAP.httpBaseUrl, "retry");
+
+      yield* reconnect("later");
+      expect(ensure).toHaveBeenCalledTimes(2);
+    }),
+  );
+
+  it.effect("keeps reconnects separate across bridges, targets and pairing attempts", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      const otherBridge = makeBridge([]);
+      const setup = pendingSetup();
+      const ensure = vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
+      const otherEnsure = vi.spyOn(otherBridge, "ensureSshEnvironment");
+      const input = {
+        target: TARGET,
+        expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+        bearerToken: "saved-token",
+      };
+      const first = yield* Effect.forkChild(prepareDesktopSshEnvironment(bridge, input), {
+        startImmediately: true,
+      });
+      const other = yield* Effect.forkChild(prepareDesktopSshEnvironment(otherBridge, input), {
+        startImmediately: true,
+      });
+      const port = yield* Effect.forkChild(
+        prepareDesktopSshEnvironment(bridge, {
+          ...input,
+          target: { ...TARGET, port: 2222 },
+        }),
+        { startImmediately: true },
+      );
+      const pair = yield* Effect.forkChild(provisionDesktopSshEnvironment(bridge, TARGET), {
+        startImmediately: true,
+      });
+      setup.reject(new Error("forward failed"));
+      expect(yield* Fiber.join(first).pipe(Effect.flip)).toBeInstanceOf(ConnectionTransientError);
+      yield* Fiber.join(other);
+      yield* Fiber.join(port);
+      yield* Fiber.join(pair);
+      expect(otherEnsure).toHaveBeenCalledOnce();
+      expect(ensure).toHaveBeenCalledTimes(3);
+      yield* prepareDesktopSshEnvironment(bridge, input);
+      expect(ensure).toHaveBeenCalledTimes(4);
+    }),
+  );
+
   it.effect("pairs again when the host no longer accepts the saved token", () =>
     Effect.gen(function* () {
       const calls: string[] = [];

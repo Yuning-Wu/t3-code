@@ -568,6 +568,109 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
+  it.effect.each(["ready", "silent", "cancelled"] as const)(
+    "tries a fresh SSH connection after consecutive silent probes, replacement %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const events: string[] = [];
+        const replacementStarted = yield* Deferred.make<void>();
+        let silent = false;
+        let launches = 0;
+        let reservations = 0;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.sync(() => {
+            const args = commandArgs(command);
+            if (args.includes("-G"))
+              return makeSuccessfulProcess("hostname devbox\nuser developer\nport 22\n");
+            if (!args.includes("-N")) {
+              launches++;
+              return makeSuccessfulProcess('{"remotePort":3773,"remoteHost":"::1"}\n');
+            }
+            const forward = args[args.indexOf("-L") + 1]!;
+            assert.include(args, "ServerAliveInterval=5");
+            assert.include(args, "ServerAliveCountMax=3");
+            assert.include(args, "ControlPath=none");
+            if (reservations === 2) assert.include(args, "BatchMode=yes");
+            events.push("start " + forward);
+            return makeRunningProcess(() => events.push("stop " + forward));
+          }),
+        );
+        const httpClient = HttpClient.make((request) =>
+          Effect.gen(function* () {
+            const port = new URL(request.url).port;
+            if (port === "41774") {
+              yield* Deferred.succeed(replacementStarted, undefined);
+              if (outcome !== "ready") return yield* Effect.never;
+              events.push("verified");
+            } else if (silent) return yield* Effect.never;
+            return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+          }),
+        );
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, httpClient),
+          Layer.succeed(
+            NetService.NetService,
+            NetService.NetService.of({
+              ...testNetService,
+              reserveLoopbackPort: () => Effect.sync(() => 41_773 + reservations++),
+            }),
+          ),
+          SshAuth.SshPasswordPrompt.disabledLayer,
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+          const ensure = manager.ensureEnvironment(target);
+          const original = yield* ensure;
+          const miss = Effect.gen(function* () {
+            silent = true;
+            const attempt = yield* Effect.forkChild(ensure, { startImmediately: true });
+            yield* TestClock.adjust("5 seconds");
+            assert.equal((yield* Fiber.join(attempt)).httpBaseUrl, original.httpBaseUrl);
+          });
+          yield* miss;
+          silent = false;
+          yield* ensure;
+          yield* miss;
+          yield* TestClock.adjust("1 minute");
+          yield* miss;
+          assert.deepEqual(events, ["start 41773:[::1]:3773"]);
+          const retry = yield* Effect.forkChild(Effect.result(ensure), { startImmediately: true });
+          yield* TestClock.adjust("5 seconds");
+          yield* Deferred.await(replacementStarted);
+          if (outcome === "ready") {
+            const result = yield* Fiber.join(retry);
+            assert.isTrue(Result.isSuccess(result));
+            assert.deepEqual(events, [
+              "start 41773:[::1]:3773",
+              "start 41774:[::1]:3773",
+              "verified",
+              "stop 41773:[::1]:3773",
+            ]);
+            assert.equal((yield* ensure).httpBaseUrl, "http://127.0.0.1:41774/");
+          } else {
+            if (outcome === "cancelled") yield* Fiber.interrupt(retry);
+            else {
+              yield* TestClock.adjust("8 seconds");
+              assert.isTrue(Result.isFailure(yield* Fiber.join(retry)));
+            }
+            assert.deepEqual(events, [
+              "start 41773:[::1]:3773",
+              "start 41774:[::1]:3773",
+              "stop 41774:[::1]:3773",
+            ]);
+            silent = false;
+            assert.equal((yield* ensure).httpBaseUrl, original.httpBaseUrl);
+          }
+          assert.equal(launches, 1);
+        }).pipe(Effect.provide(layer), Effect.scoped);
+      }),
+  );
+
   it.effect("replaces a forward whose ssh exited without probing its old port", () =>
     Effect.gen(function* () {
       let forwards = 0;
