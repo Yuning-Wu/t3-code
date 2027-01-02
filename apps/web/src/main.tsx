@@ -56,7 +56,7 @@ export const startup = Promise.all([
 ])
   .then(([ManagedAuthShell]) => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.
-    if (chunkLoadState.reloadScheduled) return;
+    if (chunkLoadState.reloadScheduled) return router.options.context.startup.abort();
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
         {ManagedAuthShell && clerkPublishableKey ? (
@@ -68,6 +68,8 @@ export const startup = Promise.all([
     );
   })
   .catch((error: unknown) => {
+    // A failed boot never mounts the router to release startup subscriptions.
+    router.options.context.startup.abort();
     if (chunkLoadState.reloadScheduled) return;
     throw error;
   });

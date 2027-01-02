@@ -55,6 +55,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isModelPickerOpen } from "~/modelPickerVisibility";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadStateAtom } from "~/state/threads";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
@@ -165,6 +166,23 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
       return actual.prepareImageForAttachment(...args);
     },
   };
+});
+
+it("opens a direct thread before first render and releases it on navigation", async () => {
+  const first = threadWithHistory("direct-first", 1);
+  const next = threadWithHistory("direct-next", 1);
+  using _environment = installFakeEnvironment([first, next]);
+  const detail = environmentThreadStateAtom(ENVIRONMENT_ID, first.id);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${first.id}`, () => {
+    expect(appAtomRegistry.getNodes().has(detail)).toBe(true);
+    expect(
+      appAtomRegistry.getNodes().has(environmentThreadStateAtom(ENVIRONMENT_ID, next.id)),
+    ).toBe(false);
+  });
+  await expect.element(page.getByText(`Answer 0 for ${first.id}.`)).toBeVisible();
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${next.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${next.id}.`)).toBeVisible();
+  await vi.waitFor(() => expect(appAtomRegistry.getNodes().has(detail)).toBe(false));
 });
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {

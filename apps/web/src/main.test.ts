@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 
 const router = vi.hoisted(() => ({
-  load: async () => {},
+  load: vi.fn(async () => {}),
+  options: { context: { startup: new AbortController() } },
   routesById: { "/_chat": {}, "/_chat/$environmentId/$threadId": {} },
   state: { location: { pathname: "/" } },
   getMatchedRoutes: vi.fn(() => ({ matchedRoutes: [] as object[] })),
@@ -16,12 +17,14 @@ vi.mock("./appInit", () => ({
   },
 }));
 vi.mock("./AppRoot", () => ({ AppRoot: () => null }));
+vi.mock("./lib/bootError", () => ({ showBootError: vi.fn() }));
 vi.mock("./i18n/runtime", () => ({ whenLocaleReady: async () => {} }));
 vi.mock("react-dom/client", () => ({ default: { createRoot: () => ({ render: () => {} }) } }));
 
 // Boots the entry in a fresh page that shares the tab's sessionStorage, as a reload does.
 async function bootThenFailLazyChunk(sessionStorage: Map<string, string>, url = "/") {
   vi.resetModules();
+  router.options.context.startup = new AbortController();
   router.loadRouteChunk.mockClear();
   const { pathname, hash, search } = new URL(url, "https://example.test");
   router.state.location.pathname = pathname;
@@ -59,6 +62,12 @@ it.each([
   await bootThenFailLazyChunk(new Map(), url);
   expect(router.loadRouteChunk).toHaveBeenCalledTimes(preload ? 1 : 0);
   if (preload) expect(router.loadRouteChunk).toHaveBeenCalledWith(router.routesById["/_chat"]);
+});
+
+it("releases startup subscriptions even if boot fails before React mounts", async () => {
+  router.load.mockRejectedValueOnce(new Error("startup failed"));
+  await bootThenFailLazyChunk(new Map());
+  expect(router.options.context.startup.signal.aborted).toBe(true);
 });
 
 it("reloads only once when a lazy chunk fails after every boot", async () => {

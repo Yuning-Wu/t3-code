@@ -6,7 +6,7 @@ import {
   Outlet,
   Link,
   redirect,
-  createRootRoute,
+  createRootRouteWithContext,
   type ErrorComponentProps,
   useLocation,
   useNavigate,
@@ -77,7 +77,7 @@ import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 // page must stay on its result instead of falling through to the hosted app.
 let hostedPairingPageOpened = false;
 
-export const Route = createRootRoute({
+export const Route = createRootRouteWithContext<{ readonly startup: AbortController }>()({
   beforeLoad: async ({ location }) => {
     if (location.pathname !== "/pair") hostedPairingPageOpened = false;
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must

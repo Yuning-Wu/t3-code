@@ -37,9 +37,9 @@ function PlainWords({ code }: { code: string }) {
 }
 
 function HighlightedCommand({ code, theme }: { code: string; theme: "light" | "dark" }) {
-  const { embeddedScripts } = use(loadEmbeddedScripts());
   const language = commandHighlightLanguage(code);
-  const embedded = language === "shellscript" ? embeddedScripts(code) : [];
+  const embedded =
+    language === "shellscript" ? use(loadEmbeddedScripts()).embeddedScripts(code) : [];
   return (
     <HighlightedTokens
       code={code}

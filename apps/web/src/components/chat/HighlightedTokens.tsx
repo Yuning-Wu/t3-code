@@ -6,7 +6,7 @@ import {
   wordsOf,
   type EmbeddedScript,
   type SyntaxToken,
-} from "@t3tools/client-runtime/work-log/embedded-scripts";
+} from "@t3tools/client-runtime/work-log/syntax-tokens";
 
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
