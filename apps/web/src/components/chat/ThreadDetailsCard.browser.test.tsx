@@ -28,6 +28,7 @@ function setup() {
   return {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
+    measureDetailsCard: vi.fn(),
     [Symbol.dispose]: () => anchor.remove(),
   };
 }
@@ -62,7 +63,7 @@ function Card({
           lane: { padding: 48, minChatWidth: 640 },
           layout: resolveChatCanvasLayout({ container, preview: null }),
           previewKey: null,
-          measureDetailsCard: () => {},
+          measureDetailsCard: fixture.measureDetailsCard,
           detailsCardTopInset: 0,
           preferredDetailsCard: placement,
           detailsCardPlacement: inline ? placement : null,
@@ -101,6 +102,25 @@ function Card({
     </StrictMode>
   );
 }
+
+it("remeasures inline content across density changes and excludes scrollable lists", async () => {
+  using fixture = setup();
+  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
+  const card = (rows: number, issueListRows = 0) => (
+    <Card threadRef={threadB} inline fixture={fixture} rows={rows} issueListRows={issueListRows} />
+  );
+  await using screen = await render(card(1));
+  const density = () =>
+    document.querySelector('[data-thread-details-panel="inline"]')?.getAttribute("data-density");
+  await vi.waitFor(() => expect(fixture.measureDetailsCard).toHaveBeenCalled());
+  expect(density()).toBe("full");
+  await screen.rerender(card(5));
+  await expect.poll(density).toBe("compact");
+  fixture.measureDetailsCard.mockClear();
+  await screen.rerender(card(1, 6));
+  await vi.waitFor(() => expect(fixture.measureDetailsCard).toHaveBeenCalled());
+  expect(density()).toBe("full");
+});
 
 it("reopens after a normal close", async () => {
   using fixture = setup();

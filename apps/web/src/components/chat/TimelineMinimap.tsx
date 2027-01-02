@@ -93,7 +93,7 @@ export function TimelineMinimap({
   });
   const railRef = (node: HTMLDivElement | null) => {
     if (!node) return;
-    setRailHeight(node.getBoundingClientRect().height);
+    if (typeof ResizeObserver === "undefined") setRailHeight(node.getBoundingClientRect().height);
     return observeResize(node, ([entry]) => {
       if (entry) handleRailResize(entry.contentRect.height);
     });

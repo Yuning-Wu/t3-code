@@ -2844,19 +2844,15 @@ export default function ChatView(props: ChatViewProps) {
     setScrollToEndClearance(clearance);
   };
   const publishComposerOverlayHeightStable = useStableCallback(publishComposerOverlayHeight);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the composer overlay element before paint for a new thread or composer mount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a collapsed mobile composer must not reserve the previous thread's expanded height
   useLayoutEffect(() => {
     if (!composerOverlayElement) return;
-    composerTimelineInsetRef.current = 0;
-    composerReservedHeightRef.current = 0;
     composerExpandedHeightRef.current = 0;
-    publishComposerOverlayHeightStable(composerOverlayElement.getBoundingClientRect().height);
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A thread switch or a composer mount/unmount must re-measure the overlay for the new timeline.
     activeThreadKey,
     composerMounted,
     composerOverlayElement,
-    publishComposerOverlayHeightStable,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the composer overlay element's size before paint and publishes its height
@@ -2877,10 +2873,12 @@ export default function ChatView(props: ChatViewProps) {
       updateHeight,
     );
   }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Re-measure after a thread or mount reset or when the scroll button changes the clearance.
+    activeThreadKey,
+    composerMounted,
     composerOverlayElement,
     isDraftHeroState,
     publishComposerOverlayHeightStable,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The scroll-to-bottom button changes the overlay's height without resizing the observed node first.
     showScrollToBottom,
   ]);
   const readActiveThreadReferenceCopyTarget = useActiveCopyReferenceReader({

@@ -102,14 +102,9 @@ export function ThreadDetailsCard({
     panels.setThreadPanelOpen(threadRef, "popover", false);
     panels.setThreadPanelOpen(threadRef, "inline", true);
   }, [mode, popoverOpen, threadRef]);
-  const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
   const { environmentId, threadId } = threadRef;
-  // Re-measures when the density or measurement key changes, so each density's
-  // height is measured once it renders.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the card's DOM height via ResizeObserver and reports it to the canvas
-  useLayoutEffect(() => {
-    const element = contentElement;
-    if (!element || density === "essential") return;
+  const observeContent = (element: HTMLDivElement) => {
+    if (density === "essential") return;
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-card]");
       const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
@@ -131,7 +126,7 @@ export function ThreadDetailsCard({
           : { key: measurementKey, heights: { ...heights, [density]: fittingHeight } };
       });
       // Only the laid-out DOM knows the full card height, and the canvas keeps preview
-      // frames clear of it, so it is reported from this measure effect.
+      // frames clear of it.
       if (density === "full" && cardWidth !== undefined) {
         measureDetailsCard?.({
           threadRef: { environmentId, threadId },
@@ -140,17 +135,11 @@ export function ThreadDetailsCard({
         });
       }
     };
-    measure();
+    // Full content gets its first resize before paint. Switching to compact inside
+    // that callback can't deliver another resize at this depth in the same frame.
+    if (density === "compact" || typeof ResizeObserver === "undefined") measure();
     return observeResize(element, measure);
-  }, [
-    contentElement,
-    density,
-    measurementKey,
-    cardWidth,
-    measureDetailsCard,
-    environmentId,
-    threadId,
-  ]);
+  };
   const card = (
     <div
       className={cn(
@@ -163,7 +152,7 @@ export function ThreadDetailsCard({
       data-thread-details-card
     >
       <ScrollArea scrollFade className="min-h-0">
-        <div ref={setContentElement}>{children(density)}</div>
+        <div ref={observeContent}>{children(density)}</div>
       </ScrollArea>
     </div>
   );

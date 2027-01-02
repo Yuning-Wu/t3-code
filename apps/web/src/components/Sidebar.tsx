@@ -2678,9 +2678,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       .join("\n") ?? "",
     draftIds.join("\n"),
   ].join("\0");
-  const listMotionAnimate = dragState === null && sidebarListItems.length + draftIds.length > 0;
+  const hasListRows = sidebarListItems.length + draftIds.length > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
-  const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
+  const listMotionPass = {
+    layoutKey: listMotionLayoutKey,
+    animate: dragState === null && hasListRows,
+  };
   const shelfLayoutKey = [
     workingShelfExpanded,
     snoozedShelfExpanded,
@@ -4053,7 +4056,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {showThreadList ? (
+          {showThreadList && hasListRows ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={rowsAtRest ? false : SIDEBAR_AUTO_SCROLL}
