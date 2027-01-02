@@ -9,6 +9,7 @@ import {
   invalidateCustomThemes,
   canonicalThemePreference,
   isKnownThemePreference,
+  isThemePreferenceMode,
   getThemePreferenceMode,
   getThemePreviewAppearance,
   parseThemeHalves,
@@ -156,10 +157,6 @@ function readStoredFollowSystem(theme: Theme, onReadFailure?: () => void): boole
   return theme === "system";
 }
 
-function isThemePreferenceMode(value: string | null): value is ThemePreferenceMode {
-  return value === "light" || value === "dark" || value === "system";
-}
-
 export function readAppearanceModePreference(
   theme: Theme,
   onReadFailure?: () => void,
@@ -284,15 +281,15 @@ function resolveBrowserChromeSurface(): HTMLElement {
 
 export function syncBrowserChromeTheme() {
   if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return;
-  const rootStyles = getComputedStyle(document.documentElement);
   const themeChromeColor = document.documentElement.dataset.themeId
-    ? normalizeThemeColor(rootStyles.getPropertyValue("--app-chrome-background"))
+    ? normalizeThemeColor(
+        getComputedStyle(document.documentElement).getPropertyValue("--app-chrome-background"),
+      )
     : null;
-  const surfaceColor = normalizeThemeColor(
-    getComputedStyle(resolveBrowserChromeSurface()).backgroundColor,
-  );
-  const fallbackColor = normalizeThemeColor(getComputedStyle(document.body).backgroundColor);
-  const backgroundColor = themeChromeColor ?? surfaceColor ?? fallbackColor;
+  const backgroundColor =
+    themeChromeColor ??
+    normalizeThemeColor(getComputedStyle(resolveBrowserChromeSurface()).backgroundColor) ??
+    normalizeThemeColor(getComputedStyle(document.body).backgroundColor);
   if (!backgroundColor) return;
 
   document.documentElement.style.backgroundColor = backgroundColor;

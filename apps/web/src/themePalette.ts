@@ -544,7 +544,13 @@ function applyContextChipVariables(root: HTMLElement, colors: ThemeColors): void
 
 const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = BUILT_IN_THEMES;
 
+export function isThemePreferenceMode(value: string | null): value is ThemePreferenceMode {
+  return value === "light" || value === "dark" || value === "system";
+}
+
 export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | null {
+  // The stock theme and appearance modes cannot name a custom or published palette.
+  if (theme === "" || isThemePreferenceMode(theme)) return null;
   const themeId = themeIdFromPreference(theme);
   return (
     BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
@@ -922,8 +928,7 @@ export function resolveDesktopTheme(
 }
 
 export function isKnownThemePreference(theme: string): boolean {
-  if (theme === "light" || theme === "dark" || theme === "system") return true;
-  return getThemeDefinition(theme) !== null;
+  return isThemePreferenceMode(theme) || getThemeDefinition(theme) !== null;
 }
 
 export type ThemeHalves = Readonly<{ light?: string; dark?: string }>;

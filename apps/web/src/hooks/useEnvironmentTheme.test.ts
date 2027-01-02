@@ -15,6 +15,7 @@ vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   createVividThemeColors,
+  environmentThemeDefinitionsAtom,
   getStandardThemeColors,
   getThemeDefinition,
   publishedThemeDefinitions,
@@ -34,6 +35,14 @@ afterEach(() => {
 });
 
 describe("environment themes", () => {
+  it("resolves the stock theme and appearance modes without reading the environment catalog", () => {
+    using read = vi.spyOn(appAtomRegistry, "get");
+    for (const theme of ["", "system", "light", "dark"]) {
+      expect(getThemeDefinition(theme)).toBeNull();
+    }
+    expect(read).not.toHaveBeenCalledWith(environmentThemeDefinitionsAtom);
+  });
+
   it("keeps seeds, partial palettes, and usable alternate appearances", () => {
     const theme = { name: "Shared", appearance: "dark" } as const;
     const definitions = publishedThemeDefinitions([

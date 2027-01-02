@@ -586,6 +586,13 @@ export default defineConfig(({ command, mode }) => {
                 test: /preload-helper|modulepreload-polyfill|[/\\](?:chunkReloadGuard|guestPage|hostedApp)\.ts$/,
                 priority: 40,
               },
+              // Parse the protocol and its Effect dependencies alongside the UI on warm starts.
+              {
+                name: "contracts",
+                test: /[/\\]packages[/\\]contracts[/\\]src[/\\]/,
+                tags: ["$initial"],
+                priority: 35,
+              },
               { name: "shared", tags: ["$initial"], minShareCount: 2, priority: 30 },
               { name: "app", test: /[/\\]src[/\\](?:AppRoot|appInit)\.tsx$/, priority: 20 },
               { name: "guest", test: /[/\\]guest[/\\]GuestPage\.tsx$/, priority: 15 },
