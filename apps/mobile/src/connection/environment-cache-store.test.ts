@@ -577,9 +577,10 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("returns cached threads before their pull request links, which load after", () =>
+  it.effect("returns cached threads without scanning icons or decoding pull request links", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
+      using listCache = vi.spyOn(memory.database, "listCache");
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
@@ -601,6 +602,7 @@ describe("mobile SQLite environment cache store", () => {
       });
 
       const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
+      expect(listCache).not.toHaveBeenCalledWith("project-favicon");
       expect(shell.threads.map((thread) => thread.pullRequests)).toEqual([undefined, undefined]);
       const links = yield* Effect.forkChild(shell.loadPullRequests!);
       yield* TestClock.adjust("1 millis");

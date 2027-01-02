@@ -4,9 +4,38 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { vi } from "vite-plus/test";
 
+import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import * as ConnectionStorage from "./storage";
+
+describe("IndexedDB shell cache", () => {
+  it.effect("restores the shell while project icons are still loading", () =>
+    Effect.gen(function* () {
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      const environmentId = EnvironmentId.make("shell-icons");
+      const snapshot = {
+        schemaVersion: 1,
+        snapshotSequence: 3,
+        projects: [],
+        threads: [],
+        archivedThreads: [],
+      } as const;
+      yield* cache.saveShell(environmentId, snapshot);
+      const icons = Promise.withResolvers<void>();
+      const hydrate = vi.spyOn(projectFaviconCache, "hydrate").mockReturnValue(icons.promise);
+      try {
+        expect(yield* cache.loadShell(environmentId)).toEqual(Option.some(snapshot));
+        expect(hydrate).toHaveBeenCalledOnce();
+      } finally {
+        icons.resolve();
+        hydrate.mockRestore();
+        yield* cache.clear(environmentId);
+      }
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+});
 
 describe("IndexedDB query cache", () => {
   it.effect("round trips per environment and clears with the environment", () =>

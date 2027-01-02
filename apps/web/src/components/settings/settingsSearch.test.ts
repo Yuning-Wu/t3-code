@@ -5,7 +5,6 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
-  movedSettingsPath,
   searchSettings,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
@@ -217,14 +216,7 @@ describe("searchSettings", () => {
     expect(blockedInAllScope).toEqual([]);
   });
 
-  it("follows settings that left Labs and lists its hidden one only while shown", () => {
-    expect(movedSettingsPath("/settings/labs", "boring-sidebar")).toBe("/settings/general");
-    expect(movedSettingsPath("/settings/labs", "worktree-fast-checkout")).toBe(
-      "/settings/worktrees",
-    );
-    expect(movedSettingsPath("/settings/labs", "")).toBeNull();
-    expect(movedSettingsPath("/settings/labs", "guest-links")).toBeNull();
-
+  it("lists the hidden Labs setting only while shown", () => {
     const found = (hiddenSettingsVisible: boolean) =>
       searchSettings(
         "fold background updates",

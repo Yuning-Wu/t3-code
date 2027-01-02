@@ -10,8 +10,13 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
 
-// 20 on 2026-12-13; a stray import() once made it 30. Raise it only for a split you meant.
-const maxEagerChunks = 24;
+// The bootstrap must install its error handler before the app loads. The main entry alone
+// misses the large fan-out that can happen when a chat route loads after authentication.
+const startupBudgets = [
+  ["index.html", 2],
+  ["src/main.tsx", 24],
+  ["src/routes/_chat.tsx?tsr-split=component", 32],
+] as const;
 
 const Manifest = Schema.Record(
   Schema.String,
@@ -43,11 +48,11 @@ export class MissingManifestEntryError extends Schema.TaggedError<MissingManifes
 
 export class EagerChunkBudgetError extends Schema.TaggedError<EagerChunkBudgetError>()(
   "EagerChunkBudgetError",
-  { files: Schema.Array(Schema.String), budget: Schema.Number },
+  { entry: Schema.String, files: Schema.Array(Schema.String), budget: Schema.Number },
 ) {
   override get message(): string {
     return [
-      `The app loads ${this.files.length} chunks at startup, over the budget of ${this.budget}:`,
+      `${this.entry} loads ${this.files.length} chunks, over the budget of ${this.budget}:`,
       ...this.files.map((file) => `  ${file}`),
       "",
       "A common cause is an import() in a module that a second entry (epub-preview.html) also",
@@ -59,9 +64,10 @@ export class EagerChunkBudgetError extends Schema.TaggedError<EagerChunkBudgetEr
 
 export const eagerChunkFiles = Effect.fn("verifyEagerChunks.eagerChunkFiles")(function* (
   manifest: Manifest,
+  entry: string,
 ) {
   const eager = new Set<string>();
-  const pending = ["src/main.tsx"];
+  const pending = [entry];
   for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
     if (eager.has(key)) continue;
     const chunk = manifest[key];
@@ -84,10 +90,12 @@ export const verifyEagerChunks = Effect.fn("verifyEagerChunks")(function* () {
     .readFileString(manifestPath)
     .pipe(Effect.mapError((cause) => new ManifestReadError({ manifestPath, cause })));
   const manifest = yield* decodeManifest(raw);
-  const files = yield* eagerChunkFiles(manifest);
-  yield* Console.log(`The app loads ${files.length} chunks at startup (budget ${maxEagerChunks}).`);
-  if (files.length > maxEagerChunks) {
-    return yield* new EagerChunkBudgetError({ files, budget: maxEagerChunks });
+  for (const [entry, budget] of startupBudgets) {
+    const files = yield* eagerChunkFiles(manifest, entry);
+    yield* Console.log(`${entry} loads ${files.length} chunks (budget ${budget}).`);
+    if (files.length > budget) {
+      return yield* new EagerChunkBudgetError({ entry, files, budget });
+    }
   }
 });
 

@@ -18,6 +18,9 @@ import { chunkLoadState } from "./lib/chunkReloadGuard";
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
+// Capture this before auth can strip a pairing credential. A failed speculative import
+// can trigger a reload, which would interrupt the exchange after the URL was cleaned.
+const plainUrl = !window.location.search && !window.location.hash;
 const router = startAppServices();
 
 const cloudConfig = resolveCloudPublicConfig();
@@ -33,11 +36,12 @@ const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
   : null;
 
 const initialRouteLoad = router.load();
-if (isElectron) {
-  // Preload the /_chat route chunk while Electron's root auth check waits on the local server.
+if (isElectron || plainUrl) {
+  // Overlap the auth check only for direct thread visits on the web.
   const chatRoute = router.routesById["/_chat"];
   const { matchedRoutes } = router.getMatchedRoutes(router.state.location.pathname);
-  if (matchedRoutes.includes(chatRoute)) {
+  const target = isElectron ? chatRoute : router.routesById["/_chat/$environmentId/$threadId"];
+  if (matchedRoutes.includes(target)) {
     void router.loadRouteChunk(chatRoute)?.catch(() => undefined);
   }
 }

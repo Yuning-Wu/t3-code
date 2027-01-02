@@ -70,11 +70,9 @@ const appLoad = import("./platform/intlPolyfills.ts")
   .then(() =>
     Promise.all([
       import("@t3tools/client-runtime/connection"),
-      import("./state/environments.ts"),
+      import("./state/environmentCatalog.ts"),
       import("./state/registry.ts"),
       import("./state/relaySessionRestore.ts"),
-      import("./state/threadList.ts"),
-      import("./state/threads.ts"),
     ]),
   )
   .then(
@@ -83,8 +81,6 @@ const appLoad = import("./platform/intlPolyfills.ts")
       { environmentCatalog, environmentShell },
       { appAtomRegistry },
       { restoreRelaySession },
-      { environmentOperateScopesAtom, threadListEnvironmentsAtom, workspaceStateAtom },
-      { environmentProjects, steadyNavigationThreadShellsAtom },
     ]): Promise<AppLoad> => {
       const prewarmStops: Array<() => void> = [];
       const prewarmedShells = new Set<string>();
@@ -106,63 +102,6 @@ const appLoad = import("./platform/intlPolyfills.ts")
           .catch(() => undefined);
       };
 
-      markPerf("connections-start");
-      prewarmStops.push(appAtomRegistry.mount(environmentCatalog.catalogAtom));
-      // What Chats reads at its first render. Mounted here, each environment's cached config
-      // and connection state load while the app module evaluates, so the list is built once.
-      prewarmStops.push(
-        appAtomRegistry.mount(threadListEnvironmentsAtom),
-        appAtomRegistry.mount(workspaceStateAtom),
-        appAtomRegistry.mount(environmentOperateScopesAtom),
-        appAtomRegistry.mount(steadyNavigationThreadShellsAtom),
-        appAtomRegistry.mount(environmentProjects.projectsAtom),
-      );
-      prewarmStops.push(
-        appAtomRegistry.subscribe(
-          environmentCatalog.catalogValueAtom,
-          (catalog) => {
-            const entries = [...catalog.entries.values()];
-            // Before Clerk loads, so a saved relay token connects without waiting for it.
-            restoreRelaySession(entries);
-            const enabled = entries.filter((entry) => entry.enabled);
-            for (const entry of enabled) {
-              const id = entry.target.environmentId;
-              if (!prewarmedShells.has(id)) {
-                prewarmedShells.add(id);
-                prewarmStops.push(appAtomRegistry.mount(environmentShell.stateAtom(id)));
-              }
-            }
-            if (!cloudStarted && entries.length > 0) {
-              const hasEnabledRelay = enabled.some(
-                (entry) => entry.target._tag === "RelayConnectionTarget",
-              );
-              const hasEnabledRelayRoute = enabled.some((entry) => hasRelayRoute(entry));
-              const hasEnabledDirect = enabled.some(
-                (entry) => entry.target._tag !== "RelayConnectionTarget",
-              );
-              if (hasEnabledRelay || !hasEnabledDirect) {
-                triggerCloudStart();
-              } else if (stopLiveListener === undefined) {
-                if (cloudFallbackTimer !== undefined) {
-                  clearTimeout(cloudFallbackTimer);
-                }
-                // Direct targets with a relay fallback still need Clerk if LAN fails; waiting on
-                // live-shell would stall them behind the 500 ms timer, so start right after the
-                // first cached home rows draw.
-                stopLiveListener = hasEnabledRelayRoute
-                  ? onFirstThreadRowsLoaded(triggerCloudStart)
-                  : onLiveThreadShellDrawn(triggerCloudStart);
-                cloudFallbackTimer = setTimeout(
-                  triggerCloudStart,
-                  hasEnabledRelayRoute ? 350 : 500,
-                );
-              }
-            }
-          },
-          { immediate: true },
-        ),
-      );
-
       const stopPrewarming = () => {
         if (cloudFallbackTimer !== undefined) {
           clearTimeout(cloudFallbackTimer);
@@ -175,13 +114,76 @@ const appLoad = import("./platform/intlPolyfills.ts")
       };
 
       try {
+        markPerf("connections-start");
+        // Start native catalog and shell reads before evaluating the Chats module graph.
+        prewarmStops.push(
+          appAtomRegistry.subscribe(
+            environmentCatalog.catalogValueAtom,
+            (catalog) => {
+              const entries = [...catalog.entries.values()];
+              // Before Clerk loads, so a saved relay token connects without waiting for it.
+              restoreRelaySession(entries);
+              const enabled = entries.filter((entry) => entry.enabled);
+              for (const entry of enabled) {
+                const id = entry.target.environmentId;
+                if (!prewarmedShells.has(id)) {
+                  prewarmedShells.add(id);
+                  prewarmStops.push(appAtomRegistry.mount(environmentShell.stateAtom(id)));
+                }
+              }
+              if (!cloudStarted && entries.length > 0) {
+                const hasEnabledRelay = enabled.some(
+                  (entry) => entry.target._tag === "RelayConnectionTarget",
+                );
+                const hasEnabledRelayRoute = enabled.some((entry) => hasRelayRoute(entry));
+                const hasEnabledDirect = enabled.some(
+                  (entry) => entry.target._tag !== "RelayConnectionTarget",
+                );
+                if (hasEnabledRelay || !hasEnabledDirect) {
+                  triggerCloudStart();
+                } else if (stopLiveListener === undefined) {
+                  if (cloudFallbackTimer !== undefined) {
+                    clearTimeout(cloudFallbackTimer);
+                  }
+                  // Direct targets with a relay fallback still need Clerk if LAN fails; waiting on
+                  // live-shell would stall them behind the 500 ms timer, so start right after the
+                  // first cached home rows draw.
+                  stopLiveListener = hasEnabledRelayRoute
+                    ? onFirstThreadRowsLoaded(triggerCloudStart)
+                    : onLiveThreadShellDrawn(triggerCloudStart);
+                  cloudFallbackTimer = setTimeout(
+                    triggerCloudStart,
+                    hasEnabledRelayRoute ? 350 : 500,
+                  );
+                }
+              }
+            },
+            { immediate: true },
+          ),
+        );
+
         markStartupPhase("App import started");
         if (!cloudStarted && stopLiveListener === undefined) {
           // Empty or still-loading catalog: ensure cloud account starts promptly if no direct target claims priority.
           cloudFallbackTimer = setTimeout(triggerCloudStart, 250);
         }
-        // Before the first render, so Chats lays out its shelves and filters once.
-        (await import("./state/preferences.ts")).loadPreferences();
+        const [
+          { loadPreferences },
+          { environmentOperateScopesAtom, threadListEnvironmentsAtom, workspaceStateAtom },
+          { environmentProjects, steadyNavigationThreadShellsAtom },
+        ] = await Promise.all([
+          import("./state/preferences.ts"),
+          import("./state/threadList.ts"),
+          import("./state/threads.ts"),
+        ]);
+        // Apply saved filters before deriving the first list. Cached config and connection
+        // state can load while the rest of the app module evaluates.
+        loadPreferences();
+        prewarmStops.push(appAtomRegistry.mount(threadListEnvironmentsAtom));
+        prewarmStops.push(appAtomRegistry.mount(workspaceStateAtom));
+        prewarmStops.push(appAtomRegistry.mount(environmentOperateScopesAtom));
+        prewarmStops.push(appAtomRegistry.mount(steadyNavigationThreadShellsAtom));
+        prewarmStops.push(appAtomRegistry.mount(environmentProjects.projectsAtom));
         const { App } = await import("./App.tsx");
         markStartupPhase("App module evaluated");
         return { App, stopPrewarming };

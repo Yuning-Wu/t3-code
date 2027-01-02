@@ -1,13 +1,30 @@
 import { expect, it, vi } from "vite-plus/test";
 
-vi.mock("./appInit", () => ({ startAppServices: () => ({ load: async () => {} }) }));
+const router = vi.hoisted(() => ({
+  load: async () => {},
+  routesById: { "/_chat": {}, "/_chat/$environmentId/$threadId": {} },
+  state: { location: { pathname: "/" } },
+  getMatchedRoutes: vi.fn(() => ({ matchedRoutes: [] as object[] })),
+  loadRouteChunk: vi.fn(async () => {}),
+}));
+vi.mock("./appInit", () => ({
+  startAppServices: () => {
+    // Simulate auth taking a one-use credential before a route preload runs.
+    window.location.hash = "";
+    window.location.search = "";
+    return router;
+  },
+}));
 vi.mock("./AppRoot", () => ({ AppRoot: () => null }));
 vi.mock("./i18n/runtime", () => ({ whenLocaleReady: async () => {} }));
 vi.mock("react-dom/client", () => ({ default: { createRoot: () => ({ render: () => {} }) } }));
 
 // Boots the entry in a fresh page that shares the tab's sessionStorage, as a reload does.
-async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
+async function bootThenFailLazyChunk(sessionStorage: Map<string, string>, url = "/") {
   vi.resetModules();
+  router.loadRouteChunk.mockClear();
+  const { pathname, hash, search } = new URL(url, "https://example.test");
+  router.state.location.pathname = pathname;
   const reload = vi.fn().mockName("location.reload");
   const page = Object.assign(new EventTarget(), {
     sessionStorage: {
@@ -15,7 +32,7 @@ async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
       setItem: (key: string, value: string) => sessionStorage.set(key, value),
       removeItem: (key: string) => sessionStorage.delete(key),
     },
-    location: { reload },
+    location: { reload, pathname, hash, search },
   });
   vi.stubGlobal("window", page);
   vi.stubGlobal("document", { getElementById: () => ({}) });
@@ -28,6 +45,21 @@ async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
     vi.unstubAllGlobals();
   }
 }
+
+it.each([
+  ["/server/thread", true, true],
+  ["/server/thread#token=pairing", true, false],
+  ["/server/thread?token=pairing", true, false],
+  ["/guest", false, false],
+  ["/pair", false, false],
+])("limits web chat preloading for %s", async (url, thread, preload) => {
+  router.getMatchedRoutes.mockReturnValue({
+    matchedRoutes: thread ? Object.values(router.routesById) : [],
+  });
+  await bootThenFailLazyChunk(new Map(), url);
+  expect(router.loadRouteChunk).toHaveBeenCalledTimes(preload ? 1 : 0);
+  if (preload) expect(router.loadRouteChunk).toHaveBeenCalledWith(router.routesById["/_chat"]);
+});
 
 it("reloads only once when a lazy chunk fails after every boot", async () => {
   const sessionStorage = new Map<string, string>();

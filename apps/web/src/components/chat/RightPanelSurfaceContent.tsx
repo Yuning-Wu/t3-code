@@ -14,7 +14,6 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
-import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
@@ -39,6 +38,7 @@ import {
   IssueDetailPanel,
   loadPullRequestDetailPanel,
   ThreadPullRequestsPanel,
+  ThreadSubagentsPanel,
 } from "./rightPanelSurfacePreload";
 
 const PreviewPanel = lazyPanel(async () => ({

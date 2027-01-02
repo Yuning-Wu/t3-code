@@ -80,14 +80,31 @@ function createSettingsRouter(initialEntry = "/settings/general") {
 
 describe("settings scope navigation", () => {
   it.each([
-    ["/settings", "/settings/general"],
-    ["/settings/", "/settings/general"],
-    ["/settings/integrations/", "/settings/browser"],
-  ])("redirects %s to %s", (pathname, to) => {
-    const location = { pathname, hash: "" } as ParsedLocation;
-    expect(() => redirectSettingsEntry({ location })).toThrow(
-      expect.objectContaining({ options: expect.objectContaining({ to }) }),
-    );
+    ["/settings", "", "/settings/general"],
+    ["/settings/", "", "/settings/general"],
+    ["/settings/integrations/", "", "/settings/browser"],
+    ["/settings/labs", "boring-sidebar", "/settings/general"],
+    ["/settings/labs", "worktree-fast-checkout", "/settings/worktrees"],
+  ])("redirects %s#%s to %s", async (pathname, hash, to) => {
+    const location = { pathname, hash } as ParsedLocation;
+    await expect(
+      redirectSettingsEntry({ location, abortController: new AbortController() }),
+    ).rejects.toMatchObject({ options: { to } });
+  });
+
+  it.each(["", "guest-links"])("keeps /settings/labs#%s on the same page", async (hash) => {
+    const location = { pathname: "/settings/labs", hash } as ParsedLocation;
+    await expect(
+      redirectSettingsEntry({ location, abortController: new AbortController() }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("ignores a moved anchor if the user left during the lookup", async () => {
+    const location = { pathname: "/settings/labs", hash: "boring-sidebar" } as ParsedLocation;
+    const abortController = new AbortController();
+    const pending = redirectSettingsEntry({ location, abortController });
+    abortController.abort();
+    await expect(pending).resolves.toBeUndefined();
   });
 
   it("sends a root settings link to the page that holds its anchor", async () => {

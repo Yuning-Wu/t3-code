@@ -994,8 +994,9 @@ export const layer = Layer.effectContext(
     const cacheStore = Persistence.EnvironmentCacheStore.of({
       loadShell: Effect.fn("Persistence.EnvironmentCacheStore.loadShell")(function (environmentId) {
         return readDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
-          Effect.tap(() => Effect.promise(() => projectFaviconCache.hydrate())),
           Effect.flatMap((raw) => {
+            // Warm deferred sidebar previews without making shell restoration wait for every icon.
+            void projectFaviconCache.hydrate();
             if (typeof raw !== "string") {
               return Effect.succeedNone;
             }

@@ -177,13 +177,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
                   : { ...stored.snapshot, origin: stored.origin },
               )
             : Option.none(),
-      }).pipe(
-        Effect.zipWith(
-          Effect.promise(() => projectFaviconDatabaseCache.hydrate()),
-          (snapshot) => snapshot,
-          { concurrent: true },
-        ),
-      ),
+      }),
     ),
     saveShell: Effect.fn("MobileEnvironmentCache.saveShell")(
       function* (environmentId, snapshot, origin) {

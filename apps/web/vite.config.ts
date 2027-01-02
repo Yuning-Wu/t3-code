@@ -566,6 +566,29 @@ export default defineConfig(({ command, mode }) => {
       rolldownOptions: {
         input: ["index.html", "epub-preview.html"],
         output: {
+          // Each group takes its static dependencies first, in priority order. Keep the
+          // error handler ahead of the app, and guest views independent of the chat editor.
+          codeSplitting: {
+            groups: [
+              // The picker is the only consumer of the complete Lucide namespace.
+              {
+                name: "icons",
+                test: /[/\\]lucide-react[/\\]/,
+                entriesAware: true,
+                entriesAwareMergeThreshold: 8 * 1024,
+                priority: 50,
+              },
+              {
+                name: "boot",
+                test: /preload-helper|modulepreload-polyfill|[/\\]chunkReloadGuard\.ts$/,
+                priority: 40,
+              },
+              { name: "shared", tags: ["$initial"], minShareCount: 2, priority: 30 },
+              { name: "app", test: /[/\\]src[/\\](?:AppRoot|appInit)\.tsx$/, priority: 20 },
+              { name: "guest", test: /[/\\]guest[/\\]GuestPage\.tsx$/, priority: 15 },
+              { name: "chat", test: /[/\\]components[/\\]ThreadRouteView\.tsx$/, priority: 10 },
+            ],
+          },
           // PDF.js resolves decoder modules and ICC data relative to wasmUrl.
           assetFileNames: (asset) =>
             asset.originalFileNames.some((path) => /[/\\]pdfjs-dist[/\\]wasm[/\\]/.test(path))
