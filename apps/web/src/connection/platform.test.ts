@@ -535,7 +535,7 @@ describe("desktop primary bearer refresh", () => {
     return requestSignal.promise;
   }
 
-  it.effect("replaces a revoked bearer token before connecting", () =>
+  it.effect.each(["current", "rotated"])("retries a rejected %s bearer token", (state) =>
     Effect.gen(function* () {
       let currentToken = "desktop-bearer-token-1";
       const getBearerToken = vi.fn(async (rejectedToken?: string) => {
@@ -549,6 +549,7 @@ describe("desktop primary bearer refresh", () => {
         vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
           const authorization = new Headers(init?.headers).get("authorization");
           const authenticated = authorization === "Bearer desktop-bearer-token-2";
+          if (state === "rotated" && !authenticated) currentToken = "desktop-bearer-token-2";
           sessionChecks.push({ authorization, authenticated });
           return Response.json({
             authenticated,
@@ -565,8 +566,11 @@ describe("desktop primary bearer refresh", () => {
       expect(yield* resolveDesktopPrimaryBearerToken()).toEqual(
         Option.some("desktop-bearer-token-2"),
       );
-      expect(getBearerToken.mock.calls.filter(([rejected]) => rejected !== undefined)).toEqual([
-        ["desktop-bearer-token-1"],
+      expect(getBearerToken.mock.calls).toEqual([
+        [], // Authorize the first request with one IPC read.
+        ["desktop-bearer-token-1"], // Invalidate only what was sent.
+        [], // Authorize the retry.
+        [], // Read the current token for the connection.
       ]);
       expect(sessionChecks).toEqual([
         { authorization: "Bearer desktop-bearer-token-1", authenticated: false },

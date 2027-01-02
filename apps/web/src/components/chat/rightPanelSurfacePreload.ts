@@ -11,6 +11,9 @@ export function preloadPullRequestDetailPanel(): void {
   preloadChunk(loadPullRequestDetailPanel);
 }
 
+export const ThreadTerminalDrawer = lazyPanel(() => import("../ThreadTerminalDrawer"));
+export const preloadThreadTerminalDrawer = ThreadTerminalDrawer.preload;
+
 export const IssueDetailPanel = lazyPanel(async () => ({
   default: (await import("../issue/IssueDetailPanel")).IssueDetailPanel,
 }));

@@ -19,7 +19,6 @@ import {
 } from "@t3tools/shared/remote";
 
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
-import { readDesktopPrimaryBearerToken } from "./desktopAuth";
 import { runPrimaryHttp } from "../../lib/runtime";
 import { getMessages, msg } from "gt-react";
 
@@ -172,18 +171,17 @@ function getDesktopBootstrapCredential(): string | null {
 /** Asks once. Another device can revoke the desktop app's session; then the app signs in again. */
 export const requestSessionStateEffect = Effect.gen(function* () {
   const client = yield* PrimaryEnvironmentHttpClient;
-  const request = client.auth.session({ headers: {} });
-  // Read first, so a token another caller has since replaced is not dropped too. The requests
-  // read it themselves and report why it can't be loaded.
-  const token = yield* Effect.promise(() => readDesktopPrimaryBearerToken().catch(() => null));
-  const session = yield* request;
-  if (session.authenticated || !token) return session;
-  yield* Effect.promise(
-    () =>
-      window.desktopBridge?.getLocalEnvironmentBearerToken(token).catch(() => null) ??
-      Promise.resolve(null),
-  );
-  return yield* request;
+  const [session, response] = yield* client.auth.session({
+    headers: {},
+    responseMode: "decoded-and-response",
+  });
+  if (session.authenticated || typeof window === "undefined") return session;
+  // Another caller may have rotated the token while this request was in flight.
+  const bridge = window.desktopBridge;
+  const token = response.request.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+  if (!bridge || !token) return session;
+  yield* Effect.promise(() => bridge.getLocalEnvironmentBearerToken(token).catch(() => null));
+  return yield* client.auth.session({ headers: {} });
 });
 
 async function requestSessionState(): Promise<AuthSessionState> {

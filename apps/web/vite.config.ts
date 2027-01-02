@@ -11,6 +11,7 @@ import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
@@ -492,7 +493,9 @@ export default defineConfig(({ command, mode }) => {
         configuredRelayTracingDataset,
       ),
       "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
-      "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
+      "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(
+        configuredHostedAppUrl ?? DEFAULT_HOSTED_APP_URL,
+      ),
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
       "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
         configuredDesktopUpdateRepository,
@@ -580,7 +583,7 @@ export default defineConfig(({ command, mode }) => {
               },
               {
                 name: "boot",
-                test: /preload-helper|modulepreload-polyfill|[/\\]chunkReloadGuard\.ts$/,
+                test: /preload-helper|modulepreload-polyfill|[/\\](?:chunkReloadGuard|guestPage|hostedApp)\.ts$/,
                 priority: 40,
               },
               { name: "shared", tags: ["$initial"], minShareCount: 2, priority: 30 },
