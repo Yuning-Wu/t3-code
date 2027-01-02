@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deliverySymbol,
+  deliveryText,
   resolveThreadDelivery,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
@@ -40,10 +41,10 @@ function presentThreadPrBadge(pullRequests: BadgeThread["pullRequests"]) {
     title: link.snapshot?.title ?? `#${link.number}`,
     state,
     isDraft,
-    /** A stack or several linked pull requests open the thread's list, like apps/mobile's. */
-    opensList: multiple,
+    /** The list also shows deployment steps when only a single PR is linked. */
+    opensList: multiple || Boolean(delivery?.steps?.length),
     label: delivery
-      ? String(link.number)
+      ? deliveryText(delivery)
       : badge.kind === "stack"
         ? String(badge.layers)
         : linkedCount !== null

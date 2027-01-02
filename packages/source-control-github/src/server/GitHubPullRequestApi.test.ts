@@ -4524,6 +4524,81 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "reads release paths without following references or fetching open PR deployments",
+    () =>
+      Effect.gen(function* () {
+        const pr = {
+          headRefOid: "a".repeat(40),
+          baseRefName: "main",
+          body: "Related: other/repo#91",
+          merged: false,
+          changedFiles: 101,
+          files: { pageInfo: { hasNextPage: true }, nodes: [{ path: "api/index.ts" }] },
+        };
+        mockedExecute.mockReturnValue(
+          Effect.succeed(output(encodeJson({ data: { repository: { pullRequest: pr } } }))),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const result = yield* cli.getReleaseEvidence({ ...pullRequestInput, merged: false });
+        expect(result).toEqual({
+          headSha: pr.headRefOid,
+          baseBranch: "main",
+          body: pr.body,
+          paths: ["api/index.ts"],
+          truncated: true,
+          deployments: [],
+        });
+        expect(mockedExecute.mock.calls).toHaveLength(1);
+        expect(varsAt(0)).toEqual({ owner: "acme", name: "web", number: 7, merged: false });
+        expect(queryAt(0)).toContain("mergeCommit@include(if:$merged)");
+      }),
+  );
+
+  it.effect("keeps only the actual merge commit's deployments in newest-first order", () =>
+    Effect.gen(function* () {
+      const oid = "b".repeat(40);
+      const latest = { commitOid: oid, environment: "prod", state: "FAILURE" };
+      const pr = {
+        headRefOid: "a".repeat(40),
+        baseRefName: "main",
+        body: "",
+        merged: true,
+        changedFiles: 1,
+        files: { pageInfo: { hasNextPage: false }, nodes: [{ path: "src/main.ts" }] },
+        mergeCommit: {
+          oid,
+          deployments: {
+            nodes: [
+              { ...latest, commitOid: "c".repeat(40) },
+              null,
+              { ...latest, environment: null },
+              { ...latest, state: null },
+              latest,
+              { ...latest, state: "SUCCESS" },
+            ],
+          },
+        },
+      };
+      const response = (merged: boolean) =>
+        Effect.succeed(
+          output(encodeJson({ data: { repository: { pullRequest: { ...pr, merged } } } })),
+        );
+      mockedExecute.mockReturnValueOnce(response(true)).mockReturnValueOnce(response(false));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const input = { ...pullRequestInput, merged: true };
+      const result = yield* cli.getReleaseEvidence(input);
+      expect(result.truncated).toBe(false);
+      expect(result.deployments).toEqual([
+        { environment: "prod", state: "PENDING" },
+        { environment: "prod", state: "FAILURE" },
+        { environment: "prod", state: "SUCCESS" },
+      ]);
+      expect(queryAt(0)).toContain("orderBy:{field:CREATED_AT direction:DESC}");
+      expect((yield* cli.getReleaseEvidence(input)).deployments).toEqual([]);
+    }),
+  );
+
   it.effect("reads every page of viewed files, and says so when there are too many", () =>
     Effect.gen(function* () {
       const page = (index: number, hasNextPage: boolean) =>

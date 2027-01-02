@@ -3035,6 +3035,44 @@ it.effect("keeps environment marks apart from another change request's", () =>
   }),
 );
 
+it.effect("forwards release evidence through the project's guarded provider", () =>
+  Effect.gen(function* () {
+    const evidence = {
+      headSha: "a".repeat(40),
+      baseBranch: "main",
+      body: "",
+      paths: ["grafana/panel.json"],
+      truncated: false,
+      deployments: [],
+    };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider("github", {
+          getReleaseEvidence: (input) =>
+            Effect.sync(() => {
+              assert.deepStrictEqual(input, {
+                cwd: "/a",
+                host: "github.com",
+                repository: "acme/web",
+                number: 1,
+                merged: true,
+              });
+              return evidence;
+            }),
+        }),
+      ],
+    });
+    assert.deepStrictEqual(
+      yield* service.releaseEvidence(
+        { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 },
+        true,
+      ),
+      evidence,
+    );
+  }),
+);
+
 it.effect("authorizes cold source reads with paginated paths without fetching patch hunks", () =>
   Effect.gen(function* () {
     const pages: Array<string | undefined> = [];

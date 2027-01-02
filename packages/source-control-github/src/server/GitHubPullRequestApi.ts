@@ -136,6 +136,7 @@ import {
   toPullRequestRows,
   toPullRequestSummary,
   toPullRequestWatchFingerprint,
+  toReleaseEvidence,
   toReviewDismissalsPage,
   toReviewerCandidates,
   toReviewThreadCommentsPage,
@@ -183,6 +184,8 @@ import {
   type ProviderCheckReference,
   type ProviderCheckRerun,
   type ProviderListCursor,
+  type ProviderReleaseEvidence,
+  type ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class GitHubPullRequestReadError extends Schema.TaggedError<GitHubPullRequestReadError>()(
@@ -730,6 +733,9 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
     }) => Effect.Effect<ProviderChangeRequestSummary, GitHubPullRequestApiError>;
+    readonly getReleaseEvidence: (
+      input: ProviderRepositoryRef & { readonly number: number; readonly merged: boolean },
+    ) => Effect.Effect<ProviderReleaseEvidence, GitHubPullRequestApiError>;
     /** Null triggers a full watch read when GitHub gives no answer. */
     readonly getPullRequestWatchFingerprint: (input: {
       readonly cwd: string;
@@ -3043,6 +3049,17 @@ export const make = Effect.gen(function* () {
 
     getPullRequestDetail,
     getPullRequestChecks,
+    getReleaseEvidence: Effect.fn("GitHubPullRequestApi.getReleaseEvidence")(function (input) {
+      const { owner, name } = parseRepositorySelector(input.repository);
+      const operation = "getReleaseEvidence";
+      return client
+        .PullRequestReleaseEvidence({ owner, name, number: input.number, merged: input.merged })
+        .pipe(
+          graphql({ ...input, operation }),
+          Effect.map(toReleaseEvidence),
+          Effect.flatMap(found({ ...input, operation })),
+        );
+    }),
     getPullRequestPreview: Effect.fn("GitHubPullRequestApi.getPullRequestPreview")(
       function (input) {
         const { owner, name } = parseRepositorySelector(input.repository);

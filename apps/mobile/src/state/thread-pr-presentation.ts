@@ -13,6 +13,8 @@ import { changeRequestTermKind } from "../lib/changeRequestTerm";
 
 import {
   deliveryLabel,
+  deliveryStepLabels,
+  deliveryText,
   resolveThreadDelivery,
   type ThreadDelivery,
   legacyThreadPullRequestKey,
@@ -133,8 +135,11 @@ export function presentThreadLinkedPullRequests(
       updatedAt: snapshot?.updatedAt ?? null,
       url: link.url,
       changeRequest,
-      label: String(link.number),
-      accessibilityLabel: deliveryLabel(delivery, resolve),
+      label: deliveryText(delivery),
+      accessibilityLabel: [
+        deliveryLabel(delivery, resolve),
+        ...deliveryStepLabels(delivery, resolve).map(({ name, label }) => `${name} ${label}`),
+      ].join(", "),
       textClassName:
         delivery.stage === "testing"
           ? "text-adaptive-sky-600-400"
@@ -402,7 +407,7 @@ export function resolveThreadPrBadgeAction(
   pr: ThreadPrPresentation,
   resolve: MessageResolver = mSource,
 ) {
-  return pr.kind === "stack" || pr.others > 0
+  return pr.kind === "stack" || pr.others > 0 || pr.delivery?.steps?.length
     ? {
         kind: "list" as const,
         accessibilityLabel: resolve(msg`Show ${{ label: pr.accessibilityLabel }}`),

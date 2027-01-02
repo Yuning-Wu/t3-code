@@ -196,11 +196,11 @@ export const PullRequestRefUpdateRule = Schema.Struct({
 export interface PullRequestRefUpdateRule extends Schema.Struct.Type<typeof PullRequestRefUpdateRule.fields> {}
 
 /** Represents a Git commit. */
-export const MergeCommitCommit = Schema.Struct({
+export const PullRequestCoreFieldsBaseMergeCommitCommit = Schema.Struct({
   /** The Git object ID */
   oid: Shared.GitObjectID
 })
-export interface MergeCommitCommit extends Schema.Struct.Type<typeof MergeCommitCommit.fields> {}
+export interface PullRequestCoreFieldsBaseMergeCommitCommit extends Schema.Struct.Type<typeof PullRequestCoreFieldsBaseMergeCommitCommit.fields> {}
 
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
 export const MergedByUser = Schema.Struct({
@@ -373,7 +373,7 @@ export const PullRequestCoreFieldsBase = Schema.Struct({
   /** The date and time that the pull request was merged. */
   mergedAt: Schema.NullOr(Shared.DateTime),
   /** The commit that was created when this pull request was merged. */
-  mergeCommit: Schema.NullOr(MergeCommitCommit),
+  mergeCommit: Schema.NullOr(PullRequestCoreFieldsBaseMergeCommitCommit),
   /** The actor who merged the pull request. */
   mergedBy: Schema.NullOr(Schema.Union([
     MergedByUser,
@@ -520,7 +520,7 @@ export const PullRequestOverviewFields = Schema.Struct({
   /** The date and time that the pull request was merged. */
   mergedAt: Schema.NullOr(Shared.DateTime),
   /** The commit that was created when this pull request was merged. */
-  mergeCommit: Schema.NullOr(MergeCommitCommit),
+  mergeCommit: Schema.NullOr(PullRequestCoreFieldsBaseMergeCommitCommit),
   /** The actor who merged the pull request. */
   mergedBy: Schema.NullOr(Schema.Union([
     MergedByUser,
@@ -2887,6 +2887,105 @@ export declare namespace PullRequestFilesViewed {
 }
 
 /** A file changed in a pull request. */
+export const PullRequestReleaseEvidenceRepositoryPullRequestFilesNodesPullRequestChangedFile = Schema.Struct({
+  /** The path of the file. */
+  path: Schema.String
+})
+export interface PullRequestReleaseEvidenceRepositoryPullRequestFilesNodesPullRequestChangedFile extends Schema.Struct.Type<typeof PullRequestReleaseEvidenceRepositoryPullRequestFilesNodesPullRequestChangedFile.fields> {}
+
+/** The connection type for PullRequestChangedFile. */
+export const PullRequestReleaseEvidenceRepositoryPullRequestFilesPullRequestChangedFileConnection = Schema.Struct({
+  /** Information to aid in pagination. */
+  pageInfo: AssignableUsersPageInfoPageInfo,
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestReleaseEvidenceRepositoryPullRequestFilesNodesPullRequestChangedFile)))
+})
+export interface PullRequestReleaseEvidenceRepositoryPullRequestFilesPullRequestChangedFileConnection extends Schema.Struct.Type<typeof PullRequestReleaseEvidenceRepositoryPullRequestFilesPullRequestChangedFileConnection.fields> {}
+
+/** Represents triggered deployment instance. */
+export const Deployment = Schema.Struct({
+  /** Identifies the oid of the deployment commit, even if the commit has been deleted. */
+  commitOid: Schema.String,
+  /** The latest environment to which this deployment was made. */
+  environment: Schema.NullOr(Schema.String),
+  /** The current state of the deployment. */
+  state: Schema.NullOr(GraphQL.enumLiterals(Shared.DeploymentState.literals))
+})
+export interface Deployment extends Schema.Struct.Type<typeof Deployment.fields> {}
+
+/** The connection type for Deployment. */
+export const DeploymentConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Deployment)))
+})
+export interface DeploymentConnection extends Schema.Struct.Type<typeof DeploymentConnection.fields> {}
+
+/** Represents a Git commit. */
+export const PullRequestMergeCommitCommit = Schema.Struct({
+  /** The Git object ID */
+  oid: Shared.GitObjectID,
+  /** The deployments associated with a commit. */
+  deployments: Schema.NullOr(DeploymentConnection)
+})
+export interface PullRequestMergeCommitCommit extends Schema.Struct.Type<typeof PullRequestMergeCommitCommit.fields> {}
+
+/** A repository pull request. */
+export const PullRequestReleaseEvidenceRepositoryPullRequestPullRequest = Schema.Struct({
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID,
+  /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
+  baseRefName: Schema.String,
+  /** The body as Markdown. */
+  body: Schema.String,
+  /** The number of changed files in this pull request. */
+  changedFiles: Shared.Int,
+  /** Lists the files changed within this pull request. */
+  files: Schema.NullOr(PullRequestReleaseEvidenceRepositoryPullRequestFilesPullRequestChangedFileConnection),
+  /** Whether or not the pull request was merged. */
+  merged: Schema.Boolean,
+  /** The commit that was created when this pull request was merged. */
+  mergeCommit: Schema.optionalKey(Schema.NullOr(PullRequestMergeCommitCommit))
+})
+export interface PullRequestReleaseEvidenceRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestReleaseEvidenceRepositoryPullRequestPullRequest.fields> {}
+
+/** A repository contains the content for a project. */
+export const PullRequestReleaseEvidenceRepositoryRepository = Schema.Struct({
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(PullRequestReleaseEvidenceRepositoryPullRequestPullRequest)
+})
+export interface PullRequestReleaseEvidenceRepositoryRepository extends Schema.Struct.Type<typeof PullRequestReleaseEvidenceRepositoryRepository.fields> {}
+
+/** `query PullRequestReleaseEvidence` */
+export const PullRequestReleaseEvidence = GraphQL.query("PullRequestReleaseEvidence", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" },
+      { name: "merged", body: "Boolean!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){headRefOid baseRefName body changedFiles files(first:100){pageInfo{hasNextPage}nodes{path}}merged mergeCommit@include(if:$", "merged", "){oid deployments(first:100 orderBy:{field:CREATED_AT direction:DESC}){nodes{commitOid environment state}}}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int,
+    merged: Schema.Boolean
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(PullRequestReleaseEvidenceRepositoryRepository)
+  })
+})
+export declare namespace PullRequestReleaseEvidence {
+  export type Variables = typeof PullRequestReleaseEvidence.variables.Type
+  export type Result = typeof PullRequestReleaseEvidence.result.Type
+}
+
+/** A file changed in a pull request. */
 export const PullRequestFileStatsRepositoryPullRequestFilesNodesPullRequestChangedFile = Schema.Struct({
   /** The path of the file. */
   path: Schema.String,
@@ -3326,4 +3425,4 @@ export declare namespace PullRequestSourceBranch {
 }
 
 /** Every operation in pullRequestReads.graphql. */
-export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, WaitingWorkflowRuns, PullRequestCore, PullRequestOverview, PullRequestMergeState, PullRequestCoreEnterprise, PullRequestCoreLegacy, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestChecks, PullRequestCheckContextsLegacy, PullRequestPreview, PullRequestActivity, PullRequestActivityLegacy, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, SubjectPermissions, ReviewerCandidates, ReviewerCandidatesLegacy, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestMergeMessageLegacy, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestActionStateLegacy, PullRequestBranchToDelete, PullRequestSourceBranch)
+export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, WaitingWorkflowRuns, PullRequestCore, PullRequestOverview, PullRequestMergeState, PullRequestCoreEnterprise, PullRequestCoreLegacy, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestChecks, PullRequestCheckContextsLegacy, PullRequestPreview, PullRequestActivity, PullRequestActivityLegacy, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, SubjectPermissions, ReviewerCandidates, ReviewerCandidatesLegacy, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestReleaseEvidence, PullRequestFileStats, PullRequestMergeMessage, PullRequestMergeMessageLegacy, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestActionStateLegacy, PullRequestBranchToDelete, PullRequestSourceBranch)

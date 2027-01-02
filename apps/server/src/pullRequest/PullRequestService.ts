@@ -103,6 +103,7 @@ import {
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
   type ProviderChangeRequestActivity,
+  type ProviderReleaseEvidence,
   type ProviderRemarkCursor,
   type ProviderCheckLog,
   type ProviderCheckRerun,
@@ -328,6 +329,10 @@ export class PullRequestService extends Context.Service<
     readonly setFilesViewed: (
       input: PullRequestSetFilesViewedInput,
     ) => Effect.Effect<void, PullRequestError>;
+    readonly releaseEvidence: (
+      input: PullRequestRef,
+      merged: boolean,
+    ) => Effect.Effect<ProviderReleaseEvidence | null, PullRequestError>;
     readonly changeBreakdown: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestChangeBreakdown, PullRequestError>;
@@ -792,6 +797,9 @@ function withRateLimitBackoff(
       ),
     getViewerPermissions: interactive("getViewerPermissions", api.getViewerPermissions),
     getDiff: wrap("getDiff", api.getDiff),
+    ...(api.getReleaseEvidence === undefined
+      ? {}
+      : { getReleaseEvidence: wrap("getReleaseEvidence", api.getReleaseEvidence) }),
     ...(api.getDiffFilePaths === undefined
       ? {}
       : { getDiffFilePaths: wrap("getDiffFilePaths", api.getDiffFilePaths) }),
@@ -5419,6 +5427,23 @@ const make = Effect.gen(function* () {
     diffFileContents,
     filesViewed: credentialCached(filesViewed),
     setFilesViewed,
+    releaseEvidence: credentialCached(
+      Effect.fn("PullRequestService.releaseEvidence")(function* (
+        input: PullRequestRef,
+        merged: boolean,
+      ) {
+        const project = yield* requireProject(input);
+        const read = project.api.getReleaseEvidence;
+        if (!read) return null;
+        return yield* read({
+          cwd: project.project.workspaceRoot,
+          repository: project.repository,
+          host: project.host,
+          number: input.number,
+          merged,
+        }).pipe(Effect.mapError(toPullRequestError("releaseEvidence")));
+      }),
+    ),
     changeBreakdown: credentialCached((input) =>
       Cache.get(changeBreakdownCache, refCacheKey(input)),
     ),

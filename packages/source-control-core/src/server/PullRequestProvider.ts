@@ -372,6 +372,16 @@ export interface ProviderRepositoryRef {
   readonly host: string;
 }
 
+/** Server-only release evidence. Deployments belong to the merge commit, newest first. */
+export interface ProviderReleaseEvidence {
+  readonly headSha: string;
+  readonly baseBranch: string;
+  readonly body: string;
+  readonly paths: ReadonlyArray<string>;
+  readonly truncated: boolean;
+  readonly deployments: ReadonlyArray<{ readonly environment: string; readonly state: string }>;
+}
+
 export type ProviderArtifactsInput = ProviderRepositoryRef &
   Pick<PullRequestArtifactsInput, "number" | "page" | "headSha">;
 
@@ -517,6 +527,10 @@ export interface PullRequestProviderApi {
   readonly getChangeRequest: (
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<ProviderChangeRequestDetail, PullRequestProviderError>;
+
+  readonly getReleaseEvidence?: (
+    input: ProviderRepositoryRef & { readonly number: number; readonly merged: boolean },
+  ) => Effect.Effect<ProviderReleaseEvidence, PullRequestProviderError>;
 
   /**
    * For a provider that holds change request reads of its own: called when the service drops its

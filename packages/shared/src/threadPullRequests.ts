@@ -1,9 +1,29 @@
 import type {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
+  ThreadPullRequestSnapshot,
 } from "@t3tools/contracts/threadPullRequest";
 
 import { parseUrl } from "./url.ts";
+
+/** A companion has its own release receipt. Its merge alone is not a deployment. */
+export function companionReleaseStatus(snapshot: ThreadPullRequestSnapshot | null) {
+  if (!snapshot || snapshot.baseBranch !== "main") return "pending";
+  if (
+    snapshot.state === "closed" ||
+    snapshot.delivery === "failed" ||
+    snapshot.releaseScope?.production === "failed" ||
+    (snapshot.state === "open" &&
+      (snapshot.checksState === "failing" || snapshot.mergeability === "conflicting"))
+  )
+    return "failed";
+  if (
+    snapshot.state === "merged" &&
+    (snapshot.delivery === "deployed" || snapshot.releaseScope?.production === "deployed")
+  )
+    return "deployed";
+  return "pending";
+}
 
 /** Tombstones prevent sync from re-adding hidden members. */
 export function visibleThreadPullRequests(

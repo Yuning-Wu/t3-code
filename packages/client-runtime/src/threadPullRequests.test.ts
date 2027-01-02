@@ -5,9 +5,11 @@ import type {
 } from "@t3tools/contracts/threadPullRequest";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+import { reconcileThreadPullRequestSnapshots } from "./state/pullRequests.ts";
 
 import {
   applyThreadPullRequestLinkUpdate,
+  deliveryText,
   isBranchPullRequestLinkedElsewhere,
   legacyThreadPullRequestKey,
   linkedPullRequestMenuIcon,
@@ -157,6 +159,82 @@ describe("thread delivery", () => {
     expect(resolveThreadDelivery([link(1, { snapshot: snapshot() })])).toBeUndefined();
     expect(resolveThreadDelivery([dev, link(2, { repository: "other/repo" })])).toBeUndefined();
     expect(resolveThreadDelivery([dev, link(2, { source: "stack" })])).toBeUndefined();
+  });
+  it("tracks explicit cross-repository companions and their independent production evidence", () => {
+    const monitor = link(91, { repository: "owner/monitor", snapshot: snapshot() });
+    const test = link(4428, { snapshot: snapshot({ ...head, baseBranch: "dev" }) });
+    const release = link(4423, {
+      snapshot: snapshot({
+        ...head,
+        releaseReady: true,
+        releaseScope: {
+          production: "pending",
+          incomplete: false,
+          services: [{ name: "Grafana", status: "pending" }],
+          companions: [{ repository: monitor.repository, number: monitor.number }],
+        },
+      }),
+    });
+    const badge = resolveThreadDelivery([monitor, test, release])!;
+    expect(deliveryText(badge)).toBe("4423 +2");
+    expect(resolveThreadDelivery([release, test, { ...monitor, snapshot: null }])?.stage).toBe(
+      "pending",
+    );
+    expect(badge.stage).toBe("pending");
+    expect(badge.steps).toEqual([
+      { name: "#4423", status: "pending" },
+      { name: "monitor #91", status: "pending" },
+      { name: "Grafana", status: "pending" },
+    ]);
+    expect(resolveThreadDelivery([release, test, { ...monitor, number: 92 }])).toBeUndefined();
+    expect(
+      resolveThreadDelivery([
+        release,
+        monitor,
+        { ...test, snapshot: snapshot({ ...test.snapshot, headSha: "b".repeat(40) }) },
+      ]),
+    ).toBeUndefined();
+    const merged = link(4423, {
+      snapshot: snapshot({ ...release.snapshot, state: "merged", delivery: "deployed" }),
+    });
+    const shipped = { ...monitor, snapshot: snapshot({ state: "merged", delivery: "deployed" }) };
+    expect(resolveThreadDelivery([merged, shipped])?.stage).toBe("pending");
+    const complete = link(4423, {
+      snapshot: snapshot({
+        ...merged.snapshot,
+        releaseScope: {
+          ...release.snapshot!.releaseScope!,
+          services: [{ name: "Grafana", status: "deployed" }],
+        },
+      }),
+    });
+    expect(resolveThreadDelivery([complete, monitor])?.stage).toBe("pending");
+    expect(resolveThreadDelivery([complete, shipped])?.stage).toBe("deployed");
+    expect(
+      resolveThreadDelivery([complete, { ...monitor, snapshot: snapshot({ state: "closed" }) }]),
+    ).toMatchObject({ stage: "pending", attention: true });
+    const incomplete = link(4423, {
+      snapshot: snapshot({
+        ...complete.snapshot,
+        releaseScope: { ...complete.snapshot!.releaseScope!, incomplete: true },
+      }),
+    });
+    expect(resolveThreadDelivery([incomplete, shipped])).toMatchObject({
+      stage: "pending",
+      attention: true,
+    });
+    const updated = reconcileThreadPullRequestSnapshots([complete], () => ({
+      state: "merged",
+      title: "Change",
+      isDraft: false,
+      headBranch: "feature",
+      baseBranch: "main",
+      headRepositoryNameWithOwner: head.headRepositoryNameWithOwner,
+      headSha: "c".repeat(40),
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    }));
+    expect(updated[0]?.snapshot?.releaseScope).toBeUndefined();
+    expect(updated[0]?.snapshot?.delivery).toBeUndefined();
   });
 });
 

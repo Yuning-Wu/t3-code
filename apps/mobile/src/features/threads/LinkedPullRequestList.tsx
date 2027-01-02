@@ -3,9 +3,12 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import {
+  deliveryStepLabels,
   openFirstPullRequestListLines,
+  resolveThreadDelivery,
   threadPullRequestKeyOf,
   type PullRequestListLine,
+  type ThreadDelivery,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useGT, useMessages, select, part, plural } from "gt-react-native";
 import { memo, useMemo } from "react";
@@ -45,10 +48,13 @@ export function useLinkedPullRequestLines(
     thread?.environmentId ?? null,
     thread?.pullRequests ?? NO_LINKS,
   );
-  return useMemo(
-    () => openFirstPullRequestListLines(supported ? pullRequests : []),
-    [pullRequests, supported],
-  );
+  return useMemo(() => {
+    if (!supported) return [];
+    const lines = openFirstPullRequestListLines(pullRequests);
+    const delivery = resolveThreadDelivery(pullRequests);
+    if (!delivery?.steps?.length) return lines;
+    return lines.map((line) => (line.link === delivery.link ? { ...line, delivery } : line));
+  }, [pullRequests, supported]);
 }
 
 export function linkedPullRequestKey(line: PullRequestListLine) {
@@ -56,7 +62,7 @@ export function linkedPullRequestKey(line: PullRequestListLine) {
 }
 
 export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
-  readonly line: PullRequestListLine;
+  readonly line: PullRequestListLine & { readonly delivery?: ThreadDelivery };
   readonly separator: boolean;
   readonly surfaceClassName: string;
   readonly openPullRequest: (url: string) => Promise<boolean>;
@@ -64,7 +70,8 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { link, depth, stack } = props.line;
+  const { link, depth, stack, delivery } = props.line;
+  const steps = delivery ? deliveryStepLabels(delivery, messages) : [];
   const snapshot = link.snapshot;
   const status = snapshot === null ? null : pullRequestStatus(snapshot, messages);
   const conflict = snapshot === null ? null : pullRequestConflict(snapshot, messages);
@@ -126,6 +133,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
               ? gt`checks failing`
               : gt`checks pending`,
         review?.accessibleLabel,
+        ...steps.map(({ name, label }) => `${name} ${label}`),
       ]
         .filter(Boolean)
         .join(", ")}
@@ -221,6 +229,23 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
         >
           {snapshot?.title ?? gt`Waiting for host state`}
         </Text>
+        {steps.map(({ name, status, label }) => (
+          <View key={name} className="flex-row justify-between gap-2">
+            <Text className="shrink text-xs text-foreground-muted">{name}</Text>
+            <Text
+              className={cn(
+                "text-xs",
+                status === "deployed"
+                  ? "text-adaptive-emerald-600-400"
+                  : status === "failed"
+                    ? "text-adaptive-rose-600-400"
+                    : "text-adaptive-amber-700-300",
+              )}
+            >
+              {label}
+            </Text>
+          </View>
+        ))}
       </View>
     </Pressable>
   );

@@ -38,7 +38,29 @@ export const ThreadPullRequestLinkSource = Schema.Literals([
 ]);
 export type ThreadPullRequestLinkSource = typeof ThreadPullRequestLinkSource.Type;
 
+const ReleaseStatus = Schema.Literals(["pending", "deployed", "failed"]);
+// Only compact evidence goes into the thread projection. Never include PR text or paths.
+export const ReleaseScope = Schema.Struct({
+  services: Schema.Array(
+    Schema.Struct({
+      name: Schema.Literals(["Grafana", "Prometheus", "Web", "SQL", "Generation"]),
+      status: ReleaseStatus,
+    }),
+  ),
+  companions: Schema.Array(
+    Schema.Struct({
+      repository: TrimmedNonEmptyString,
+      number: PositiveInt,
+      status: Schema.optional(ReleaseStatus),
+    }),
+  ),
+  production: ReleaseStatus,
+  incomplete: Schema.Boolean,
+});
+export type ReleaseScope = typeof ReleaseScope.Type;
+
 export const ThreadPullRequestSnapshot = Schema.Struct({
+  releaseScope: Schema.optional(ReleaseScope),
   releaseReady: Schema.optional(Schema.Boolean),
   headRepositoryNameWithOwner: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   headSha: Schema.optional(TrimmedNonEmptyString),

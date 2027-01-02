@@ -1,6 +1,9 @@
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import type { ReleaseScope, ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import {
+  companionReleaseStatus,
+  visibleThreadPullRequests,
+} from "@t3tools/shared/threadPullRequests";
 import { msg, type M } from "gt-i18n";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import {
@@ -41,6 +44,8 @@ export interface ThreadDelivery {
   readonly link: ThreadPullRequestLink;
   readonly stage: "testing" | "pending" | "deployed" | null;
   readonly attention: boolean;
+  readonly steps?: ReadonlyArray<{ name: string; status: ReleaseScope["production"] }>;
+  readonly otherLinks?: number;
 }
 
 const deliveryLabels = {
@@ -55,6 +60,22 @@ export function deliveryLabel({ link, stage, attention }: ThreadDelivery, resolv
   return [title, stage && attention ? resolve(deliveryLabels.attention) : "", `#${link.number}`]
     .filter(Boolean)
     .join(" ");
+}
+
+export function deliveryText(delivery: ThreadDelivery) {
+  return delivery.otherLinks
+    ? `${delivery.link.number} +${delivery.otherLinks}`
+    : String(delivery.link.number);
+}
+
+export function deliveryStepLabels(delivery: ThreadDelivery, resolve: M) {
+  return (
+    delivery.steps?.map(({ name, status }) => ({
+      name,
+      status,
+      label: resolve(deliveryLabels[status === "failed" ? "attention" : status]),
+    })) ?? []
+  );
 }
 
 export function deliverySymbol(stage: ThreadDelivery["stage"]) {
@@ -78,23 +99,52 @@ export function resolveThreadDelivery(
   const visible = visibleThreadPullRequests(links);
   const first = visible[0];
   if (!first) return undefined;
+  if (visible.some((link) => link.host !== first.host || link.stack || link.source === "stack"))
+    return undefined;
+  const repos = new Set(visible.map((link) => link.repository.toLowerCase()));
+  if (repos.size === 1) return resolveRepositoryDelivery(visible);
+  // PR numbers are local to a repository. Only a single release that explicitly
+  // references the other linked PRs may represent a mixed thread.
+  const roots = visible.filter((link) => {
+    const scope = link.snapshot?.releaseScope;
+    return (
+      scope &&
+      link.snapshot?.baseBranch === "main" &&
+      visible.every(
+        (other) =>
+          other.repository.toLowerCase() === link.repository.toLowerCase() ||
+          ((!other.snapshot || other.snapshot.baseBranch === "main") &&
+            scope.companions.some(
+              (ref) =>
+                ref.repository.toLowerCase() === other.repository.toLowerCase() &&
+                ref.number === other.number,
+            )),
+      )
+    );
+  });
+  if (roots.length !== 1) return undefined;
+  const root = roots[0]!;
+  const release = resolveRepositoryDelivery(
+    visible.filter((link) => link.repository.toLowerCase() === root.repository.toLowerCase()),
+    visible,
+  );
+  return release?.link === root ? { ...release, otherLinks: visible.length - 1 } : undefined;
+}
+
+function resolveRepositoryDelivery(
+  visible: ReadonlyArray<ThreadPullRequestLink>,
+  all = visible,
+): ThreadDelivery | null | undefined {
   let current: ThreadPullRequestLink | undefined;
   let tracked = false;
   for (const link of visible) {
     const s = link.snapshot;
-    if (
-      link.host !== first.host ||
-      link.repository.toLowerCase() !== first.repository.toLowerCase() ||
-      link.stack ||
-      link.source === "stack"
-    )
-      return undefined;
     if (!s) continue;
     if (s.baseBranch !== "dev" && s.baseBranch !== "main") {
       if (s.state === "open") return undefined;
       continue;
     }
-    if (s.baseBranch === "dev" || s.delivery || s.releaseReady) tracked = true;
+    if (s.baseBranch === "dev" || s.delivery || s.releaseReady || s.releaseScope) tracked = true;
     if (s.state === "closed") continue;
     if (!current || link.number > current.number) current = link;
   }
@@ -138,7 +188,43 @@ export function resolveThreadDelivery(
       stage = candidate;
     }
   }
-  return stage || attention ? { link: selected, stage, attention } : null;
+  const scope = selected.snapshot?.releaseScope;
+  if (!scope || (stage !== "pending" && stage !== "deployed"))
+    return stage || attention ? { link: selected, stage, attention } : null;
+
+  const steps: Array<{ name: string; status: ReleaseScope["production"] }> = [];
+  for (const ref of scope.companions) {
+    const related = all.find(
+      (link) =>
+        link.repository.toLowerCase() === ref.repository.toLowerCase() &&
+        link.number === ref.number,
+    );
+    const shortName = ref.repository.split("/").at(-1);
+    const name = scope.companions.some(
+      (other) =>
+        other !== ref &&
+        other.repository.split("/").at(-1) === shortName &&
+        other.number === ref.number,
+    )
+      ? ref.repository
+      : shortName;
+    steps.push({
+      name: `${name} #${ref.number}`,
+      status: related ? companionReleaseStatus(related.snapshot) : (ref.status ?? "pending"),
+    });
+  }
+  steps.push(...scope.services);
+  if (steps.length)
+    steps.unshift({
+      name: `#${selected.number}`,
+      status: selected.snapshot?.delivery === "failed" ? "failed" : stage,
+    });
+  attention ||=
+    scope.incomplete ||
+    scope.production === "failed" ||
+    steps.some((step) => step.status === "failed");
+  if (attention || steps.some((step) => step.status !== "deployed")) stage = "pending";
+  return { link: selected, stage, attention, ...(steps.length ? { steps } : {}) };
 }
 
 type ProjectThread = Parameters<typeof threadPullRequestsOf>[0] & { readonly projectId: string };

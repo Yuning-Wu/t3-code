@@ -9,6 +9,8 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import { ReleaseScope } from "@t3tools/contracts/threadPullRequest";
+import { releaseScopeOf } from "./releaseScope.ts";
 import type {
   ThreadPullRequestKey,
   ThreadPullRequestLink,
@@ -436,8 +438,11 @@ function avatarIdentity(avatarUrl: string | null | undefined): string | null {
   return url.href;
 }
 
+const sameScope = Schema.toEquivalence(Schema.UndefinedOr(ReleaseScope));
+
 function snapshotFieldsEqual(left: SnapshotFields, right: SnapshotFields): boolean {
   return (
+    sameScope(left.releaseScope, right.releaseScope) &&
     left.delivery === right.delivery &&
     left.releaseReady === right.releaseReady &&
     left.state === right.state &&
@@ -537,6 +542,18 @@ function needsDeliveryHead({ thread, link }: LinkEntry): boolean {
   );
 }
 
+function isCompanion({ thread, link }: LinkEntry): boolean {
+  return visibleThreadPullRequests(thread.pullRequests ?? []).some(
+    (other) =>
+      other.host === link.host &&
+      other.snapshot?.releaseScope?.companions.some(
+        (ref) =>
+          ref.number === link.number &&
+          ref.repository.toLowerCase() === link.repository.toLowerCase(),
+      ),
+  );
+}
+
 function isUnsettled(thread: ProjectionStore.ProjectionThreadPullRequests): boolean {
   return thread.settledOverride !== "settled" && thread.settledAt === null;
 }
@@ -587,6 +604,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
 
   const lastSyncedAt = new Map<string, number>();
+  const releaseReads = new Map<string, { at: number; links: string }>();
   const requested = new Set<string>();
   // Requests arriving during a host read wait for the next sweep.
   const pendingRequests = new Set<string>();
@@ -616,7 +634,25 @@ export const make = Effect.gen(function* () {
         ? snapshot.mergedAt != null
         : snapshot?.state === "closed" &&
           nowMs - Date.parse(snapshot.closedAt ?? "") >= CLOSED_FINAL_AFTER_MS;
-    if (active.every(isFinal)) return last === undefined && active.some(needsDeliveryHead);
+    if (active.every(isFinal)) {
+      if (last === undefined && active.some(needsDeliveryHead)) return true;
+      // Deployments can arrive after merge without changing the pull request itself.
+      return (
+        sinceLastMs >= SLOW_SYNC_INTERVAL_MS &&
+        active.some((entry) => {
+          const s = entry.link.snapshot;
+          if (s?.state !== "merged" || s.baseBranch !== "main") return false;
+          const scope = s.releaseScope;
+          if (!scope) return s.releaseReady || isCompanion(entry);
+          return (
+            scope.incomplete ||
+            scope.services.some((service) => service.status !== "deployed") ||
+            scope.companions.some((ref) => ref.status !== "deployed") ||
+            (scope.production !== "deployed" && s.delivery !== "deployed" && isCompanion(entry))
+          );
+        })
+      );
+    }
     const open = active.filter((entry) => entry.link.snapshot?.state === "open");
     if (open.length > 0) {
       const quiet = open.every((entry) => {
@@ -685,6 +721,7 @@ export const make = Effect.gen(function* () {
     pendingRequests.clear();
 
     for (const key of lastSyncedAt.keys()) if (!groups.has(key)) lastSyncedAt.delete(key);
+    for (const key of releaseReads.keys()) if (!groups.has(key)) releaseReads.delete(key);
     for (const key of retryStacks) if (!groups.has(key)) retryStacks.delete(key);
     for (const key of failedReads.keys()) if (!groups.has(key)) failedReads.delete(key);
     for (const key of missing) if (!groups.has(key)) missing.delete(key);
@@ -787,7 +824,68 @@ export const make = Effect.gen(function* () {
       );
       missing.delete(key);
       const delivery = deliveryFor(first.link);
-      const fields = { ...snapshotFieldsOf(summary), ...(delivery ? { delivery } : {}) };
+      let fields: SnapshotFields = {
+        ...snapshotFieldsOf(summary),
+        ...(delivery ? { delivery } : {}),
+      };
+      const merged = fields.state === "merged";
+      const prior = first.link.snapshot;
+      if (
+        summary.provider === "github" &&
+        fields.baseBranch === "main" &&
+        fields.state !== "closed" &&
+        !fields.isDraft &&
+        fields.headSha &&
+        (fields.releaseReady || (merged && (prior?.releaseScope || entries.some(isCompanion))))
+      ) {
+        const previous =
+          prior?.headSha === fields.headSha &&
+          prior.headBranch === fields.headBranch &&
+          prior.headRepositoryNameWithOwner === fields.headRepositoryNameWithOwner
+            ? prior.releaseScope
+            : undefined;
+        // A second thread may link the same release together with its companion later.
+        const linked = entries
+          .flatMap((entry) => visibleThreadPullRequests(entry.thread.pullRequests ?? []))
+          .filter(
+            (other) =>
+              other.host === first.link.host &&
+              other.repository.toLowerCase() !== first.link.repository.toLowerCase(),
+          );
+        const links = [...new Set(linked.map((link) => threadPullRequestKeyOf(link)))]
+          .sort()
+          .join("\n");
+        const last = releaseReads.get(key);
+        let releaseScope = previous;
+        if (
+          !previous ||
+          merged ||
+          refreshRequested ||
+          prior?.updatedAt !== fields.updatedAt ||
+          (last?.links ?? "") !== links ||
+          (previous.incomplete && (!last || nowMs - last.at >= SLOW_SYNC_INTERVAL_MS))
+        ) {
+          const evidence = yield* pullRequests.releaseEvidence(ref, merged).pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause) && rateLimitRetryAt(cause) === undefined,
+              () => Effect.succeed(null),
+            ),
+          );
+          releaseReads.set(key, { at: nowMs, links });
+          releaseScope =
+            evidence &&
+            evidence.headSha === fields.headSha &&
+            evidence.baseBranch === fields.baseBranch
+              ? releaseScopeOf(evidence, first.link, linked)
+              : {
+                  services: previous?.services ?? [],
+                  companions: previous?.companions ?? [],
+                  production: "pending",
+                  incomplete: true,
+                };
+        }
+        fields = { ...fields, releaseScope };
+      }
       const needsStack =
         refreshRequested ||
         retryStacks.has(key) ||

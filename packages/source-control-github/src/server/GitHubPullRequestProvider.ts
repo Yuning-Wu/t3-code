@@ -612,6 +612,9 @@ export const make = Effect.gen(function* () {
     getChangeRequestPreview: (input) =>
       cli.getPullRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
+    getReleaseEvidence: (input) =>
+      cli.getReleaseEvidence(input).pipe(Effect.mapError(fail("getReleaseEvidence"))),
+
     getChangeRequestChecks: (input) =>
       cli.revalidateChecks(input, readChecks(input)).pipe(
         Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
@@ -970,6 +973,7 @@ export const make = Effect.gen(function* () {
     linkChangeRequestStack: inRepository(provider.linkChangeRequestStack),
     getChangeRequestWatchFingerprint: inRepository(provider.getChangeRequestWatchFingerprint),
     getChangeRequestPreview: inRepository(provider.getChangeRequestPreview),
+    getReleaseEvidence: inRepository(provider.getReleaseEvidence),
     getChangeRequestChecks: inRepository(provider.getChangeRequestChecks),
     getChangeRequest: inRepository(provider.getChangeRequest),
     getChangeRequestActivity: inRepository(provider.getChangeRequestActivity),

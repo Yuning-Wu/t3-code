@@ -14,6 +14,7 @@ import {
   createLinkedPullRequestSummaryAtomFamily,
   newestPullRequestSummary,
   observedPullRequestStatus,
+  snapshotForObservedHead,
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
   pullRequestPendingEditsFor,
@@ -953,15 +954,17 @@ const threadPullRequestBadges = Atom.family((key: string) => {
       if (!summary) return link;
       const saved = threadPullRequestLinkToSummary(link, projectId);
       if (saved && comparePullRequestSummaries(saved, summary) < 0) return link;
+      // Some list reads omit head information. Only reuse an unchanged saved revision.
+      const answer =
+        summary.headSha || summary.updatedAt !== saved?.updatedAt
+          ? observedPullRequestStatus(summary)
+          : undefined;
       return {
         ...link,
         snapshot: {
-          ...link.snapshot,
+          ...(answer ? snapshotForObservedHead(link.snapshot, answer) : link.snapshot),
           ...summary,
-          // A list read without head information can only reuse the same saved revision.
-          ...(summary.headSha || summary.updatedAt !== saved?.updatedAt
-            ? observedPullRequestStatus(summary)
-            : {}),
+          ...answer,
           isDraft: summary.isDraft ?? link.snapshot?.isDraft ?? false,
           syncedAt: link.snapshot?.syncedAt ?? link.linkedAt,
         },

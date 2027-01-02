@@ -16,8 +16,11 @@ import {
   planThreadPullRequestMutation,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
+  deliveryStepLabels,
   openFirstPullRequestListLines,
   type PullRequestListLine,
+  resolveThreadDelivery,
+  type ThreadDelivery,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -66,6 +69,7 @@ async function report(title: string, pending: Promise<AtomCommandResult<unknown,
 
 function LinkedPullRequestRow(props: {
   readonly line: PullRequestListLine;
+  readonly delivery: ThreadDelivery | undefined;
   readonly menu: ReadonlyArray<MenuEntry>;
   readonly onOpen: (link: ThreadPullRequestLink) => void;
   readonly onMenu: (link: ThreadPullRequestLink, id: string) => void;
@@ -73,6 +77,7 @@ function LinkedPullRequestRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const { link, depth, stack } = props.line;
+  const steps = props.delivery ? deliveryStepLabels(props.delivery, m) : [];
   const snapshot = link.snapshot;
   const status = snapshot === null ? null : pullRequestStatus(snapshot);
   const row = (
@@ -118,6 +123,28 @@ function LinkedPullRequestRow(props: {
         <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {snapshot?.title ?? m(msg("Waiting for host state"))}
         </Text>
+        {steps.map(({ name, status, label }) => (
+          <View
+            key={name}
+            layout={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}
+          >
+            <Text fontSize={12} color={theme.muted} layout={{ flexShrink: 1 }}>
+              {name}
+            </Text>
+            <Text
+              fontSize={12}
+              color={
+                status === "deployed"
+                  ? theme.done
+                  : status === "failed"
+                    ? theme.closed
+                    : theme.draft
+              }
+            >
+              {label}
+            </Text>
+          </View>
+        ))}
         <View layout={{ height: 1, marginTop: 6 }} style={{ background: theme.borderSubtle }} />
       </View>
     </Pressable>
@@ -161,6 +188,7 @@ export function ThreadPullRequestsScreen() {
     thread?.pullRequests,
   );
   const lines = openFirstPullRequestListLines(capabilities === undefined ? [] : pullRequests);
+  const delivery = resolveThreadDelivery(pullRequests);
   const openCount = lines.filter((line) => isOpenLink(line.link)).length;
 
   const setLinked = (
@@ -356,6 +384,7 @@ export function ThreadPullRequestsScreen() {
               <LinkedPullRequestRow
                 key={threadPullRequestKeyOf(line.link)}
                 line={line}
+                delivery={delivery?.link === line.link ? delivery : undefined}
                 menu={menu(line.link)}
                 onOpen={open}
                 onMenu={onMenu}

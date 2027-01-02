@@ -14,6 +14,7 @@ import type {
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { mSource } from "gt-i18n";
 
+import { threadPrBadge } from "../home/threadPrBadge.ts";
 import {
   appendPullRequestListPage,
   EMPTY_PULL_REQUEST_STATS_CACHE,
@@ -72,6 +73,40 @@ function listResult(
     ...more,
   };
 }
+
+describe("threadPrBadge", () => {
+  it("opens the deployment list for a single release with an outstanding service", () => {
+    const at = "2026-11-01T00:00:00Z";
+    const pr = entry(4423, at);
+    const badge = threadPrBadge({
+      environmentId: EnvironmentId.make("env"),
+      pullRequests: [
+        {
+          host: "github.com",
+          repository: pr.repository,
+          number: pr.number,
+          url: pr.url,
+          source: "manual",
+          linkedAt: at,
+          stack: null,
+          snapshot: {
+            ...pr,
+            syncedAt: at,
+            state: "merged",
+            delivery: "deployed",
+            releaseScope: {
+              services: [{ name: "Grafana", status: "pending" }],
+              companions: [],
+              production: "deployed",
+              incomplete: false,
+            },
+          },
+        },
+      ],
+    });
+    expect(badge).toMatchObject({ opensList: true, label: "4423", delivery: { stage: "pending" } });
+  });
+});
 
 describe("pullRequestListInput", () => {
   it("moves search qualifiers into filters and keeps a stable head limit", () => {

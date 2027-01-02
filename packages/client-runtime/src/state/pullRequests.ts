@@ -543,6 +543,24 @@ export function observedPullRequestStatus(
   };
 }
 
+/** Release evidence is only valid for the exact source version the server inspected. */
+export function snapshotForObservedHead(
+  snapshot: ThreadPullRequestLink["snapshot"],
+  answer: ObservedPullRequestStatus,
+) {
+  if (!snapshot || (!snapshot.releaseScope && !snapshot.delivery)) return snapshot;
+  if (
+    snapshot.headBranch === answer.headBranch &&
+    snapshot.baseBranch === answer.baseBranch &&
+    snapshot.headSha === answer.headSha &&
+    snapshot.headRepositoryNameWithOwner?.toLowerCase() ===
+      answer.headRepositoryNameWithOwner?.toLowerCase()
+  )
+    return snapshot;
+  const { releaseScope: _scope, delivery: _delivery, ...rest } = snapshot;
+  return rest;
+}
+
 /**
  * Overlays each saved link snapshot with a host answer at least as new, so a pull request that
  * merged since the thread last synced its links shows it. Returns `links` when nothing changes.
@@ -578,7 +596,7 @@ export function reconcileThreadPullRequestSnapshots(
     return {
       ...link,
       snapshot: {
-        ...snapshot,
+        ...snapshotForObservedHead(snapshot, answer)!,
         ...answer,
         isDraft,
       },

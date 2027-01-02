@@ -43,7 +43,10 @@ import {
   dedupeChecks,
   rollupCheckStatuses,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
-import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
+import type {
+  ProviderChangeRequestSummary,
+  ProviderReleaseEvidence,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
 import type {
@@ -85,6 +88,7 @@ import type {
   PullRequestMergeRules,
   PullRequestRefUpdateRule,
   PullRequestPreview as PullRequestPreviewQuery,
+  PullRequestReleaseEvidence,
   PullRequestSubject,
   RepositoryAuthors,
   RepositoryLabels,
@@ -304,6 +308,27 @@ const RawPullRequestFileSchema = Schema.Struct({
   additions: Schema.optional(Schema.NullOr(Schema.Int)),
   deletions: Schema.optional(Schema.NullOr(Schema.Int)),
 });
+
+export function toReleaseEvidence(
+  result: PullRequestReleaseEvidence.Result,
+): ProviderReleaseEvidence | null {
+  const pr = result.repository?.pullRequest;
+  if (!pr) return null;
+  const paths = nodesOf(pr.files).map((file) => file.path);
+  const commit = pr.merged ? pr.mergeCommit : null;
+  return {
+    headSha: pr.headRefOid,
+    baseBranch: pr.baseRefName,
+    body: pr.body,
+    paths,
+    truncated: !pr.files || pr.files.pageInfo.hasNextPage || paths.length < pr.changedFiles,
+    deployments: nodesOf(commit?.deployments).flatMap(({ commitOid, environment, state }) =>
+      commitOid && commitOid === commit?.oid && environment?.trim()
+        ? [{ environment, state: state ?? "PENDING" }]
+        : [],
+    ),
+  };
+}
 
 export function toPullRequestPreview(
   result: PullRequestPreviewQuery.Result,

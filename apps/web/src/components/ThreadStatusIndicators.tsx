@@ -40,6 +40,8 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
   deliveryLabel,
+  deliveryStepLabels,
+  deliveryText,
   type ThreadDelivery,
   isThreadPullRequestDismissed,
   openFirstPullRequestListLines,
@@ -274,6 +276,7 @@ export interface ThreadPullRequestBadgePresentation {
   readonly Icon: ComponentType<ThreadLinkIconProps>;
   readonly attention?: boolean;
   readonly delivery?: boolean;
+  readonly steps?: ReturnType<typeof deliveryStepLabels>;
   readonly toneClassName: string;
   readonly label: string;
   readonly text: string | number;
@@ -597,7 +600,8 @@ export function ThreadPullRequestBadgeControl({
         delivery: true,
         attention: delivery.attention && delivery.stage !== null,
         label: deliveryLabel(delivery, m),
-        text: delivery.link.number,
+        text: deliveryText(delivery),
+        steps: deliveryStepLabels(delivery, m),
         more: visibleThreadPullRequests(pullRequests).length - 1,
       }
     : resolveThreadPullRequestBadgePresentation({ badge, number, url, status }, m);
@@ -685,6 +689,20 @@ function PullRequestBadge({
         <div className={cn("mb-1 font-medium", presentation.toneClassName)}>
           {presentation.label}
         </div>
+      ) : null}
+      {presentation.steps?.length ? (
+        <dl className="mb-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-b border-border pb-2 text-xs">
+          {presentation.steps.map(({ name, status, label }) => (
+            <div key={name} className="contents">
+              <dt className="truncate">{name}</dt>
+              <dd
+                className={deliveryStyles[status === "failed" ? "attention" : status].toneClassName}
+              >
+                {label}
+              </dd>
+            </div>
+          ))}
+        </dl>
       ) : null}
       {pullRequests.some((link) => link.source !== "stack-dismissed") ? (
         <ThreadPullRequestsMiniList

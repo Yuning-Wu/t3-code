@@ -136,6 +136,7 @@ function makeSummary(
 }
 
 interface HarnessOptions {
+  readonly releaseEvidence?: PullRequestService.PullRequestService["Service"]["releaseEvidence"];
   readonly delivery?: Record<string, Record<string, "deployed" | "failed" | "tracked">>;
   readonly invalidate?: PullRequestService.PullRequestService["Service"]["invalidate"];
   readonly batchesReads?: (input: PullRequestRef) => boolean;
@@ -268,6 +269,7 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
     decoratedProjections,
     decoratedOrchestrator,
     pullRequestServiceTestLayer({
+      ...(options.releaseEvidence && { releaseEvidence: options.releaseEvidence }),
       withSharedProjectReads: (effect) => effect,
       batchesReads: (input) => Effect.succeed(options.batchesReads?.(input) ?? true),
       summary,
@@ -434,6 +436,95 @@ describe("PullRequestSyncReactor", () => {
         assert.strictEqual(commands[0]?.snapshot.delivery, "deployed");
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+  it.effect(
+    "projects only release targets, reuses open evidence and checks the merge again for deployments",
+    () =>
+      Effect.gen(function* () {
+        const head = { headSha: "a".repeat(40), headRepositoryNameWithOwner: "owner/repository" };
+        const merged = yield* Ref.make(false);
+        const reads = yield* Ref.make<ReadonlyArray<number>>([]);
+        const fixture = yield* makeHarness({
+          threads: [
+            makeSyncThread("release", {
+              pullRequests: [
+                makeLink(4423, { releaseReady: true }),
+                makeLink(4428, { baseBranch: "dev" }),
+                makeLink(
+                  91,
+                  {},
+                  { repository: "owner/monitor", url: "https://github.com/owner/monitor/pull/91" },
+                ),
+              ],
+            }),
+            makeSyncThread("also-release", {
+              pullRequests: [makeLink(4423, { releaseReady: true })],
+            }),
+          ],
+          summary: (input) =>
+            Ref.get(merged).pipe(
+              Effect.map((done) =>
+                makeSummary(input, {
+                  ...head,
+                  baseBranch: input.number === 4428 ? "dev" : "main",
+                  releaseReady: input.number === 4423,
+                  ...(done && input.number === 4423 && { state: "merged", mergedAt: NOW }),
+                }),
+              ),
+            ),
+          releaseEvidence: (input, done) =>
+            Ref.update(reads, (list) => [...list, input.number]).pipe(
+              Effect.as({
+                headSha: head.headSha,
+                baseBranch: "main",
+                body: "See https://github.com/Owner/monitor/pull/91 and https://github.com/other/unlinked/pull/91",
+                paths: [
+                  "backend/deploy/monitoring/fastapi-production-overview-dashboard.json",
+                  "backend/deploy/monitoring/prometheus-production-jobs.yml",
+                  "frontend/src/ui.test.tsx",
+                  "docs/grafana/example.json",
+                ],
+                truncated: false,
+                deployments: done
+                  ? [
+                      { environment: "production/grafana", state: "FAILURE" },
+                      { environment: "production/grafana", state: "ACTIVE" },
+                      { environment: "prod-prometheus", state: "ACTIVE" },
+                    ]
+                  : [],
+              }),
+            ),
+        });
+        yield* Effect.gen(function* () {
+          const reactor = yield* startAndSweep(fixture);
+          const primary = (yield* Ref.get(fixture.syncCommands)).filter(
+            (command) => command.number === 4423,
+          );
+          assert.strictEqual(primary.length, 2);
+          for (const command of primary)
+            assert.deepStrictEqual(command.snapshot.releaseScope, {
+              services: [
+                { name: "Grafana", status: "pending" },
+                { name: "Prometheus", status: "pending" },
+              ],
+              companions: [{ repository: "owner/monitor", number: 91, status: "pending" }],
+              production: "pending",
+              incomplete: false,
+            });
+          yield* sweepAgain(fixture, reactor);
+          assert.deepStrictEqual(yield* Ref.get(reads), [4423]);
+          yield* Ref.set(merged, true);
+          yield* sweepFor(fixture, reactor, 5);
+          const latest = (yield* Ref.get(fixture.syncCommands))
+            .filter((command) => command.number === 4423)
+            .at(-1);
+          assert.deepStrictEqual(latest?.snapshot.releaseScope?.services, [
+            { name: "Grafana", status: "failed" },
+            { name: "Prometheus", status: "deployed" },
+          ]);
+          assert.deepStrictEqual(yield* Ref.get(reads), [4423, 4423]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
   );
   it.effect("backfills a merged test head for a linked release without polling it again", () =>
     Effect.gen(function* () {

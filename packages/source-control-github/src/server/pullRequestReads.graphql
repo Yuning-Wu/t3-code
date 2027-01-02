@@ -1022,6 +1022,42 @@ query PullRequestFilesViewed($owner: String!, $name: String!, $number: Int!, $af
   }
 }
 
+# Release tracking only. An open PR can have a synthetic test merge commit.
+query PullRequestReleaseEvidence(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $merged: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      headRefOid
+      baseRefName
+      body
+      changedFiles
+      files(first: 100) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          path
+        }
+      }
+      merged
+      mergeCommit @include(if: $merged) {
+        oid
+        deployments(first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
+          nodes {
+            commitOid
+            environment
+            state
+          }
+        }
+      }
+    }
+  }
+}
+
 query PullRequestFileStats($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {

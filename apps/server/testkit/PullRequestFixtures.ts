@@ -149,6 +149,7 @@ export function pullRequestServiceTestLayer(
     diffFileContents: unused("PullRequestService.diffFileContents"),
     filesViewed: unused("PullRequestService.filesViewed"),
     setFilesViewed: unused("PullRequestService.setFilesViewed"),
+    releaseEvidence: () => Effect.succeed(null),
     changeBreakdown: unused("PullRequestService.changeBreakdown"),
     runAction: unused("PullRequestService.runAction"),
     checkLogs: unused("PullRequestService.checkLogs"),

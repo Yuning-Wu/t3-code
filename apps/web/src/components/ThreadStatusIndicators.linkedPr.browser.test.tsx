@@ -1,6 +1,9 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { expect, it, vi } from "vite-plus/test";
+import { page, commands } from "vite-plus/test/browser";
+import "~/index.css";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
 
 import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
@@ -66,7 +69,9 @@ it("shows the release for a matching test, keeps the list accessible and resets 
   const open = vi.fn();
   const row = (...links: ThreadPullRequestLink[]) => (
     <AppAtomRegistryProvider>
-      <SidebarBadge links={links} open={open} />
+      <SharedTooltipProvider>
+        <SidebarBadge links={links} open={open} />
+      </SharedTooltipProvider>
     </AppAtomRegistryProvider>
   );
   await using screen = await render(row(link, tested));
@@ -75,6 +80,34 @@ it("shows the release for a matching test, keeps the list accessible and resets 
   expect(button.element().querySelector(".text-warning-foreground")).not.toBeNull();
   await button.click();
   expect(open).toHaveBeenCalledOnce();
+
+  const monitor = {
+    ...link,
+    repository: "example/monitor",
+    url: "https://github.com/example/monitor/pull/91",
+    number: 91,
+  };
+  await screen.rerender(
+    row(monitor, tested, {
+      ...link,
+      snapshot: {
+        ...link.snapshot!,
+        releaseScope: {
+          companions: [{ repository: monitor.repository, number: monitor.number }],
+          services: [{ name: "Grafana", status: "pending" }],
+          production: "pending",
+          incomplete: false,
+        },
+      },
+    }),
+  );
+  await expect.element(button).toHaveTextContent("4418 +2");
+  await commands.resetPointer();
+  await button.hover();
+  await expect.element(page.getByText("Grafana", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("monitor #91", { exact: true })).toBeVisible();
+  await button.click();
+  expect(open).toHaveBeenCalledTimes(2);
 
   const released: ThreadPullRequestLink = {
     ...link,

@@ -12,7 +12,11 @@ import {
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuSubtitle,
 } from "../features/threads/ThreadGitControls.logic";
-import { resolveThreadPrSource } from "./thread-pr-presentation";
+import {
+  presentThreadLinkedPullRequests,
+  resolveThreadPrBadgeAction,
+  resolveThreadPrSource,
+} from "./thread-pr-presentation";
 
 function linkedPr(
   number: number,
@@ -75,6 +79,40 @@ describe("resolveThreadPrSource compatibility", () => {
         true,
       ),
     ).toMatchObject({ linkedPresentation: { number: 3 }, pullRequestRef: null });
+  });
+
+  it("keeps a release's number and opens the deployment steps even without other links", () => {
+    const head = {
+      ...linkedPr(4423).snapshot!,
+      headSha: "a".repeat(40),
+      headRepositoryNameWithOwner: "t3tools/t3code",
+    };
+    const monitor = linkedPr(91, {
+      repository: "t3tools/monitor",
+      url: "https://github.com/t3tools/monitor/pull/91",
+    });
+    const main = linkedPr(4423, {
+      snapshot: {
+        ...head,
+        releaseReady: true,
+        releaseScope: {
+          services: [{ name: "Grafana", status: "pending" }],
+          companions: [{ repository: monitor.repository, number: monitor.number }],
+          production: "pending",
+          incomplete: false,
+        },
+      },
+    });
+    const dev = linkedPr(4428, { snapshot: { ...head, baseBranch: "dev" } });
+    const badge = presentThreadLinkedPullRequests([dev, monitor, main])!;
+    expect(badge.label).toBe("4423 +2");
+    expect(badge.accessibilityLabel).toContain("Grafana Awaiting release");
+    expect(badge.accessibilityLabel).toContain("monitor #91");
+    expect(resolveThreadPrBadgeAction(badge).kind).toBe("list");
+    expect(resolveThreadPrBadgeAction(presentThreadLinkedPullRequests([main])!).kind).toBe("list");
+    expect(resolveThreadPrBadgeAction(presentThreadLinkedPullRequests([monitor])!).kind).toBe(
+      "open",
+    );
   });
 
   it("does not revive a removed modern link from the compatibility reference", () => {
