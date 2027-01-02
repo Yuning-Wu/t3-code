@@ -16,6 +16,10 @@ fragment PullRequestSummaryFieldsBase on PullRequest {
   mergedAt
   closedAt
   headRefName
+  headRefOid
+  headRepository {
+    nameWithOwner
+  }
   baseRefName
   labels(first: 30) {
     nodes {
@@ -122,7 +126,6 @@ query PullRequestSummaryWithStacks(
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
-      headRefOid
       baseRef {
         ...PullRequestRefUpdateRule
         rules(first: 100) {

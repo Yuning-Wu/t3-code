@@ -70,9 +70,10 @@ function link(
 }
 
 describe("thread delivery", () => {
-  const dev = link(4188, { snapshot: snapshot({ baseBranch: "dev", state: "merged" }) });
+  const head = { headRepositoryNameWithOwner: "owner/repo", headSha: "a".repeat(40) };
+  const dev = link(4188, { snapshot: snapshot({ ...head, baseBranch: "dev", state: "merged" }) });
   const main = (fields: Partial<ThreadPullRequestSnapshot>) =>
-    link(4220, { snapshot: snapshot({ delivery: "tracked", ...fields }) });
+    link(4220, { snapshot: snapshot({ ...head, delivery: "tracked", ...fields }) });
   it("keeps development quiet, including closed attempts and drafts", () => {
     expect(
       resolveThreadDelivery([link(1, { snapshot: snapshot({ baseBranch: "dev" }) })]),
@@ -92,9 +93,50 @@ describe("thread delivery", () => {
       stage: "deployed",
       attention: false,
     });
-    expect(resolveThreadDelivery([delivered, link(4221, { snapshot: dev.snapshot })])?.stage).toBe(
-      "testing",
-    );
+    expect(
+      resolveThreadDelivery([
+        delivered,
+        link(4221, { snapshot: snapshot({ ...dev.snapshot, headSha: "b".repeat(40) }) }),
+      ])?.stage,
+    ).toBe("testing");
+  });
+  it("ranks stages within the current head only, regardless of link order", () => {
+    const tested = link(4426, { snapshot: dev.snapshot });
+    const ready = link(4418, { snapshot: snapshot({ ...head, releaseReady: true }) });
+    const deployed = main({ state: "merged", delivery: "deployed" });
+    for (const links of [
+      [tested, ready],
+      [ready, tested],
+    ]) {
+      expect(resolveThreadDelivery(links)).toEqual({
+        link: ready,
+        stage: "pending",
+        attention: false,
+      });
+      expect(resolveThreadDelivery([...links, deployed])?.link).toBe(deployed);
+    }
+    expect(resolveThreadDelivery([tested, main({ checksState: "failing" })])).toEqual({
+      link: tested,
+      stage: "testing",
+      attention: true,
+    });
+  });
+  it.each([
+    { headSha: "b".repeat(40) },
+    { headBranch: "integration" },
+    { headRepositoryNameWithOwner: "fork/repo" },
+    { headRepositoryNameWithOwner: null },
+    { headSha: undefined },
+  ])("does not transfer release or testing evidence across heads: %j", (fields) => {
+    const changed = link(4430, { snapshot: snapshot({ ...dev.snapshot, ...fields }) });
+    expect(resolveThreadDelivery([main({ releaseReady: true }), changed])?.link).toBe(changed);
+    expect(resolveThreadDelivery([dev, main(fields)])).toBeNull();
+  });
+  it("never pairs two abbreviated commit IDs", () => {
+    const tested = link(4426, { snapshot: snapshot({ ...dev.snapshot, headSha: "12dcf00" }) });
+    expect(
+      resolveThreadDelivery([main({ headSha: "12dcf00", releaseReady: true }), tested])?.link,
+    ).toBe(tested);
   });
   it("only flags the current failure and clears on recovery", () => {
     expect(resolveThreadDelivery([main({ checksState: "failing" })])).toMatchObject({

@@ -68,8 +68,10 @@ export function deliverySymbol(stage: ThreadDelivery["stage"]) {
   }
 }
 
+const deliveryPriority = { testing: 1, pending: 2, deployed: 3 };
+
 /** Undefined keeps the standard PR badge. Null leaves work in progress unmarked.
- * PR numbers order successive rounds within one repository, even if an old PR gets edited. */
+ * The newest PR identifies the round. Only an exact source match can advance its stage. */
 export function resolveThreadDelivery(
   links: ReadonlyArray<ThreadPullRequestLink>,
 ): ThreadDelivery | null | undefined {
@@ -78,8 +80,6 @@ export function resolveThreadDelivery(
   if (!first) return undefined;
   let current: ThreadPullRequestLink | undefined;
   let tracked = false;
-  let tested = 0;
-  let lastRelease = 0;
   for (const link of visible) {
     const s = link.snapshot;
     if (
@@ -96,26 +96,49 @@ export function resolveThreadDelivery(
     }
     if (s.baseBranch === "dev" || s.delivery || s.releaseReady) tracked = true;
     if (s.state === "closed") continue;
-    if (s.state === "merged") {
-      if (s.baseBranch === "dev") tested = Math.max(tested, link.number);
-      else lastRelease = Math.max(lastRelease, link.number);
-    }
     if (!current || link.number > current.number) current = link;
   }
   if (!tracked) return undefined;
-  const s = current?.snapshot;
-  if (!current || !s) return null;
-  const attention =
-    s.delivery === "failed" ||
-    (s.state === "open" && (s.checksState === "failing" || s.mergeability === "conflicting"));
-  if (s.baseBranch === "main" && (s.state === "merged" || (s.releaseReady && !s.isDraft))) {
-    const deployed = s.state === "merged" && s.delivery === "deployed";
-    return { link: current, stage: deployed ? "deployed" : "pending", attention };
+  const head = current?.snapshot;
+  if (!current || !head) return null;
+
+  const source = head.headRepositoryNameWithOwner?.toLowerCase();
+  const canMatch = source && head.headSha && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(head.headSha);
+  let selected = current;
+  let stage: ThreadDelivery["stage"] = null;
+  let attention = false;
+  for (const link of visible) {
+    const s = link.snapshot;
+    if (!s || s.state === "closed" || (s.baseBranch !== "main" && s.baseBranch !== "dev")) continue;
+    if (
+      link !== current &&
+      (!canMatch ||
+        s.headSha !== head.headSha ||
+        s.headBranch !== head.headBranch ||
+        s.headRepositoryNameWithOwner?.toLowerCase() !== source)
+    )
+      continue;
+
+    attention ||=
+      s.delivery === "failed" ||
+      (s.state === "open" && (s.checksState === "failing" || s.mergeability === "conflicting"));
+    let candidate: ThreadDelivery["stage"] = null;
+    if (s.baseBranch === "main" && (s.state === "merged" || (s.releaseReady && !s.isDraft))) {
+      candidate = s.state === "merged" && s.delivery === "deployed" ? "deployed" : "pending";
+    } else if (s.baseBranch === "dev" && s.state === "merged") {
+      candidate = "testing";
+    }
+    if (
+      candidate &&
+      (!stage ||
+        deliveryPriority[candidate] > deliveryPriority[stage] ||
+        (candidate === stage && link.number > selected.number))
+    ) {
+      selected = link;
+      stage = candidate;
+    }
   }
-  if (tested > lastRelease && (s.baseBranch === "main" || s.state === "merged")) {
-    return { link: current, stage: "testing", attention };
-  }
-  return attention ? { link: current, stage: null, attention } : null;
+  return stage || attention ? { link: selected, stage, attention } : null;
 }
 
 type ProjectThread = Parameters<typeof threadPullRequestsOf>[0] & { readonly projectId: string };

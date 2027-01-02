@@ -1,11 +1,11 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { makeThreadFixture } from "../test-fixtures";
-import { resolveThreadDelivery } from "@t3tools/client-runtime/thread-pull-requests";
+import { useSharedThreadPullRequestBadge } from "../state/pullRequests";
 import { ThreadPullRequestBadgeControl, ThreadRowLeadingStatus } from "./ThreadStatusIndicators";
 
 const environmentId = EnvironmentId.make("environment-test");
@@ -16,55 +16,81 @@ vi.mock(import("../state/entities"), async (original) => ({
   useServerConfigEnvironmentIds: () => new Set([environmentId]),
 }));
 
-it("shows the released PR instead of a closed aggregate and keeps the full list reachable", async () => {
+const projectId = ProjectId.make("project-test");
+
+function SidebarBadge({ links, open }: { links: ThreadPullRequestLink[]; open: () => void }) {
+  const badge = useSharedThreadPullRequestBadge(environmentId, projectId, links);
+  return (
+    <ThreadPullRequestBadgeControl
+      render={<button type="button" />}
+      environmentId={environmentId}
+      projectId={projectId}
+      pullRequests={links}
+      badge={badge}
+      delivery={badge?.delivery ?? undefined}
+      status={null}
+      onOpenList={open}
+      onOpenPullRequest={vi.fn()}
+    />
+  );
+}
+
+it("shows the release for a matching test, keeps the list accessible and resets on a new head", async () => {
   const link: ThreadPullRequestLink = {
     host: "github.com",
     repository: "example/repo",
-    number: 42,
-    url: "https://github.com/example/repo/pull/42",
+    number: 4418,
+    url: "https://github.com/example/repo/pull/4418",
     source: "manual",
     linkedAt: "2026-01-01T00:00:00Z",
     stack: null,
     snapshot: {
-      state: "merged",
-      title: "Released",
+      state: "open",
+      title: "Release",
+      headRepositoryNameWithOwner: "example/repo",
+      headSha: "a".repeat(40),
       headBranch: "feature",
       baseBranch: "main",
-      delivery: "deployed",
+      releaseReady: true,
       isDraft: false,
       updatedAt: null,
       syncedAt: "2026-01-02T00:00:00Z",
     },
   };
-  const links: ThreadPullRequestLink[] = [
-    link,
-    {
-      ...link,
-      number: 41,
-      url: "https://github.com/example/repo/pull/41",
-      snapshot: { ...link.snapshot!, state: "closed", delivery: "tracked" },
-    },
-  ];
+  const tested: ThreadPullRequestLink = {
+    ...link,
+    number: 4426,
+    url: "https://github.com/example/repo/pull/4426",
+    snapshot: { ...link.snapshot!, state: "merged", baseBranch: "dev", releaseReady: false },
+  };
   const open = vi.fn();
-  await using screen = await render(
+  const row = (...links: ThreadPullRequestLink[]) => (
     <AppAtomRegistryProvider>
-      <ThreadPullRequestBadgeControl
-        render={<button type="button" />}
-        environmentId={environmentId}
-        projectId={null}
-        pullRequests={links}
-        badge={{ kind: "pull-request", others: 1, state: "closed" }}
-        delivery={resolveThreadDelivery(links) ?? undefined}
-        status={null}
-        onOpenList={open}
-        onOpenPullRequest={vi.fn()}
-      />
-    </AppAtomRegistryProvider>,
+      <SidebarBadge links={links} open={open} />
+    </AppAtomRegistryProvider>
   );
-  const button = screen.getByLabelText("Deployed #42");
-  await expect.element(button).toHaveTextContent("42");
+  await using screen = await render(row(link, tested));
+  const button = screen.getByLabelText("Awaiting release #4418");
+  await expect.element(button).toHaveTextContent("4418");
+  expect(button.element().querySelector(".text-warning-foreground")).not.toBeNull();
   await button.click();
   expect(open).toHaveBeenCalledOnce();
+
+  const released: ThreadPullRequestLink = {
+    ...link,
+    snapshot: { ...link.snapshot!, state: "merged", delivery: "deployed" },
+  };
+  await screen.rerender(row(released, tested));
+  await expect.element(screen.getByLabelText("Deployed #4418")).toBeVisible();
+  await screen.rerender(
+    row(released, {
+      ...tested,
+      snapshot: { ...tested.snapshot!, headSha: "b".repeat(40) },
+    }),
+  );
+  const blue = screen.getByLabelText("Ready for testing #4426");
+  await expect.element(blue).toBeVisible();
+  expect(blue.element().querySelector(".text-info-foreground")).not.toBeNull();
 });
 
 it("updates palette PR status from linked snapshots without a legacy link or branch PR", async () => {

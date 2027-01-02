@@ -4,6 +4,13 @@ import * as Schema from "effect/Schema"
 import { PullRequestMergeRules, PullRequestRefUpdateRule } from "./pullRequestReads.graphql.ts"
 import * as Shared from "../../schema/github.graphql.ts"
 
+/** A repository contains the content for a project. */
+export const HeadRepositoryRepository = Schema.Struct({
+  /** The repository's name with owner. */
+  nameWithOwner: Schema.String
+})
+export interface HeadRepositoryRepository extends Schema.Struct.Type<typeof HeadRepositoryRepository.fields> {}
+
 /** A label for categorizing Issues, Pull Requests, Milestones, or Discussions with a given Repository. */
 export const Label = Schema.Struct({
   /** Identifies the label name. */
@@ -74,6 +81,10 @@ export const PullRequestSummaryFieldsBase = Schema.Struct({
   closedAt: Schema.NullOr(Shared.DateTime),
   /** Identifies the name of the head Ref associated with the pull request, even if the ref has been deleted. */
   headRefName: Schema.String,
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID,
+  /** The repository associated with this pull request's head Ref. */
+  headRepository: Schema.NullOr(HeadRepositoryRepository),
   /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
   baseRefName: Schema.String,
   /** A list of labels associated with the object. */
@@ -402,7 +413,7 @@ export const PullRequestSummary = GraphQL.query("PullRequestSummary", {
     fragments: [
       { name: "PullRequestSummaryFields", body: ["on PullRequest{...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{state isMinimized author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state isMinimized}}}"] },
       { name: "PullRequestCommitRollup", body: ["on PullRequest{commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] },
-      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName labels(first:30){nodes{name}}author{__typename login avatarUrl...on User{name}}}"] }
+      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName headRefOid headRepository{nameWithOwner}baseRefName labels(first:30){nodes{name}}author{__typename login avatarUrl...on User{name}}}"] }
     ]
   },
   variables: {
@@ -480,7 +491,7 @@ export const PullRequestSummaryLegacy = GraphQL.query("PullRequestSummaryLegacy"
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFieldsBase...PullRequestCommitRollup latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}}}"] }
     ],
     fragments: [
-      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName labels(first:30){nodes{name}}author{__typename login avatarUrl...on User{name}}}"] },
+      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName headRefOid headRepository{nameWithOwner}baseRefName labels(first:30){nodes{name}}author{__typename login avatarUrl...on User{name}}}"] },
       { name: "PullRequestCommitRollup", body: ["on PullRequest{commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
     ]
   },
@@ -535,8 +546,6 @@ export interface PullRequestStackEntry extends Schema.Struct.Type<typeof PullReq
 /** A repository pull request. */
 export const PullRequestSummaryWithStacksRepositoryPullRequestPullRequest = Schema.Struct({
   ...PullRequestSummaryFields.fields,
-  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
-  headRefOid: Shared.GitObjectID,
   /** Identifies the base Ref associated with the pull request. */
   baseRef: Schema.NullOr(Ref),
   /** Check and Status rollup information for the PR's head ref. */
@@ -572,14 +581,14 @@ export const PullRequestSummaryWithStacks = GraphQL.query("PullRequestSummaryWit
       { name: "detailedChecks", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFields headRefOid baseRef{...PullRequestRefUpdateRule rules(first:100){...PullRequestMergeRules}}statusCheckRollup{...", "SummaryChecks", "}potentialMergeCommit{statusCheckRollup{...", "SummaryChecks", "}}stack{number size baseRefName}stackEntry{position}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFields baseRef{...PullRequestRefUpdateRule rules(first:100){...PullRequestMergeRules}}statusCheckRollup{...", "SummaryChecks", "}potentialMergeCommit{statusCheckRollup{...", "SummaryChecks", "}}stack{number size baseRefName}stackEntry{position}}}"] }
     ],
     fragments: [
       { name: "PullRequestSummaryFields", body: ["on PullRequest{...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{state isMinimized author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state isMinimized}}}"] },
       { name: "PullRequestRefUpdateRule", body: ["on Ref{refUpdateRule{requiresLinearHistory requiredStatusCheckContexts}}"] },
       { name: "PullRequestMergeRules", body: ["on RepositoryRuleConnection{nodes{type parameters{__typename...on PullRequestParameters{allowedMergeMethods}...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}pageInfo{hasNextPage endCursor}}"] },
       { name: "SummaryChecks", body: ["on StatusCheckRollup{state contexts(first:100)@include(if:$", "detailedChecks", "){nodes{__typename...on CheckRun{name}...on StatusContext{context}}pageInfo{hasNextPage}}}"] },
-      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName labels(first:30){nodes{name}}author{__typename login avatarUrl...on User{name}}}"] }
+      { name: "PullRequestSummaryFieldsBase", body: ["on PullRequest{number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName headRefOid headRepository{nameWithOwner}baseRefName labels(first:30){nodes{name}}author{__typename login avatarUrl...on User{name}}}"] }
     ]
   },
   variables: {

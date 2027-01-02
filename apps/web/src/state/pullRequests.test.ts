@@ -68,6 +68,7 @@ import {
   restorePullRequestList,
   usePullRequestList,
   useSharedPullRequestSummary,
+  useSharedThreadPullRequestBadge,
 } from "./pullRequests";
 
 function summary(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
@@ -296,6 +297,50 @@ describe("pull request list answers across a reload", () => {
     createdAt: openMergeRequest.createdAt,
     updatedAt: openMergeRequest.updatedAt,
   };
+
+  effectIt.effect("does not carry a saved release label onto a different head from detail", () =>
+    Effect.gen(function* () {
+      const row = listEntry(4418);
+      const headRepositoryNameWithOwner = row.repository;
+      const tested = {
+        ...row,
+        headRepositoryNameWithOwner,
+        headSha: "b".repeat(40),
+        syncedAt: row.updatedAt,
+      };
+      const links = [
+        {
+          ...row,
+          source: "manual" as const,
+          linkedAt: row.createdAt,
+          stack: null,
+          snapshot: { ...tested, headSha: "a".repeat(40), releaseReady: true },
+        },
+        {
+          ...listEntry(4426),
+          source: "manual" as const,
+          linkedAt: row.createdAt,
+          stack: null,
+          snapshot: { ...tested, state: "merged" as const, baseBranch: "dev" },
+        },
+      ];
+      const badge = () => useSharedThreadPullRequestBadge(local, row.projectId, links)?.delivery;
+      const detail = observations.handlers!.detail!;
+      for (const ready of [false, true]) {
+        yield* detail(
+          { environmentId: local, input: row },
+          {
+            ...openMergeRequest,
+            ...tested,
+            observedAt: ready ? 20 : 10,
+            labels: ready ? [{ name: "ready-to-release", color: null }] : [],
+          },
+          registry,
+        );
+        expect(badge()?.link.number).toBe(ready ? 4418 : 4426);
+      }
+    }),
+  );
 
   effectIt.effect("held rows follow newer conflict verdicts for the same PR and branches", () =>
     Effect.gen(function* () {

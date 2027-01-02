@@ -13,6 +13,7 @@ import {
   comparePullRequestSummaries,
   createLinkedPullRequestSummaryAtomFamily,
   newestPullRequestSummary,
+  observedPullRequestStatus,
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
   pullRequestPendingEditsFor,
@@ -105,6 +106,7 @@ export function pullRequestListEntryToSummary(entry: PullRequestListEntry): Pull
     url: entry.url,
     state: entry.state,
     isDraft: entry.isDraft,
+    releaseReady: entry.labels.some((label) => label.name === "ready-to-release"),
     headBranch: entry.headBranch,
     baseBranch: entry.baseBranch,
     updatedAt: entry.updatedAt,
@@ -956,6 +958,10 @@ const threadPullRequestBadges = Atom.family((key: string) => {
         snapshot: {
           ...link.snapshot,
           ...summary,
+          // A list read without head information can only reuse the same saved revision.
+          ...(summary.headSha || summary.updatedAt !== saved?.updatedAt
+            ? observedPullRequestStatus(summary)
+            : {}),
           isDraft: summary.isDraft ?? link.snapshot?.isDraft ?? false,
           syncedAt: link.snapshot?.syncedAt ?? link.linkedAt,
         },

@@ -514,8 +514,34 @@ export function newestPullRequestSummary(
 
 export type ObservedPullRequestStatus = Pick<
   PullRequestSummary,
-  "state" | "isDraft" | "title" | "updatedAt"
+  | "state"
+  | "isDraft"
+  | "title"
+  | "updatedAt"
+  | "headBranch"
+  | "baseBranch"
+  | "headSha"
+  | "headRepositoryNameWithOwner"
+  | "releaseReady"
 >;
+
+/** Keep source and readiness from the same read, even when only the commit changed. */
+export function observedPullRequestStatus(
+  summary: PullRequestSummary & { readonly labels?: PullRequestDetail["labels"] },
+): ObservedPullRequestStatus {
+  return {
+    state: summary.state,
+    isDraft: summary.isDraft,
+    title: summary.title,
+    updatedAt: summary.updatedAt,
+    headBranch: summary.headBranch,
+    baseBranch: summary.baseBranch,
+    headSha: summary.headSha,
+    headRepositoryNameWithOwner: summary.headRepositoryNameWithOwner,
+    releaseReady:
+      summary.labels?.some((label) => label.name === "ready-to-release") ?? summary.releaseReady,
+  };
+}
 
 /**
  * Overlays each saved link snapshot with a host answer at least as new, so a pull request that
@@ -540,7 +566,12 @@ export function reconcileThreadPullRequestSnapshots(
     if (
       answer.state === snapshot.state &&
       isDraft === snapshot.isDraft &&
-      answer.title === snapshot.title
+      answer.title === snapshot.title &&
+      answer.headBranch === snapshot.headBranch &&
+      answer.baseBranch === snapshot.baseBranch &&
+      answer.headSha === snapshot.headSha &&
+      answer.headRepositoryNameWithOwner === snapshot.headRepositoryNameWithOwner &&
+      Boolean(answer.releaseReady) === Boolean(snapshot.releaseReady)
     )
       return link;
     changed = true;
@@ -548,10 +579,8 @@ export function reconcileThreadPullRequestSnapshots(
       ...link,
       snapshot: {
         ...snapshot,
-        state: answer.state,
+        ...answer,
         isDraft,
-        title: answer.title,
-        updatedAt: answer.updatedAt,
       },
     };
   });

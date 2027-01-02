@@ -1063,6 +1063,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
         baseRefName: "main",
         headRefName: `feat/${number}`,
+        headRepository: { nameWithOwner: "fork/web" },
         headRefOid: "abc123",
         labels: { nodes: number === 7 ? [{ name: "ready-to-release" }] : [] },
         state: "OPEN",
@@ -1161,6 +1162,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
           mergeability: "mergeable",
         },
       );
+      assert.strictEqual(seven?.headRepositoryNameWithOwner, "fork/web");
+      assert.strictEqual(seven?.headSha, "abc123");
       assert.strictEqual(seven?.releaseReady, true);
       assert.strictEqual(eight?.releaseReady, false);
       assert.strictEqual(eight?.headBranch, "feat/8");
@@ -1327,6 +1330,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       author: null,
                       baseRefName: "main",
                       headRefName: "feat/eight",
+                      headRepository: null,
                       headRefOid: "abc123",
                       labels: { nodes: [] },
                       state: "OPEN",

@@ -40,6 +40,8 @@ export type ThreadPullRequestLinkSource = typeof ThreadPullRequestLinkSource.Typ
 
 export const ThreadPullRequestSnapshot = Schema.Struct({
   releaseReady: Schema.optional(Schema.Boolean),
+  headRepositoryNameWithOwner: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  headSha: Schema.optional(TrimmedNonEmptyString),
   delivery: Schema.optional(Schema.Literals(["tracked", "deployed", "failed"])),
   state: PullRequestState,
   title: TrimmedNonEmptyString,

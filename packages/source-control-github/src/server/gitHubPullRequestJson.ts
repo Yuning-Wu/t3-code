@@ -1164,6 +1164,8 @@ export function pullRequestLookup(changeRequest: {
 
 export interface GitHubPullRequestSummary {
   readonly releaseReady: boolean;
+  readonly headSha: string;
+  readonly headRepositoryNameWithOwner: string | null;
   readonly number: number;
   readonly title: string;
   readonly url: string;
@@ -1221,6 +1223,8 @@ export function toPullRequestSummary(
   const checksState =
     "commits" in pr ? rollupChecksState(commitRollupStates(pr.commits)) : linkedChecksState(pr);
   return {
+    headSha: pr.headRefOid,
+    headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     releaseReady: nodesOf(pr.labels).some((label) => label.name === "ready-to-release"),
     number: pr.number,
     title: pr.title,

@@ -435,6 +435,60 @@ describe("PullRequestSyncReactor", () => {
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
+  it.effect("backfills a merged test head for a linked release without polling it again", () =>
+    Effect.gen(function* () {
+      const head = { headSha: "a".repeat(40), headRepositoryNameWithOwner: "fork/repository" };
+      const invalidated = yield* Ref.make<ReadonlyArray<number>>([]);
+      const fixture = yield* makeHarness({
+        invalidate: ({ reference }) =>
+          Ref.update(invalidated, (numbers) => [...numbers, reference?.number ?? -1]),
+        threads: [
+          makeSyncThread("delivery", {
+            pullRequests: [
+              makeLink(4418, { releaseReady: true }),
+              makeLink(4426, { state: "merged", baseBranch: "dev", mergedAt: NOW }),
+              makeLink(4400, {
+                state: "merged",
+                baseBranch: "dev",
+                headBranch: "other",
+                mergedAt: NOW,
+              }),
+            ],
+          }),
+        ],
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, {
+              ...head,
+              ...(input.number === 4426
+                ? { state: "merged", baseBranch: "dev", mergedAt: NOW }
+                : { releaseReady: true }),
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        assert.deepStrictEqual(yield* Ref.get(invalidated), [4426]);
+        const snapshots = (yield* Ref.get(fixture.syncCommands)).map((command) => command.snapshot);
+        assert.strictEqual(snapshots.length, 2);
+        for (const snapshot of snapshots) {
+          assert.strictEqual(snapshot.headSha, head.headSha);
+          assert.strictEqual(
+            snapshot.headRepositoryNameWithOwner,
+            head.headRepositoryNameWithOwner,
+          );
+        }
+        yield* sweepAgain(fixture, reactor);
+        assert.deepStrictEqual(
+          (yield* Ref.get(fixture.summaryCalls))
+            .filter((entry) => entry.number !== 4418)
+            .map((entry) => entry.number),
+          [4426],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("snapshots an unsynced link once and writes it to the thread", () =>
     Effect.gen(function* () {
       const fixture = yield* makeHarness({

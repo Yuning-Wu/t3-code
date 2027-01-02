@@ -2430,6 +2430,9 @@ const make = Effect.gen(function* () {
       ? {}
       : { rebaseRequired: changeRequest.rebaseRequired }),
     ...(changeRequest.stack === undefined ? {} : { stack: changeRequest.stack }),
+    ...(changeRequest.headRepositoryNameWithOwner === undefined
+      ? {}
+      : { headRepositoryNameWithOwner: changeRequest.headRepositoryNameWithOwner }),
     ...(changeRequest.headSha?.trim() ? { headSha: changeRequest.headSha.trim() } : {}),
     ...(changeRequest.autoMergeEnabled === undefined
       ? {}
@@ -4252,6 +4255,8 @@ const make = Effect.gen(function* () {
     mergeability: detail.mergeability,
     ...(detail.rebaseRequired === undefined ? {} : { rebaseRequired: detail.rebaseRequired }),
     headBranch: detail.headBranch,
+    headRepositoryNameWithOwner: detail.headRepositoryNameWithOwner,
+    headSha: detail.headSha,
     baseBranch: detail.baseBranch,
     closedAt: detail.closedAt,
     mergedAt: detail.mergedAt,

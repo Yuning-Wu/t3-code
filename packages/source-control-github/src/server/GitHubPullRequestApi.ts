@@ -2672,7 +2672,7 @@ export const make = Effect.gen(function* () {
     function* (input) {
       const pullRequest = yield* readPullRequestSummary(input);
       const summary = toPullRequestSummary(pullRequest);
-      if (summary.checksState !== undefined || !("headRefOid" in pullRequest)) return summary;
+      if (summary.checksState !== undefined || "commits" in pullRequest) return summary;
       const detail = yield* getPullRequestDetail(input);
       if (
         summary.baseBranch !== detail.baseBranch ||

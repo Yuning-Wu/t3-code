@@ -387,6 +387,10 @@ function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
     state: summary.state,
     title: summary.title,
     headBranch: summary.headBranch,
+    ...(summary.headSha === undefined ? {} : { headSha: summary.headSha }),
+    ...(summary.headRepositoryNameWithOwner === undefined
+      ? {}
+      : { headRepositoryNameWithOwner: summary.headRepositoryNameWithOwner }),
     baseBranch: summary.baseBranch,
     isDraft: summary.isDraft ?? false,
     updatedAt: summary.updatedAt,
@@ -413,6 +417,7 @@ function withKnownMergeability(
     provider !== "github" ||
     fields.state !== "open" ||
     fields.mergeability !== "unknown" ||
+    previous?.headSha !== fields.headSha ||
     previous?.updatedAt !== fields.updatedAt
   )
     return fields;
@@ -438,6 +443,8 @@ function snapshotFieldsEqual(left: SnapshotFields, right: SnapshotFields): boole
     left.state === right.state &&
     left.title === right.title &&
     left.headBranch === right.headBranch &&
+    left.headSha === right.headSha &&
+    left.headRepositoryNameWithOwner === right.headRepositoryNameWithOwner &&
     left.baseBranch === right.baseBranch &&
     left.isDraft === right.isDraft &&
     left.updatedAt === right.updatedAt &&
@@ -503,6 +510,31 @@ function rateLimitRetryAt(cause: Cause.Cause<unknown>): number | undefined {
     error = error.cause;
   }
   return undefined;
+}
+
+// Older merged snapshots no longer poll. Only reread those that could pair with a linked release or test.
+function needsDeliveryHead({ thread, link }: LinkEntry): boolean {
+  const s = link.snapshot;
+  if (
+    s?.state !== "merged" ||
+    (s.headSha && s.headRepositoryNameWithOwner !== undefined) ||
+    link.stack ||
+    link.source === "stack"
+  )
+    return false;
+  const otherBase = s.baseBranch === "dev" ? "main" : s.baseBranch === "main" ? "dev" : null;
+  return (
+    otherBase !== null &&
+    sourceControlDefinitions.parseChangeRequestUrl(link.url)?.definition.kind === "github" &&
+    visibleThreadPullRequests(thread.pullRequests ?? []).some(
+      (other) =>
+        other.snapshot?.baseBranch === otherBase &&
+        other.snapshot.state !== "closed" &&
+        other.snapshot.headBranch === s.headBranch &&
+        other.host === link.host &&
+        other.repository.toLowerCase() === link.repository.toLowerCase(),
+    )
+  );
 }
 
 function isUnsettled(thread: ProjectionStore.ProjectionThreadPullRequests): boolean {
@@ -584,7 +616,7 @@ export const make = Effect.gen(function* () {
         ? snapshot.mergedAt != null
         : snapshot?.state === "closed" &&
           nowMs - Date.parse(snapshot.closedAt ?? "") >= CLOSED_FINAL_AFTER_MS;
-    if (active.every(isFinal)) return false;
+    if (active.every(isFinal)) return last === undefined && active.some(needsDeliveryHead);
     const open = active.filter((entry) => entry.link.snapshot?.state === "open");
     if (open.length > 0) {
       const quiet = open.every((entry) => {
@@ -731,13 +763,14 @@ export const make = Effect.gen(function* () {
       const first = entries[0]!;
       const ref = referenceOf(first);
       const refreshRequested = requested.has(key);
-      // A held merged summary is served without asking the host, so a snapshot still missing its
-      // merge time has to drop it or the slow-cadence re-read would hand back the same gap.
-      const missingMergedAt = entries.some(
-        (entry) => entry.link.snapshot?.state === "merged" && entry.link.snapshot.mergedAt == null,
+      // A held merged summary would hand back the same missing merge time or pre-upgrade head.
+      const incompleteMerge = entries.some(
+        (entry) =>
+          entry.link.snapshot?.state === "merged" &&
+          (entry.link.snapshot.mergedAt == null || needsDeliveryHead(entry)),
       );
       // A stack retry reads past the cache, or it could get back the layer list it is retrying.
-      const invalidated = refreshRequested || missingMergedAt || retryStacks.has(key);
+      const invalidated = refreshRequested || incompleteMerge || retryStacks.has(key);
       if (invalidated) yield* pullRequests.invalidate({ reference: ref });
       const summary = yield* pullRequests.summary(ref, { recoverTransientFailure: false }).pipe(
         Effect.tapError((error) =>
