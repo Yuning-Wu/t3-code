@@ -4848,14 +4848,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           sql`item.inline_work_output >= 0`,
         )})`;
       // Resolve anchors separately: repeated CTE expansion exceeds SQLite's subquery limit.
-      const anchors = yield* sql<{
-        readonly ordinal: number;
-        readonly latest: number | null;
-        readonly run_count: number;
-        readonly can_fold: number;
-        readonly live_run_id: string | null;
-        readonly item_count: number;
-      }>`
+      const boundary =
+        window.userTurnLimit === undefined
+          ? {
+              ordinal: 0,
+              latest: null,
+              run_count: 0,
+              can_fold: 0,
+              item_count: 0,
+              live_run_id: null,
+            }
+          : (yield* sql<{
+              readonly ordinal: number;
+              readonly latest: number | null;
+              readonly run_count: number;
+              readonly can_fold: number;
+              readonly live_run_id: string | null;
+              readonly item_count: number;
+            }>`
                 ${eligible}, run_starts AS (
                   -- A wake (PR watch, task completion) starts its run with a
                   -- notification instead of a user message. Read the first
@@ -4888,20 +4898,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ),
                       9223372036854775807
                     )
-                    AND ${window.userTurnLimit ?? null} IS NOT NULL
                   ORDER BY recent_run.ordinal DESC
-                  LIMIT ${THREAD_HISTORY_MAX_RAW_TURNS + 2}
-                ), turn_anchors AS (
-                  SELECT ordinal, payload_json
-                  FROM (
-                    SELECT ordinal, payload_json
-                    FROM eligible
-                    WHERE type = 'user_message'
-                      AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
-                      AND ${window.userTurnLimit ?? null} IS NOT NULL
-                    ORDER BY ordinal DESC
-                    LIMIT ${THREAD_HISTORY_MAX_RAW_TURNS + 2}
-                  )
+                  -- Skip the per-run probes entirely when the type index has no notifications.
+                  LIMIT CASE WHEN EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ${threadId} AND type = 'notification'
+                  ) THEN ${THREAD_HISTORY_MAX_RAW_TURNS + 2} ELSE 0 END
+                ), turn_anchors AS NOT MATERIALIZED (
+                  -- Merge by ordinal so the user limit stops the message scan. Keep prompt
+                  -- bodies out of the sort and only seek the raw cutoff on a shortfall.
+                  SELECT ordinal, json_extract(payload_json, '$.createdBy') AS created_by
+                  FROM eligible
+                  WHERE type = 'user_message'
+                    AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
                   UNION ALL
                   SELECT ordinal, NULL FROM run_starts WHERE type = 'notification'
                   ORDER BY ordinal DESC
@@ -4909,15 +4918,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ), user_anchors AS (
                   SELECT ordinal
                   FROM turn_anchors
-                  WHERE json_extract(payload_json, '$.createdBy') = 'user'
+                  WHERE created_by = 'user'
                   ORDER BY ordinal DESC
-                  LIMIT ${(window.userTurnLimit ?? 0) + 2}
+                  LIMIT ${window.userTurnLimit + 2}
                 ), boundary AS (
                   SELECT CASE
-                    WHEN COUNT(*) >= ${(window.userTurnLimit ?? 0) + 2} THEN MIN(ordinal)
-                    WHEN (SELECT COUNT(*) FROM turn_anchors) >= ${THREAD_HISTORY_MAX_RAW_TURNS + 2}
-                      THEN (SELECT MIN(ordinal) FROM turn_anchors)
-                    ELSE 0
+                    WHEN COUNT(*) >= ${window.userTurnLimit + 2} THEN MIN(ordinal)
+                    ELSE COALESCE((
+                      SELECT ordinal FROM turn_anchors
+                      ORDER BY ordinal DESC LIMIT 1 OFFSET ${THREAD_HISTORY_MAX_RAW_TURNS + 1}
+                    ), 0)
                   END AS ordinal
                   FROM user_anchors
                 ), run_sizes AS (
@@ -4947,8 +4957,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ORDER BY +live.ordinal ASC LIMIT 1
                   ) END AS live_run_id
                 FROM boundary CROSS JOIN totals
-              `;
-      const boundary = anchors[0]!;
+              `)[0]!;
       const canFold = boundary.can_fold === 1;
       // Probe each run only when run_sizes saw them all. Otherwise seek by ordinal
       // so the cost of a small page stays independent of the number of old runs.

@@ -9,6 +9,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
   threadListRowsAreEqual,
+  threadListEnvironmentIds,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
@@ -232,18 +233,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
     useHomeListOptions(availableEnvironmentIds);
-  const searchEnvironmentIds =
-    options.selectedEnvironmentId === null
-      ? workspaceEnvironments
-          .filter((environment) => environment.connectionState === "connected")
-          .map((environment) => environment.environmentId)
-      : workspaceEnvironments.some(
-            (environment) =>
-              environment.environmentId === options.selectedEnvironmentId &&
-              environment.connectionState === "connected",
-          )
-        ? [options.selectedEnvironmentId]
-        : [];
+  const { inboxEnvironmentIds, searchEnvironmentIds } = threadListEnvironmentIds(
+    workspaceEnvironments,
+    options.selectedEnvironmentId,
+  );
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -879,7 +872,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
 
   const inbox = useWorkInbox({
     enabled: listActive && !searching && !searchActive && !selectionMode,
-    environmentIds: searchEnvironmentIds,
+    environmentIds: inboxEnvironmentIds,
     threads: threadListLayout.inboxThreads,
     labels: environmentLabelsById,
     projectFiltered: selectedProjectScope !== null,

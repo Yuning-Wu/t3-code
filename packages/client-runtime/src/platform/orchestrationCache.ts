@@ -25,6 +25,8 @@ export const ShellCacheOrigin = Schema.Struct({
   omitOlderSettled: Schema.Boolean,
   /** Epoch milliseconds of that snapshot; replay does not renew it. */
   snapshotAt: Schema.Number,
+  /** Sidebar placement only. Never grants access or participates in cursor validation. */
+  workAssistantThreadId: Schema.optionalKey(ThreadId),
 });
 export type ShellCacheOrigin = typeof ShellCacheOrigin.Type;
 

@@ -1112,7 +1112,7 @@ export const layer = Layer.effectContext(
         function* (environmentId, snapshot) {
           const threadId = snapshot.projection.thread.id;
           const key = threadCacheKey(environmentId, threadId);
-          yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+          return yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
             Effect.gen(function* () {
               const encoded = yield* encodeStoredThreadSnapshot({
                 environmentId,
@@ -1125,6 +1125,7 @@ export const layer = Layer.effectContext(
                 onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
                 onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
               });
+              if (Option.isNone(encoded) && isLatest()) return "oversized" as const;
             }),
           );
         },

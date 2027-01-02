@@ -159,6 +159,7 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
+  useEnabledEnvironmentIds,
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../state/environments";
@@ -1160,6 +1161,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isSearchHighlightMoved = useStore(searchHighlight, ({ key }) => key !== null);
   const [lostSearchHighlightKey, setLostSearchHighlightKey] = useState<string | null>(null);
   const clearSearchHighlight = () => searchHighlight.setState({ key: null, scrollIntoView: true });
+  const inboxEnvironmentIds = useEnabledEnvironmentIds().filter(
+    (id) => !excludedEnvironmentIds.has(id),
+  );
   const connectedEnvironmentIds = useConnectedEnvironmentIds().filter(
     (id) => !excludedEnvironmentIds.has(id),
   );
@@ -3879,7 +3883,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             {showThreadList && (
               <WorkInboxButton
                 activeThread={routeThreadRef}
-                environmentIds={connectedEnvironmentIds}
+                environmentIds={inboxEnvironmentIds}
                 labels={environmentLabelById}
                 threads={visibleThreads}
                 projectFiltered={scopedProjectKeys !== null}

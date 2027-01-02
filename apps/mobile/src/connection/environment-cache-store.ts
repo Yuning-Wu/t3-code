@@ -222,7 +222,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     ),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
-      yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+      return yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
         Effect.gen(function* () {
           yield* waitUntilScrollIdle;
           if (!isLatest()) return;
@@ -246,6 +246,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
                 encoded,
               ),
           }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
+          if (Option.isNone(payload) && isLatest()) return "oversized" as const;
         }),
       );
     }),

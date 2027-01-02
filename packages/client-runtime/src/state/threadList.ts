@@ -36,6 +36,25 @@ import {
 export const THREAD_LIST_SETTLED_INITIAL_COUNT = 10;
 export const THREAD_LIST_SETTLED_PAGE_COUNT = 25;
 
+/** Keep the saved machine order for inbox placement. Search needs a live connection. */
+export function threadListEnvironmentIds(
+  environments: readonly {
+    readonly environmentId: EnvironmentId;
+    readonly connectionState: string;
+    readonly isEnabled?: boolean;
+  }[],
+  selected: EnvironmentId | null,
+) {
+  const inboxEnvironmentIds: EnvironmentId[] = [];
+  const searchEnvironmentIds: EnvironmentId[] = [];
+  for (const { environmentId, connectionState, isEnabled } of environments) {
+    if (isEnabled === false || (selected !== null && selected !== environmentId)) continue;
+    inboxEnvironmentIds.push(environmentId);
+    if (connectionState === "connected") searchEnvironmentIds.push(environmentId);
+  }
+  return { inboxEnvironmentIds, searchEnvironmentIds };
+}
+
 export type ThreadListSection = "pinned" | "active" | "working" | "snoozed" | "settled";
 
 export type VisibleThreadListThread = Pick<

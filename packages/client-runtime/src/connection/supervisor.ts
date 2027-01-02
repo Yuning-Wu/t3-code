@@ -45,7 +45,6 @@ import {
   connectionRoutes,
   type ConnectionRouteKind,
   entryWithLabel,
-  entryWithRoutes,
   insertRoute,
   routeHttpBaseUrl,
   usableRoutes,
@@ -533,7 +532,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       return { entry: latest, options: cooling };
     }
     return {
-      entry: entryWithRoutes(latest, [routes[index]!, ...better, ...routes.slice(index + 1)]),
+      entry: latest,
       options: { ...cooling, prioritizedRouteId: firstRouteId.value },
     };
   });

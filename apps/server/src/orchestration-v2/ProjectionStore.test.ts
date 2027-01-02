@@ -65,6 +65,7 @@ import {
   selectHistoryPageFromCursor,
   THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
   THREAD_HISTORY_MAX_FOLDED_RUN_ITEMS,
+  THREAD_HISTORY_MAX_RAW_TURNS,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
@@ -4656,6 +4657,31 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
         json_object('createdBy', 'agent', 'inputIntent', 'turn_start') FROM n;
     `);
     assert.isBelow(promptSteps(), before + 500);
+
+    const anchorRead = promptReads.find(([query]) => query.includes("turn_anchors"));
+    assert.isDefined(anchorRead);
+    const readAnchors = () => {
+      const statement = copy.prepare(anchorRead![0]);
+      const [row] = statement.all(...(anchorRead![1] as ReadonlyArray<NodeSqlite.SQLInputValue>));
+      return { ordinal: row!.ordinal, latest: row!.latest, steps: statement.stat("vmStep") };
+    };
+    // The newest agent prompt and the preceding agent messages fill the raw-turn budget.
+    const raw = readAnchors();
+    assert.strictEqual(raw.ordinal, 2950 - THREAD_HISTORY_MAX_RAW_TURNS);
+    assert.isNull(raw.latest);
+    // With enough user prompts, finding the boundary must stop before the older messages.
+    copy.exec(`
+      UPDATE orchestration_v2_projection_turn_items
+      SET payload_json = json_set(payload_json, '$.createdBy', 'user')
+      WHERE turn_item_id LIKE 'sent:%' AND ordinal > 2930
+    `);
+    const recent = readAnchors();
+    assert.strictEqual(recent.ordinal, 2950 - options.userTurnLimit - 1);
+    assert.strictEqual(recent.latest, 2950);
+    copy.exec(
+      "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2551 AND 2930",
+    );
+    assert.isAtMost(recent.steps, readAnchors().steps * 1.1);
   }).pipe(Effect.provide(layerTest)),
 );
 

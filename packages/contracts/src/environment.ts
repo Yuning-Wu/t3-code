@@ -271,6 +271,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    */
   shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
+  /** Advertise bounded thread snapshots before the first socket config arrives. */
+  threadSnapshotPagination: Schema.optionalKey(Schema.Boolean),
   /** Answers `server.getWrappedHistory`. */
   wrappedHistory: Schema.optionalKey(Schema.Boolean),
   htmlPreviewTheme: Schema.optionalKey(Schema.Boolean),

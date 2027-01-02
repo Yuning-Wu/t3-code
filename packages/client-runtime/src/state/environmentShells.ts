@@ -59,6 +59,8 @@ export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "liv
 export interface EnvironmentShellState {
   readonly snapshot: Option.Option<OrchestrationV2ShellSnapshot>;
   readonly status: EnvironmentShellStatus;
+  /** Restored with the rows, before the separately cached config may arrive. */
+  readonly cachedWorkAssistantThreadId?: ThreadId;
   readonly error: Option.Option<ShellSyncError>;
   /**
    * Changes with each authoritative snapshot (not enrichment refreshes); 0 until the first one.
@@ -199,7 +201,12 @@ interface ShellSubscription {
 
 function shellIdentity(
   environment: Pick<ExecutionEnvironmentDescriptor, "serverVersion" | "databaseMigration">,
-  flags: { readonly shellThreadFamilies?: boolean; readonly shellOlderSettled?: boolean },
+  flags: {
+    readonly shellThreadFamilies?: boolean;
+    readonly shellOlderSettled?: boolean;
+    readonly workInbox?: boolean;
+    readonly workAssistantThreadId?: ThreadId;
+  },
 ): ShellOriginIdentity {
   const omitIdleSubagents = flags.shellThreadFamilies === true;
   return {
@@ -208,6 +215,9 @@ function shellIdentity(
     databaseMigration: environment.databaseMigration ?? null,
     omitIdleSubagents,
     omitOlderSettled: flags.shellOlderSettled === true && omitIdleSubagents,
+    ...(flags.workInbox && flags.workAssistantThreadId
+      ? { workAssistantThreadId: flags.workAssistantThreadId }
+      : {}),
   };
 }
 
@@ -297,6 +307,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     ...EMPTY_SHELL_STATE,
     snapshot: cachedSnapshot,
     status: shellStatusForSnapshot(cachedSnapshot),
+    ...(cachedOrigin?.workAssistantThreadId && {
+      cachedWorkAssistantThreadId: cachedOrigin.workAssistantThreadId,
+    }),
   });
   const awaitingCompletion = yield* Ref.make(false);
   const activeSubscription = yield* Ref.make<ShellSubscription | null>(null);
@@ -731,7 +744,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
     flushDeltas();
     yield* Ref.set(awaitingCompletion, waiting);
-    let nextOrigin = yield* Ref.get(origin);
+    const previousOrigin = yield* Ref.get(origin);
+    let nextOrigin = previousOrigin;
     if (snapshotRequired) {
       // The rows stay on screen but reload before the next resume; the cache keeps the old
       // origin until that reload saves, which costs at most one more refusal.
@@ -742,6 +756,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     } else if (receivedAuthoritativeSnapshot) {
       nextOrigin =
         identity === null ? undefined : { ...identity, snapshotAt: yield* Clock.currentTimeMillis };
+      yield* Ref.set(origin, nextOrigin);
+    } else if (
+      !fromHttp &&
+      identity &&
+      nextOrigin &&
+      identity.workAssistantThreadId !== nextOrigin.workAssistantThreadId &&
+      sameShellIdentity(identity, nextOrigin)
+    ) {
+      // A verified resume can change placement without changing rows or renewing the cursor.
+      nextOrigin = { ...identity, snapshotAt: nextOrigin.snapshotAt };
       yield* Ref.set(origin, nextOrigin);
     }
     if (deletedThreads.size > 0) {
@@ -765,12 +789,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       );
     }
     yield* SubscriptionRef.set(state, next);
-    if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
+    if (
+      Option.isSome(next.snapshot) &&
+      (next.snapshot !== initial.snapshot ||
+        previousOrigin?.workAssistantThreadId !== nextOrigin?.workAssistantThreadId)
+    ) {
       yield* Queue.offer(persistence, next.snapshot.value);
     }
     return receivedAuthoritativeSnapshot;
   });
 
+  const verifiedConfigIdentity = new WeakMap<RpcSession, ShellOriginIdentity | null>();
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
     entries: ReadonlyArray<readonly [ShellSubscribeInput, OrchestrationV2ShellStreamItem]>,
   ) {
@@ -807,7 +836,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         if (matchedItems.length === 0) return;
         const receivedAuthoritativeSnapshot = yield* applyLocked(
           matchedItems,
-          subscription.identity,
+          verifiedConfigIdentity.get(subscription.session) ?? subscription.identity,
           undefined,
           subscription.session,
           subscription.input.afterSequence !== undefined &&
@@ -1043,8 +1072,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
     }),
   );
-
-  const verifiedConfigIdentity = new WeakMap<RpcSession, ShellOriginIdentity | null>();
 
   yield* setSynchronizing;
   yield* Effect.forkScoped(

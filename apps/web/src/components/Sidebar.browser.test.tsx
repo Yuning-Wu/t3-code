@@ -25,6 +25,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -48,7 +49,7 @@ import {
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useEnabledEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { serverEnvironment } from "../state/server";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
@@ -130,43 +131,112 @@ it("keeps the Closure wordmark in the desktop sidebar", async () => {
   await expect.element(mark).toHaveAttribute("src", "/apple-touch-icon.png");
 });
 
-it("shows only the native work bar and keeps syncing separate from warnings", async () => {
+it("keeps the native work bar in place until authorized and distinguishes syncing from warnings", async () => {
   using stack = new DisposableStack();
   const environmentId = EnvironmentId.make("desk");
-  const atom = serverEnvironment.workInboxAcross(JSON.stringify([environmentId]));
-  const source = {
+  const assistantThreadId = ThreadId.make("assistant");
+  const pending = {
     environmentId,
-    assistantThreadId: ThreadId.make("assistant"),
+    label: "Desk",
+    connected: false,
+    assistantThreadId: null,
+    assistantPending: true,
+    snapshot: null,
+  };
+  const ready = {
+    ...pending,
+    connected: true,
+    assistantThreadId,
+    assistantPending: false,
     snapshot: { unavailable: false, omitted: 0, items: [] },
   };
-  const registry = AtomRegistry.make({
-    initialValues: [[atom, [source], { skipInitialRun: true }]],
-  });
+  const sources = Atom.make<Array<typeof pending | typeof ready>>([pending]);
+  using _inbox = vi.spyOn(serverEnvironment, "workInboxAcross").mockReturnValue(sources);
+  const registry = AtomRegistry.make();
   stack.defer(() => registry.dispose());
-  stack.defer(registry.mount(atom));
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <style>{appCss}</style>
       <WorkInboxButton
         environmentIds={[environmentId]}
         labels={new Map([[environmentId, "Desk"]])}
-        threads={[]}
-        activeThread={scopeThreadRef(environmentId, source.assistantThreadId)}
+        threads={[makeThreadFixture({ environmentId, hasPendingApprovals: true })]}
+        activeThread={scopeThreadRef(environmentId, assistantThreadId)}
         projectFiltered={false}
         onOpenThread={vi.fn()}
       />
     </RegistryContext.Provider>,
   );
 
+  const tasks = screen.getByRole("button", { name: /Tasks/ });
+  const assistant = screen.getByRole("button", { name: "Assistant" });
+  await expect.element(tasks).toBeVisible();
+  await expect.element(assistant).toBeVisible();
+  await expect.element(tasks).toBeDisabled();
+  await expect.element(assistant).toBeDisabled();
+  await expect.element(assistant).not.toHaveAttribute("aria-current");
+  const positions = () =>
+    [tasks, assistant].map((button) => button.element().getBoundingClientRect().toJSON());
+  const cached = positions();
+
+  // Reconnecting alone must not expose the cached thread's approval.
+  await act(() => registry.set(sources, [{ ...pending, connected: true }]));
+  await expect.element(tasks).toBeDisabled();
+  await expect.element(assistant).toBeDisabled();
+  expect(positions()).toEqual(cached);
+
+  await act(() => registry.set(sources, [ready]));
+  await expect.element(assistant).toBeEnabled();
+  await expect.element(assistant).toHaveAttribute("aria-current", "page");
+  await expect.element(tasks).toBeEnabled();
+  expect(positions()).toEqual(cached);
   await expect.element(screen.getByRole("link")).not.toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("button", { name: "Assistant" }))
-    .toHaveAttribute("aria-current", "page");
   await expect
     .element(screen.getByRole("button", { name: "Open in browser" }))
     .not.toBeInTheDocument();
-  await screen.getByRole("button", { name: /Tasks/ }).click();
+  await tasks.click();
   await expect.element(page.getByRole("status")).toHaveTextContent("Syncing…");
+});
+
+it("keeps a cached assistant disabled while another machine has an actionable task", async () => {
+  await using _viewport = await useDesktopViewport();
+  using stack = new DisposableStack();
+  const desk = EnvironmentId.make("desk");
+  const local = project("web");
+  const approval = { ...threadShell(local.id, 1), hasPendingApprovals: true };
+  const cached = { ...approval, environmentId: desk, title: "Offline approval" };
+  const ids = [desk, local.environmentId];
+  vi.mocked(useEnabledEnvironmentIds).mockReturnValue(ids);
+  vi.mocked(useProjects).mockReturnValue([local]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([cached, approval]);
+  stack.defer(() => vi.mocked(useEnabledEnvironmentIds).mockRestore());
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  const atom = serverEnvironment.workInboxAcross(JSON.stringify(ids));
+  const sources = [
+    { environmentId: desk, connected: false, assistantPending: true, snapshot: null },
+    { environmentId: local.environmentId, connected: true, snapshot: null },
+  ];
+  const registry = AtomRegistry.make({
+    initialValues: [[atom, sources, { skipInitialRun: true }]],
+  });
+  stack.defer(() => registry.dispose());
+  stack.defer(registry.mount(atom));
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <SidebarProvider>
+        <style>{appCss}</style>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("button", { name: "Assistant" })).toBeDisabled();
+  await screen.getByRole("button", { name: /Tasks/ }).click();
+  const inbox = page.getByRole("dialog");
+  await expect.element(inbox.getByText(approval.title, { exact: true })).toBeVisible();
+  await expect.element(inbox.getByText(cached.title)).not.toBeInTheDocument();
+  await inbox.getByRole("button", { name: "Open thread · Thread 1" }).click();
+  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/thread-1"));
 });
 
 describe("sidebar header new thread", () => {

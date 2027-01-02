@@ -685,6 +685,50 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("a stale last connection cannot hold up the first saved direct route", () => {
+    const lan = "http://192.168.1.53:3773";
+    const tailnet = "http://100.101.102.53:3773";
+    const box = Story.Host.define("env-saved-direct", {
+      label: "Saved direct routes",
+      httpBaseUrl: lan,
+      aliasOrigins: [tailnet],
+    });
+    return Story.make({
+      name: "saved-direct-beats-stale-last-connection",
+      connection: { routeOrder: "saved" },
+      hosts: [box],
+    })(
+      Connection.setEndpoint(box, { origin: lan, httpSilent: true }),
+      Story.Client.registerBearer(box, { httpBaseUrl: tailnet, connectionId: "bearer:tailnet" }),
+      Story.Client.awaitConnected(box),
+      Story.Client.registerBearer(box, { httpBaseUrl: lan, connectionId: "bearer:lan" }),
+      Connection.stepUntil(box, { step: "500 millis", maxSteps: 7, connected: true }),
+      Connection.expectState(box, { prepared: { httpBaseUrl: tailnet } }),
+
+      Story.do("remember the working fallback", (state) =>
+        state.storage.awaitLastConnectedRoute(box.environmentId, "bearer:tailnet"),
+      ),
+      // Back home the saved LAN answers, but the last working route's check never does.
+      Connection.setEndpoint(box, { origin: lan, httpSilent: false }),
+      Connection.setEndpoint(box, { origin: tailnet, httpSilent: true }),
+      Story.Client.restart(),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 5, connected: true }),
+      Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: lan } }),
+
+      Story.do("remember the working LAN", (state) =>
+        state.storage.awaitLastConnectedRoute(box.environmentId, "bearer:lan"),
+      ),
+      // Saved priority still wins when a lower-ranked direct route answers sooner.
+      Connection.setEndpoint(box, { origin: lan, httpDelay: "600 millis" }),
+      Connection.setEndpoint(box, { origin: tailnet, httpSilent: false }),
+      Story.Client.restart(),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 5, connected: true }),
+      Connection.expectState(box, { phase: "connecting" }),
+      Connection.stepUntil(box, { step: "700 millis", maxSteps: 4, connected: true }),
+      Connection.expectState(box, { prepared: { httpBaseUrl: lan } }),
+    );
+  });
+
   it.effect(
     "tracks unsupported protocol recovery, in-place pinning/rename, and credential re-pair rotation",
     () => {

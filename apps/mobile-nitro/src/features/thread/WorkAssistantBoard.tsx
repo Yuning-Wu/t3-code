@@ -33,7 +33,9 @@ export function WorkAssistantBoard({
   const m = useMessages();
   const threads = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
   const sources = useAtomValue(
-    serverEnvironment.workInboxAcross(assistantEnvironmentKey(threadRef.environmentId, threads)),
+    serverEnvironment.assistantBoardSources(
+      assistantEnvironmentKey(threadRef.environmentId, threads),
+    ),
   );
   const [expanded, setOpen] = useState(welcome);
   const [tasks, setTasks] = useAtom(assistantSelectionAtom(scopedThreadKey(threadRef)));

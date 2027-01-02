@@ -176,7 +176,9 @@ function tryFastDecodeStoredShell(
         (origin.databaseMigration !== null && typeof origin.databaseMigration !== "number") ||
         typeof origin.omitIdleSubagents !== "boolean" ||
         typeof origin.omitOlderSettled !== "boolean" ||
-        typeof origin.snapshotAt !== "number"
+        typeof origin.snapshotAt !== "number" ||
+        (origin.workAssistantThreadId !== undefined &&
+          typeof origin.workAssistantThreadId !== "string")
       ) {
         return null;
       }
@@ -404,7 +406,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     ),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
-      yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+      return yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
         Effect.gen(function* () {
           // Let thread open and live delta bursts settle before Schema-encoding large projections.
           yield* Effect.sleep("1200 millis");
@@ -421,6 +423,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
             onNone: () => remove(path, "save-thread"),
             onSome: (payload) => writeThread(path, payload),
           });
+          if (Option.isNone(encoded) && isLatest()) return "oversized" as const;
         }),
       );
     }),

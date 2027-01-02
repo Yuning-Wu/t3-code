@@ -25,6 +25,8 @@ type InboxSource = {
   readonly label?: string | null;
   readonly connected?: boolean;
   readonly assistantThreadId?: ThreadId | null;
+  /** Keep the disabled slot without making a cached id an actionable assistant. */
+  readonly assistantPending?: boolean;
   readonly snapshot: WorkInboxSnapshot | null;
 };
 
@@ -107,17 +109,13 @@ export function buildWorkInbox(
   const targets = new Map<string, EnvironmentThreadShell>();
   for (const thread of input.threads) {
     const source = sources.get(thread.environmentId);
-    if (!source) continue;
+    if (!source || source.connected === false || source.assistantPending) continue;
     const request = resolveThreadRequest(thread);
     if (request === null && !linked.has(thread.id)) continue;
     const key = JSON.stringify([thread.environmentId, thread.id]);
     if (previousPrompts.has(key)) {
       // The old report has no run id. Only the live shell knows if a native prompt still exists.
-      if (
-        source.connected === false ||
-        (thread.connectionPhase && thread.connectionPhase !== "connected")
-      )
-        continue;
+      if (thread.connectionPhase && thread.connectionPhase !== "connected") continue;
       previousPrompts.delete(key);
     }
     if (thread.archivedAt || thread.deletedAt || thread.handoff?.state === "departed") continue;
@@ -263,7 +261,10 @@ export function buildWorkInbox(
         title: m(msg("Work assistant")),
       }
     : null;
-  if (!assistant && rows.size === 0 && warnings.size === 0) return null;
+  const showAssistant =
+    assistant !== null || input.sources.some((source) => source.assistantPending);
+  const empty = rows.size === 0 && warnings.size === 0;
+  if (!showAssistant && empty) return null;
   const items = [...rows.values()];
   const needsYou = assistant ? m(msg("Needs my input")) : m(msg("Needs you"));
   const all = [
@@ -290,12 +291,14 @@ export function buildWorkInbox(
   const first = groups[0];
   return {
     assistant,
-    title: assistant ? m(msg("Work inbox")) : needsYou,
+    showAssistant,
+    tasksDisabled: !assistant && empty,
+    title: showAssistant ? m(msg("Work inbox")) : needsYou,
     empty: host?.snapshot ? m(msg("No work to show.")) : m(msg("Loading…")),
     failed: m(msg("Couldn't open the assistant. Try again.")),
     openLabel: m(msg("Open thread")),
     taskLabel: m(msg("Open in Notion")),
-    syncing,
+    syncing: syncing || (showAssistant && !assistant),
     warning: [...warnings].join(" · ") || null,
     items,
     groups,

@@ -84,13 +84,13 @@ export function WorkInboxButton(props: {
     <>
       <div className="mt-1 flex items-center gap-1 px-2">
         <InboxDialog inbox={inbox} onOpenThread={props.onOpenThread} />
-        {assistant && (
+        {inbox.showAssistant && (
           <Button
             variant={current ? "secondary" : "ghost-muted"}
             aria-current={current ? "page" : undefined}
             size="sm-touch"
             className="min-w-0 flex-1"
-            disabled={opening}
+            disabled={!assistant || opening}
             onClick={() => void openAssistant()}
           >
             <MessageCircleIcon aria-hidden />
@@ -117,7 +117,10 @@ function InboxDialog({ inbox, onOpenThread }: InboxProps) {
   const { title, items, warning, assistant, syncing } = inbox;
   return (
     <Dialog>
-      <DialogTrigger render={<Button variant="ghost" size="sm-touch" className="min-w-0 flex-1" />}>
+      <DialogTrigger
+        disabled={inbox.tasksDisabled}
+        render={<Button variant="ghost" size="sm-touch" className="min-w-0 flex-1" />}
+      >
         {warning ? (
           <TriangleAlertIcon aria-label={warning} className="text-warning-foreground" />
         ) : syncing ? (
@@ -125,11 +128,11 @@ function InboxDialog({ inbox, onOpenThread }: InboxProps) {
         ) : (
           <InboxIcon aria-hidden className="text-primary" />
         )}
-        <span className={assistant ? "truncate" : "flex-1 truncate text-start"}>
-          {assistant ? m(workInboxCopy.tasksShort) : title}
+        <span className={inbox.showAssistant ? "truncate" : "flex-1 truncate text-start"}>
+          {inbox.showAssistant ? m(workInboxCopy.tasksShort) : title}
         </span>
         {items.length > 0 && <Badge variant="warning">{items.length}</Badge>}
-        {!assistant && <ChevronRightIcon aria-hidden className="text-muted-foreground" />}
+        {!inbox.showAssistant && <ChevronRightIcon aria-hidden className="text-muted-foreground" />}
       </DialogTrigger>
       <DialogPopup>
         <DialogHeader>

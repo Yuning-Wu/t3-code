@@ -211,10 +211,23 @@ interface EncodedRow {
   readonly length: number;
 }
 
+/** A restored backup reuses sequence numbers. Legacy records without an id compare by sequence. */
+export function threadSnapshotSupersedes(
+  current: { readonly sequence: number; readonly eventLogId?: string | undefined },
+  snapshot: Pick<StoredThread["snapshot"], "snapshotSequence" | "eventLogId">,
+): boolean {
+  return (
+    current.sequence < snapshot.snapshotSequence ||
+    (current.eventLogId !== undefined &&
+      snapshot.eventLogId !== undefined &&
+      current.eventLogId !== snapshot.eventLogId)
+  );
+}
+
 /**
  * Reads the cursor from the record's head without decoding it; quotes inside ids are escaped, so
  * the first match is that field. A record with no readable sequence is left for a reader to
- * discard. A restored backup reuses sequences, so those of two `eventLogId`s do not compare.
+ * discard.
  */
 export function storedThreadIsOlderThan(
   raw: unknown,
@@ -227,11 +240,7 @@ export function storedThreadIsOlderThan(
   );
   if (stored === null) return false;
   const [, sequence, eventLogId] = stored;
-  const sameLog =
-    eventLogId === undefined ||
-    snapshot.eventLogId === undefined ||
-    eventLogId === snapshot.eventLogId;
-  return !sameLog || Number(sequence) < snapshot.snapshotSequence;
+  return threadSnapshotSupersedes({ sequence: Number(sequence), eventLogId }, snapshot);
 }
 
 /**

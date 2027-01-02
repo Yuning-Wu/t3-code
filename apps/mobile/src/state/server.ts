@@ -8,9 +8,11 @@ import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/stat
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSession } from "./session";
+import { environmentShell } from "./shell";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
+  shellStateAtom: environmentShell.stateValueAtom,
   omitRefreshedProviders: true,
 });
 export const describeOutdatedServer = createOutdatedServerDescriptionCommand(connectionAtomRuntime);

@@ -169,7 +169,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   });
 
   const tryTier = Effect.fnUntraced(function* (
-    routes: ReadonlyArray<ConnectionRoute>,
+    saved: ReadonlyArray<ConnectionRoute>,
   ): Effect.fn.Return<EnvironmentConnectionLease | undefined, ConnectionAttemptError, R> {
     // Scoped to this tier so a transient error in the non-cooled tier never skips silent fallbacks
     // in the cooled tier.
@@ -185,15 +185,35 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         ),
       );
     if (
-      routes.length === 1 &&
+      saved.length === 1 &&
       ((blocked ?? relayRefused) === undefined || transient !== undefined)
     ) {
-      const result = yield* attemptInTier(routes[0]!);
+      const result = yield* attemptInTier(saved[0]!);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       return undefined;
     }
-    const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
+    const candidates = yield* Effect.forEach(saved, (route) =>
+      Effect.map(Effect.forkChild(checkRoute(route)), (check) => ({ route, check })),
+    );
+    const remembered = candidates.findIndex(
+      ({ route }) => connectionRouteId(route.target) === options?.prioritizedRouteId,
+    );
+    if (remembered > 0) {
+      // On Android a remembered fallback can point at the network we just left. Let the
+      // first saved direct route keep its place if it answers first. Both checks are public,
+      // and a failed dial still falls back through the other routes in the same attempt.
+      const preferLast =
+        routeOrder !== "saved" ||
+        routeHttpBaseUrl(candidates[remembered]!.route) === null ||
+        (yield* Effect.raceFirst(
+          Fiber.join(candidates[remembered]!.check).pipe(Effect.as(true)),
+          Fiber.join(candidates[0]!.check).pipe(Effect.map((answer) => answer !== "answered")),
+        ));
+      if (preferLast) candidates.unshift(...candidates.splice(remembered, 1));
+    }
+    const routes = candidates.map(({ route }) => route);
+    const checks = candidates.map(({ check }) => check);
     const headStart =
       routeOrder === "responsive"
         ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))

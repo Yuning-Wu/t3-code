@@ -385,6 +385,21 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
+  it.effect("reports an oversized save only after evicting the stale page", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
+      const large = threadSnapshotWithManyItems(12, "x".repeat(110_000));
+      expect(yield* store.saveThread(ENVIRONMENT_ID, large)).toBe("oversized");
+      expect(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID)).toEqual(Option.none());
+      // A server page that also exceeds the budget must not start another backfill.
+      expect(yield* store.saveThreadIfNewer(ENVIRONMENT_ID, large, () => true)).toBe(false);
+    }),
+  );
+
   it.effect("discards corrupt or partial thread records so they can be refetched", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();

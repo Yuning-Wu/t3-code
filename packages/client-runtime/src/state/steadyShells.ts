@@ -20,13 +20,13 @@ import {
 import { pendingSubagentRequestsByThread, sameQuietThread } from "./threadShell.ts";
 
 /**
- * How long fresh rows wait for environments that have not answered yet. Each environment gets
+ * How long the first update or a host that has not answered may hold a group. Each host gets
  * its server data at its own time, and a list that follows each one moves once per environment.
  * An environment that has not answered can be down, so this only groups those that answer
  * close together.
  */
 const STEADY_SHELL_GROUP_WINDOW_MS = 500;
-/** How long fresh rows wait for environments that answered, whose rows are about to land. */
+/** Later updates can wait longer to group hosts that answered and are about to send rows. */
 const STEADY_SHELL_SYNC_WINDOW_MS = 3_000;
 /**
  * How long rows must stay uncertain before they show as syncing. A resume whose socket answers
@@ -409,11 +409,14 @@ export function stepSteadyShells(
     waitingSince =
       resumed || (rowsWait && !previous.rowsWait) ? now : (previous.waitingSince ?? now);
     const groupUntil = waitingSince + STEADY_SHELL_GROUP_WINDOW_MS;
-    releaseAt = owedByAnswered
-      ? waitingSince + STEADY_SHELL_SYNC_WINDOW_MS
-      : owed || firstRetryAt <= groupUntil
-        ? groupUntil
-        : waitingSince;
+    // On launch or return, a slow host can answer before it starts sending rows. Give the
+    // first usable batch just the grouping window. Later batches still coalesce slow arrivals.
+    releaseAt =
+      owedByAnswered && previous.settled && !resumed
+        ? waitingSince + STEADY_SHELL_SYNC_WINDOW_MS
+        : owed || firstRetryAt <= groupUntil
+          ? groupUntil
+          : waitingSince;
   }
   if (requested || (releaseAt !== null && now >= releaseAt)) {
     // The update: everything complete shows, and what is still catching up missed it.

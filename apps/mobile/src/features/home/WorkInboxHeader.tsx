@@ -50,8 +50,9 @@ export function WorkInboxHeader({
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
   const open = useAtomCommand(serverEnvironment.openWorkAssistant, { reportFailure: false });
-  const { assistant } = inbox;
-  const [expanded, setExpanded] = useState(false);
+  const { assistant, showAssistant } = inbox;
+  const [expand, setExpanded] = useState(false);
+  const expanded = expand && !inbox.tasksDisabled;
   const [selected, select] = useState<Group["key"]>();
   const { group, caption } = focusedWorkGroup(inbox, selected, m);
   const openAssistant = async () => {
@@ -68,18 +69,19 @@ export function WorkInboxHeader({
   };
   return (
     <View>
-      <View className={assistant ? rail : "flex-row items-center px-5"}>
+      <View className={showAssistant ? rail : "flex-row items-center px-5"}>
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{ expanded }}
+          accessibilityState={{ expanded, disabled: inbox.tasksDisabled }}
+          disabled={inbox.tasksDisabled}
           className={
-            assistant
-              ? "min-h-12 flex-1 flex-row items-center gap-2 pl-3 active:opacity-60"
+            showAssistant
+              ? "min-h-12 flex-1 flex-row items-center gap-2 pl-3 active:opacity-60 disabled:opacity-50"
               : "min-h-11 flex-1 flex-row items-center gap-2 active:opacity-60"
           }
           onPress={() => setExpanded(!expanded)}
         >
-          {assistant && (
+          {showAssistant && (
             <SymbolView
               name="checklist"
               size={18}
@@ -88,7 +90,7 @@ export function WorkInboxHeader({
             />
           )}
           <Text className="shrink font-t3-medium text-base text-foreground">
-            {assistant ? m(workInboxCopy.tasksShort) : inbox.title}
+            {showAssistant ? m(workInboxCopy.tasksShort) : inbox.title}
           </Text>
           {inbox.items.length > 0 && (
             <Text className="font-t3-medium text-sm text-warning-foreground">
@@ -110,15 +112,15 @@ export function WorkInboxHeader({
             type="monochrome"
           />
         </Pressable>
-        {assistant && (
+        {showAssistant && (
           <>
             <View className="h-5 w-px bg-border" />
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ busy: opening }}
-              disabled={opening}
+              accessibilityState={{ busy: opening, disabled: !assistant || opening }}
+              disabled={!assistant || opening}
               onPress={() => void openAssistant()}
-              className="min-h-12 max-w-[46%] flex-row items-center justify-center gap-2 px-4 active:opacity-60"
+              className="min-h-12 max-w-[46%] flex-row items-center justify-center gap-2 px-4 active:opacity-60 disabled:opacity-50"
             >
               <SymbolView
                 name="bubble.left"

@@ -19,6 +19,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { environmentShell } from "./environmentCatalog.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
@@ -29,6 +30,7 @@ export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRu
  */
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
+  shellStateAtom: environmentShell.stateValueAtom,
   omitRefreshedProviders: true,
 });
 

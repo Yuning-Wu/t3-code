@@ -27,6 +27,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
+import { environmentShell } from "./shell";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 import {
   type ProviderUpdateCandidate,
@@ -36,6 +37,7 @@ import { reuseProviderUpdateCandidates } from "../components/ProviderUpdateLaunc
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
+  shellStateAtom: environmentShell.stateValueAtom,
   omitRefreshedProviders: true,
 });
 export const environmentUpdateStatesAtom = environmentAtomList(

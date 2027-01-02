@@ -132,10 +132,11 @@ export class EnvironmentCacheStore extends Context.Service<
       Option.Option<OrchestrationV2ThreadDetailSnapshot>,
       ConnectionPersistenceError
     >;
+    /** An oversized snapshot evicts the old copy. Backfill a server page after the reader leaves. */
     readonly saveThread: (
       environmentId: EnvironmentId,
       snapshot: OrchestrationV2ThreadDetailSnapshot,
-    ) => Effect.Effect<void, ConnectionPersistenceError>;
+    ) => Effect.Effect<void | "oversized", ConnectionPersistenceError>;
     /**
      * Saves a copy fetched for a thread nobody is reading. It writes only while
      * `wanted()` holds and the stored copy is absent, has a lower sequence, or has another

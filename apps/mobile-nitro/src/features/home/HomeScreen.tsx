@@ -25,6 +25,7 @@ import {
   type ThreadListGroupHeading,
   type ThreadListProjectFolders,
   type ThreadListThreadRow,
+  threadListEnvironmentIds,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   createThreadGroupDestinationsCache,
@@ -712,9 +713,6 @@ function ChatsContent() {
   const [searchOpen, setSearchOpen] = useState(false);
 
   // apps/mobile's list chips: one machine or all, one project group or all, saved across launches.
-  const connectedEnvironments = environments.filter(
-    (environment) => environment.connectionState === "connected",
-  );
   const filterEnvironments = useMemo(
     () =>
       orderPinnedEnvironmentsFirst(
@@ -812,12 +810,10 @@ function ChatsContent() {
   ]);
   const listChips: ReadonlyArray<FilterGroup | ChipButton> = chipGroups;
 
-  const searchEnvironmentIds =
-    environmentFilter === "all"
-      ? connectedEnvironments.map((environment) => environment.environmentId)
-      : connectedEnvironments.some((environment) => environment.environmentId === environmentFilter)
-        ? [environmentFilter]
-        : [];
+  const { inboxEnvironmentIds, searchEnvironmentIds } = threadListEnvironmentIds(
+    environments,
+    environmentFilter === "all" ? null : environmentFilter,
+  );
   const labelByEnvironmentId = useMemo(
     () => new Map(environments.map((entry) => [entry.environmentId, entry.environmentLabel])),
     [environments],
@@ -1502,7 +1498,7 @@ function ChatsContent() {
 
   const inboxSources = useAtomValueWhileVisible(
     serverEnvironment.workInboxAcross(
-      JSON.stringify(searching || selectionMode ? [] : searchEnvironmentIds),
+      JSON.stringify(searching || selectionMode ? [] : inboxEnvironmentIds),
     ),
     focused,
   );

@@ -4,7 +4,7 @@ import {
   RelayConnectionTarget,
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { KeybindingRule } from "@t3tools/contracts/keybindings";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import {
@@ -33,6 +33,7 @@ import {
   serverEnvironment,
 } from "./server";
 import { environmentSession } from "./session";
+import { environmentShell } from "./shell";
 
 const PRIMARY = EnvironmentId.make("primary");
 const A = EnvironmentId.make("a");
@@ -301,6 +302,54 @@ describe("createShortcutKeybindingsAtom", () => {
       }
     }
   });
+});
+
+it("uses a cached assistant for placement only until the current host and grants agree", () => {
+  const id = ThreadId.make("assistant");
+  const host = {
+    ...config([]),
+    environment: { environmentId: A },
+    workInbox: true,
+    workAssistantThreadId: id,
+  };
+  const grants = AsyncResult.success({
+    authenticated: true,
+    scopes: ["terminal:operate", "orchestration:read", "orchestration:operate"],
+  });
+  const read = (
+    initial: typeof host | null,
+    permission: unknown,
+    cached: typeof host | null = host,
+  ) => {
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [environmentSession.initialConfigValueAtom(A), initial, { skipInitialRun: true }],
+        [serverEnvironment.configValueAtom(A), cached, { skipInitialRun: true }],
+        [
+          environmentShell.stateValueAtom(A),
+          { cachedWorkAssistantThreadId: id },
+          { skipInitialRun: true },
+        ],
+        [environmentSession.sessionStateAtom(A), permission, { skipInitialRun: true }],
+      ],
+    });
+    registries.push(registry);
+    const [source] = registry.get(serverEnvironment.workInboxAcross(JSON.stringify([A])));
+    return [
+      registry.get(serverEnvironment.workAssistantDisplayThreadIdAtom(A)),
+      registry.get(serverEnvironment.workAssistantThreadIdAtom(A)),
+      source?.connected,
+    ];
+  };
+  expect(read(null, AsyncResult.initial(), null)).toEqual([id, null, false]);
+  expect(read(null, grants)).toEqual([id, null, false]);
+  expect(read(host, AsyncResult.initial())).toEqual([id, null, false]);
+  expect(read(host, grants)).toEqual([id, id, true]);
+  expect(read({ ...host, workInbox: false }, grants)).toEqual([null, null, true]);
+  expect(read({ ...host, environment: { environmentId: B } }, grants)).toEqual([null, null, false]);
+  expect(
+    read(host, AsyncResult.success({ authenticated: true, scopes: ["terminal:operate"] })),
+  ).toEqual([null, null, false]);
 });
 
 it("clears relay tracing permission when the primary session ends", () => {

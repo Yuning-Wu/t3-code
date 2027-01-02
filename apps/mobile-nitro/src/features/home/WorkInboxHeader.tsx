@@ -34,8 +34,9 @@ export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
   const m = useMessages();
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
-  const { assistant } = inbox;
-  const [expanded, setExpanded] = useState(false);
+  const { assistant, showAssistant } = inbox;
+  const [expand, setExpanded] = useState(false);
+  const expanded = expand && !inbox.tasksDisabled;
   const openAssistant = async () => {
     if (!assistant || opening) return;
     setOpening(true);
@@ -56,14 +57,16 @@ export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
   return (
     <View layout={{ alignSelf: "stretch", paddingLeft: 16, paddingRight: 16 }}>
       <View
-        layout={assistant ? RAIL : ACTION}
-        style={assistant ? { background: theme.subtle, cornerRadius: 16 } : undefined}
+        layout={showAssistant ? RAIL : ACTION}
+        style={showAssistant ? { background: theme.subtle, cornerRadius: 16 } : undefined}
       >
         <Pressable
+          disabled={inbox.tasksDisabled}
+          style={{ opacity: inbox.tasksDisabled ? 0.5 : 1 }}
           onPress={() => setExpanded(!expanded)}
-          layout={{ ...ACTION, flex: 1, paddingLeft: assistant ? 12 : 4 }}
+          layout={{ ...ACTION, flex: 1, paddingLeft: showAssistant ? 12 : 4 }}
         >
-          {assistant ? (
+          {showAssistant ? (
             <Icon name="square.3.layers.3d" size={18} color={theme.primaryText} />
           ) : null}
           <Text
@@ -73,7 +76,7 @@ export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
             numberOfLines={1}
             layout={{ flexShrink: 1 }}
           >
-            {assistant ? m(workInboxCopy.tasksShort) : inbox.title}
+            {showAssistant ? m(workInboxCopy.tasksShort) : inbox.title}
           </Text>
           {inbox.items.length > 0 ? (
             <Text fontSize={14} fontWeight="medium" color={theme.warningForeground}>
@@ -85,9 +88,9 @@ export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
           ) : null}
           <Icon name={expanded ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
         </Pressable>
-        {assistant ? (
+        {showAssistant ? (
           <Pressable
-            disabled={opening}
+            disabled={!assistant || opening}
             onPress={() => void openAssistant()}
             layout={{ ...ACTION, maxWidth: "42%", paddingRight: 12 }}
           >
@@ -96,7 +99,7 @@ export function WorkInboxHeader({ inbox }: { readonly inbox: WorkInbox }) {
               fontSize={15}
               fontWeight="medium"
               numberOfLines={1}
-              color={opening ? theme.muted : theme.foreground}
+              color={!assistant || opening ? theme.muted : theme.foreground}
               layout={{ flexShrink: 1 }}
             >
               {opening ? "…" : m(workInboxCopy.assistantShort)}

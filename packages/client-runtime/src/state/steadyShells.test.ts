@@ -167,9 +167,11 @@ describe("stepSteadyShells", () => {
     const waiting = [a, shell(B, cachedB, "connecting"), c];
     state = stepSteadyShells(state, waiting, 400);
     expect(stepSteadyShells(state, waiting, 400 + GROUP - 1)).toBe(state);
-    // B answers within the group's wait, so the list also waits for its sync.
+    // B starts syncing within the window. Its reply must not extend the first update.
     state = stepSteadyShells(state, [a, shell(B, cachedB, "synchronizing"), c], 700);
-    expect(state.releaseAt).toBe(400 + SYNC);
+    expect(state.releaseAt).toBe(400 + GROUP);
+    const first = stepSteadyShells(state, [a, shell(B, cachedB, "synchronizing"), c], 400 + GROUP);
+    expect([shown(first, A), shown(first, B), first.settled]).toEqual([liveA, cachedB, true]);
     // C still hangs once B is live, which is not worth more waiting.
     state = stepSteadyShells(state, [a, b, c], 1_000);
     expect([shown(state, A), shown(state, B), shown(state, C)]).toEqual([liveA, liveB, cachedC]);
@@ -399,7 +401,7 @@ describe("stepSteadyShells", () => {
     state = stepSteadyShells(confirming, [shell(A, oldA, "connecting"), arrivedB], 2_000, resumed);
     expect(state.releaseAt).toBe(1_800 + GROUP);
     state = stepSteadyShells(state, [shell(A, oldA, "synchronizing"), arrivedB], 2_200, resumed);
-    expect(state.releaseAt).toBe(1_800 + SYNC);
+    expect(state.releaseAt).toBe(1_800 + GROUP);
     state = stepSteadyShells(
       state,
       [shell(A, freshA, "synchronizing", 2), arrivedB],
@@ -413,14 +415,14 @@ describe("stepSteadyShells", () => {
     // over, and A's old socket says nothing about its sync until it answers.
     const syncingA = shell(A, oldA, "synchronizing", 0, 0, 0, 2);
     state = stepSteadyShells(confirming, [syncingA, arrivedB], 2_000, resumed);
-    expect(state.releaseAt).toBe(1_800 + SYNC);
+    expect(state.releaseAt).toBe(1_800 + GROUP);
     const again = signals(2);
     state = stepSteadyShells(state, [syncingA, arrivedB], 60_000, again);
     expect(shown(state, B)).toBe(oldB);
     expect(state.releaseAt).toBe(60_000 + GROUP);
     const provenA = shell(A, oldA, "synchronizing", 0, 0, 1, 2);
     state = stepSteadyShells(state, [provenA, arrivedB], 60_100, again);
-    expect(state.releaseAt).toBe(60_000 + SYNC);
+    expect(state.releaseAt).toBe(60_000 + GROUP);
   });
 
   it("shows rows as they come while no list is on screen, then holds catch-ups again", () => {

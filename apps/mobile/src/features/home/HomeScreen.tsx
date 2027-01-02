@@ -7,6 +7,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
   threadListRowsAreEqual,
+  threadListEnvironmentIds,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 import { useWorkInbox, WorkInboxHeader } from "./WorkInboxHeader";
@@ -316,18 +317,10 @@ export function HomeScreen(props: HomeScreenProps) {
     24,
     workspace?.bottomClearance ?? 0,
   );
-  const searchEnvironmentIds =
-    props.selectedEnvironmentId === null
-      ? props.environments
-          .filter((environment) => environment.connectionState === "connected")
-          .map((environment) => environment.environmentId)
-      : props.environments.some(
-            (environment) =>
-              environment.environmentId === props.selectedEnvironmentId &&
-              environment.connectionState === "connected",
-          )
-        ? [props.selectedEnvironmentId]
-        : [];
+  const { inboxEnvironmentIds, searchEnvironmentIds } = threadListEnvironmentIds(
+    props.environments,
+    props.selectedEnvironmentId,
+  );
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
       openSwipeableRef.current?.close();
@@ -626,7 +619,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
   const inbox = useWorkInbox({
     enabled: props.visible && !hasSearchQuery && !props.searchActive && !selectionMode,
-    environmentIds: searchEnvironmentIds,
+    environmentIds: inboxEnvironmentIds,
     threads: threadListLayout.inboxThreads,
     labels: environmentLabelsById,
     projectFiltered: scopedProjectGroup !== null,

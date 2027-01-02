@@ -5,6 +5,8 @@ import {
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
@@ -218,6 +220,15 @@ export function useEnvironmentMachine(environmentId: EnvironmentId | null) {
   return useAtomValue(environmentSummaries.machineByIdAtom, (machines) =>
     environmentId === null ? "server" : (machines.get(environmentId) ?? "server"),
   );
+}
+
+const enabledEnvironmentIdsAtom = Atom.make((get) => {
+  const enabled = new Set(enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)));
+  return get(environmentSummaries.environmentIdsAtom).filter((id) => enabled.has(id));
+}).pipe(Atom.withEquality(arrayElementsEqual<EnvironmentId>));
+
+export function useEnabledEnvironmentIds() {
+  return useAtomValue(enabledEnvironmentIdsAtom);
 }
 
 export function useConnectedEnvironmentIds() {

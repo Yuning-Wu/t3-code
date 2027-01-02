@@ -9,6 +9,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -21,7 +23,8 @@ import {
   v2ThreadShell,
 } from "../src/state/orchestrationV2TestFixtures.ts";
 import * as ThreadCommandQueue from "../src/state/threadCommandQueue.ts";
-import { recordRpcStream } from "../testkit/story/Runner.ts";
+import { createServerEnvironmentAtoms } from "../src/state/server.ts";
+import { makeAtomRuntime, recordRpcStream } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Shell } = Story;
@@ -344,6 +347,90 @@ describe("Spec: Environment Shell Synchronization", () => {
               Shell.expectDiskCache(box, { sequence: HTTP_SEQUENCE, origin: CURRENT_ORIGIN }),
           ];
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "refreshes assistant placement on a cursor-only resume without renewing the snapshot",
+    () => {
+      const assistant = v2ThreadShell.id;
+      let live = EnvironmentShells.EMPTY_SHELL_STATE;
+      const shell = Atom.make(live);
+      const previous = ThreadId.make("previous-assistant");
+      const box = Shell.box("env-assistant", {
+        serverConfig: { workInbox: true, workAssistantThreadId: assistant },
+      });
+      return Story.make({ name: "shell-assistant-placement", hosts: [box] })(
+        Shell.setClock(NOW),
+        Shell.open(box),
+        Shell.startFreshScope(box, {
+          sequence: CACHED_SEQUENCE,
+          origin: () => ({ ...RECENT_ORIGIN, workAssistantThreadId: previous }),
+        }),
+        Shell.expectState(box, "restores placement with the rows", (state) => {
+          expect(state.cachedWorkAssistantThreadId).toBe(previous);
+        }),
+        Shell.acceptSub(box, { match: { afterSequence: CACHED_SEQUENCE } }),
+        Shell.push(box, Shell.synced()),
+        Shell.expectLive(box, { sequence: CACHED_SEQUENCE }),
+        Story.advance("500 millis"),
+        Shell.expectDiskCache(box, {
+          sequence: CACHED_SEQUENCE,
+          origin: { ...RECENT_ORIGIN, workAssistantThreadId: assistant },
+        }),
+        Shell.expectState(box, "retain the synchronized session", (state) => {
+          live = state;
+        }),
+        Story.do("only skip the title lookup on this live shell", (state) =>
+          Effect.gen(function* () {
+            const host = state.host(box);
+            const environmentId = box.environmentId;
+            const runtime = yield* makeAtomRuntime(state);
+            const atoms = createServerEnvironmentAtoms(runtime, {
+              initialConfigValueAtom: () => Atom.make(host.serverConfig),
+              shellStateAtom: () => shell,
+            });
+            const registry = AtomRegistry.make({
+              initialValues: [
+                [atoms.configValueAtom(environmentId), host.serverConfig, { skipInitialRun: true }],
+                [
+                  atoms.workAssistantThreadIdAtom(environmentId),
+                  assistant,
+                  { skipInitialRun: true },
+                ],
+              ],
+            });
+            yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+            registry.mount(shell);
+            registry.mount(atoms.configValueAtom(environmentId));
+            registry.mount(atoms.workAssistantThreadIdAtom(environmentId));
+            let lookups = 0;
+            host.setRpcHandler(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, ({ socket, request }) =>
+              Effect.sync(() => {
+                lookups++;
+                socket.sendExitSuccess(request.id, { [assistant]: "Assistant" });
+              }),
+            );
+            const open = atoms.openWorkAssistant.run(registry, {
+              environmentId,
+              input: { threadId: assistant, title: "Assistant", source: "web" },
+            });
+            registry.set(shell, live);
+            expect(yield* open).toEqual({ environmentId, threadId: assistant });
+            expect(lookups).toBe(0);
+            registry.set(shell, { ...live, status: "cached" });
+            yield* open;
+            registry.set(shell, { ...live, commandHistory: {} });
+            yield* open;
+            registry.set(shell, {
+              ...live,
+              snapshot: Option.some({ ...v2ShellSnapshot, threads: [] }),
+            });
+            yield* open;
+            expect(lookups).toBe(3);
+          }),
+        ),
       );
     },
   );

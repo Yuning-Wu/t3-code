@@ -12,6 +12,12 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthTerminalOperateScope,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { scheduledTaskDefaultModel } from "../scheduledTaskModel.ts";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
@@ -80,6 +86,8 @@ import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
+import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
+import type { EnvironmentShellState } from "./environmentShells.ts";
 import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
 import {
   allWorkflowRunNodes,
@@ -1089,6 +1097,7 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly initialConfigValueAtom: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<ServerConfig | null>;
+    readonly shellStateAtom?: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>;
     /** Machine refresh replies carry no providers; the config stream already delivers them. */
     readonly omitRefreshedProviders?: boolean;
   },
@@ -1488,13 +1497,34 @@ export function createServerEnvironmentAtoms<R, E>(
     );
   });
   const inboxPermissions = createCommandPermissions(runtime, WS_METHODS.subscribeWorkInbox);
+  const sessions = createEnvironmentSessionAtoms(runtime);
+  // A cached id only determines placement. Unknown permissions keep the slot, a denial removes it.
+  const workAssistantDisplayThreadIdAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const config =
+        get(options.initialConfigValueAtom(environmentId)) ?? get(configValueAtom(environmentId));
+      const id =
+        config === null && options.shellStateAtom
+          ? get(options.shellStateAtom(environmentId)).cachedWorkAssistantThreadId
+          : config?.workInbox && config.environment.environmentId === environmentId
+            ? config.workAssistantThreadId
+            : null;
+      if (!id) return null;
+      const session = get(sessions.sessionStateAtom(environmentId));
+      return sessionDeniesScope(session, AuthTerminalOperateScope) ||
+        sessionDeniesScope(session, AuthOrchestrationReadScope) ||
+        sessionDeniesScope(session, AuthOrchestrationOperateScope)
+        ? null
+        : id;
+    }).pipe(Atom.withLabel(`environment-data:server:assistant-placement:${environmentId}`)),
+  );
   const workAssistantThreadIdAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      const config = get(configValueAtom(environmentId));
-      return config?.workInbox &&
-        config.workAssistantThreadId &&
+      const id = get(workAssistantDisplayThreadIdAtom(environmentId));
+      return id &&
+        get(options.initialConfigValueAtom(environmentId))?.workAssistantThreadId === id &&
         get(inboxPermissions.permissionAtom(environmentId))
-        ? config.workAssistantThreadId
+        ? id
         : null;
     }).pipe(Atom.withLabel(`environment-data:server:assistant:${environmentId}`)),
   );
@@ -1507,21 +1537,37 @@ export function createServerEnvironmentAtoms<R, E>(
         readonly title: string;
         readonly source: "web" | "mobile";
       },
-      registry,
-      environmentId,
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
     ) {
+      const session = yield* currentSession();
+      const live = yield* session.initialConfig;
       const config = registry.get(configValueAtom(environmentId));
       const threadId = registry.get(workAssistantThreadIdAtom(environmentId));
-      if (!config || threadId !== input.threadId)
+      if (!config || threadId !== input.threadId || live.workAssistantThreadId !== threadId)
         return yield* Effect.fail("Assistant unavailable");
-      const titles = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, {
+      // Only the current socket's synchronized shell proves existence. A cache miss,
+      // reconnect or a thread omitted from the shell still takes the original lookup path.
+      const shell = options.shellStateAtom && registry.get(options.shellStateAtom(environmentId));
+      if (
+        shell?.status === "live" &&
+        shell.commandHistory?.synchronizedSession === session &&
+        Option.isSome(shell.snapshot) &&
+        shell.snapshot.value.threads.some((row) => row.id === threadId && row.deletedAt === null)
+      )
+        return { environmentId, threadId };
+      const titles = yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.getThreadTitles, {
         threadIds: [threadId],
       });
       if (!Object.hasOwn(titles, threadId)) {
         const modelSelection = scheduledTaskDefaultModel(config, null);
         if (!modelSelection) return yield* Effect.fail("No default model");
-        const { projectId } = yield* request(WS_METHODS.projectsEnsureScratch, {});
-        yield* request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+        const { projectId } = yield* requestInSession(
+          session,
+          WS_METHODS.projectsEnsureScratch,
+          {},
+        );
+        yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.launchThread, {
           commandId: CommandId.make(`work-assistant:${threadId}`),
           threadId,
           projectId,
@@ -1542,30 +1588,42 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.subscribeWorkInbox,
     idleTtlMs: 0,
   });
-  const workInboxAcross = Atom.family((environmentIdsKey: string) => {
-    const ids = JSON.parse(environmentIdsKey) as EnvironmentId[];
-    return Atom.make((get) =>
-      ids.map((environmentId) => {
-        let snapshot: WorkInboxSnapshot | null = null;
-        if (
-          get(configValueAtom(environmentId))?.workInbox === true &&
-          get(inboxPermissions.permissionAtom(environmentId))
-        ) {
-          const result = get(workInbox({ environmentId, input: {} }));
-          if (result._tag === "Success") snapshot = result.value;
-          if (result._tag === "Failure") snapshot = { unavailable: true, items: [], omitted: 0 };
-        }
-        return {
-          environmentId,
-          snapshot,
-          // The current transport drops its bootstrap config on disconnect. Cached shells can outlive it.
-          connected: get(options.initialConfigValueAtom(environmentId)) !== null,
-          assistantThreadId: get(workAssistantThreadIdAtom(environmentId)),
-          label: get(configValueAtom(environmentId))?.environment.label ?? null,
-        };
-      }),
-    ).pipe(Atom.withLabel(`environment-data:server:work-inbox:${environmentIdsKey}`));
-  });
+  const inboxSources = (scope: "all" | "board") =>
+    Atom.family((environmentIdsKey: string) => {
+      const ids = JSON.parse(environmentIdsKey) as EnvironmentId[];
+      return Atom.make((get) =>
+        ids.map((environmentId, index) => {
+          let snapshot: WorkInboxSnapshot | null = null;
+          const config = get(options.initialConfigValueAtom(environmentId));
+          const initial = config?.environment.environmentId === environmentId ? config : null;
+          // A board uses the first host's report and only native prompts from other machines.
+          if (
+            (scope === "all" || index === 0) &&
+            initial?.workInbox === true &&
+            get(inboxPermissions.permissionAtom(environmentId))
+          ) {
+            const result = get(workInbox({ environmentId, input: {} }));
+            if (result._tag === "Success") snapshot = result.value;
+            if (result._tag === "Failure") snapshot = { unavailable: true, items: [], omitted: 0 };
+          }
+          const assistantThreadId = get(workAssistantThreadIdAtom(environmentId));
+          const session = initial && get(sessions.sessionStateAtom(environmentId));
+          return {
+            environmentId,
+            snapshot,
+            // Cached native prompts outlive a disconnect and can precede the next grant.
+            connected:
+              session?._tag === "Success" &&
+              sessionGrantsScope(session.value, AuthOrchestrationReadScope),
+            assistantThreadId,
+            assistantPending:
+              assistantThreadId === null &&
+              get(workAssistantDisplayThreadIdAtom(environmentId)) !== null,
+            label: get(configValueAtom(environmentId))?.environment.label ?? null,
+          };
+        }),
+      ).pipe(Atom.withLabel(`environment-data:server:work-inbox:${scope}:${environmentIdsKey}`));
+    });
   const workflowsLive = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:server:workflows:live",
     // Asks for what changed after the first list; a server older than that sends whole lists.
@@ -1880,7 +1938,9 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     workflowsLive,
     workflowsLiveAcross,
-    workInboxAcross,
+    workInboxAcross: inboxSources("all"),
+    assistantBoardSources: inboxSources("board"),
+    workAssistantDisplayThreadIdAtom,
     workAssistantThreadIdAtom,
     openWorkAssistant,
     workflowRun: createEnvironmentRpcQueryAtomFamily(runtime, {

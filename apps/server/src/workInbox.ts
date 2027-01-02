@@ -1,13 +1,16 @@
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { WorkInboxSnapshot } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+
+import * as EventSink from "./orchestration-v2/EventSink.ts";
 
 const unavailable: WorkInboxSnapshot = { unavailable: true, omitted: 0, items: [] };
 const decode = Schema.decodeUnknownOption(
@@ -56,6 +59,50 @@ const read = Effect.fn("WorkInbox.read")(
   Effect.orElseSucceed(() => ""),
 );
 
+export const makeSnapshots = (
+  snapshot: Effect.Effect<WorkInboxSnapshot>,
+  events: Stream.Stream<Pick<OrchestrationV2DomainEvent, "type" | "threadId">>,
+  assistantThreadId?: ThreadId,
+) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const linked = new Set<ThreadId>();
+      const ready = yield* Latch.make();
+      const changed = yield* Latch.make();
+      yield* events.pipe(
+        Stream.filter(
+          ({ type }) =>
+            type === "run.created" || type === "run.updated" || type === "runtime-request.updated",
+        ),
+        // A run may change while any read is still discovering its linked threads.
+        Stream.tap(() => ready.await),
+        Stream.filter(({ threadId }) => threadId === assistantThreadId || linked.has(threadId)),
+        Stream.runForEach(() => changed.open),
+        Effect.forkScoped,
+      );
+      // Keep one pending refresh even during a slow read. A burst cannot postpone the next read.
+      const wait = changed.await.pipe(
+        Effect.andThen(Effect.sleep("500 millis")),
+        Effect.timeoutOption("30 seconds"),
+        Effect.andThen(changed.close),
+        Effect.andThen(ready.close),
+      );
+      return Stream.fromEffect(snapshot).pipe(
+        Stream.concat(Stream.fromEffectRepeat(wait.pipe(Effect.andThen(snapshot)))),
+        Stream.tap((inbox) => {
+          if (!inbox.unavailable) {
+            linked.clear();
+            for (const { threadId } of [...inbox.items, ...(inbox.desk?.items ?? [])]) {
+              if (threadId !== null) linked.add(threadId);
+            }
+          }
+          return ready.open;
+        }),
+        Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+      );
+    }),
+  ).pipe(Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }));
+
 const make = Effect.gen(function* () {
   const path = (yield* HostProcess.Environment).T3CODE_SWARM_SOCKET;
   if (!path?.startsWith("/")) {
@@ -72,10 +119,16 @@ const make = Effect.gen(function* () {
       return reply.value.result;
     }),
   );
-  const snapshots = yield* Stream.fromEffectSchedule(snapshot, Schedule.spaced("30 seconds")).pipe(
-    Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
-    Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
+  const sink = yield* EventSink.EventSinkV2;
+  const events = Stream.unwrap(
+    sink
+      .latestSequence()
+      .pipe(Effect.map((afterSequence) => sink.stream({ afterSequence, reactor: "lifecycle" }))),
+  ).pipe(
+    Stream.map(({ event }) => event),
+    Stream.catch(() => Stream.empty),
   );
+  const snapshots = yield* makeSnapshots(snapshot, events, assistant?.threadId);
   return WorkInbox.of({
     enabled: true,
     snapshots,

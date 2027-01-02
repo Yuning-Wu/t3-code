@@ -70,7 +70,7 @@ it("keeps the board open while selecting and removing tasks on a narrow screen",
   const registry = AtomRegistry.make({
     initialValues: [
       [
-        serverEnvironment.workInboxAcross(assistantEnvironmentKey(environmentId, [])),
+        serverEnvironment.assistantBoardSources(assistantEnvironmentKey(environmentId, [])),
         inbox,
         { skipInitialRun: true },
       ],
@@ -85,7 +85,9 @@ it("keeps the board open while selecting and removing tasks on a narrow screen",
       ],
     ],
   });
-  registry.mount(serverEnvironment.workInboxAcross(assistantEnvironmentKey(environmentId, [])));
+  registry.mount(
+    serverEnvironment.assistantBoardSources(assistantEnvironmentKey(environmentId, [])),
+  );
   registry.mount(environmentThreadShells.quietThreadShellsAtom);
   await page.viewport(390, 800);
   await using screen = await render(

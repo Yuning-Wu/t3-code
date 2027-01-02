@@ -4,7 +4,7 @@ import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { partitionThreadList } from "./threadList.ts";
+import { partitionThreadList, threadListEnvironmentIds } from "./threadList.ts";
 import {
   assistantSelectionAtom,
   buildAssistantBoard,
@@ -127,6 +127,46 @@ it("keeps decisions on their own machine and run, and never revives a resolved n
   expect(partial?.warning).toBe(
     "Home · Can't load work progress. Retrying automatically. · Office · Only some tasks are shown.",
   );
+});
+
+it("keeps a pending assistant inert without blocking live tasks or another host", () => {
+  const offline = { ...shell("same-id", null), hasPendingApprovals: true };
+  const ready = { ...offline, environmentId: EnvironmentId.make("ready") };
+  const pending = {
+    environmentId: offline.environmentId,
+    connected: false,
+    assistantPending: true,
+    snapshot: null,
+  };
+  const input = {
+    labels: new Map<EnvironmentId, string>(),
+    projectFiltered: false,
+    threads: [offline, ready],
+  };
+  expect(buildWorkInbox({ ...input, sources: [pending] }, mSource)).toMatchObject({
+    showAssistant: true,
+    assistant: null,
+    tasksDisabled: true,
+    items: [],
+  });
+  expect(
+    buildWorkInbox(
+      {
+        ...input,
+        sources: [{ ...pending, connected: true }],
+      },
+      mSource,
+    )?.tasksDisabled,
+  ).toBe(true);
+  const other = { environmentId: ready.environmentId, snapshot: null };
+  const joined = buildWorkInbox({ ...input, sources: [pending, other] }, mSource);
+  expect(joined?.tasksDisabled).toBe(false);
+  expect(joined?.items.map((row) => row.thread)).toEqual([ready]);
+  const host = { ...other, assistantThreadId: ThreadId.make("assistant") };
+  expect(buildWorkInbox({ ...input, sources: [pending, host] }, mSource)?.assistant).toMatchObject({
+    environmentId: ready.environmentId,
+    threadId: host.assistantThreadId,
+  });
 });
 
 it("keeps previous-host links and today's plan without reviving local prompts", () => {
@@ -578,6 +618,28 @@ it("attaches selected work numbers only at send and leaves later selections alon
   expect(send?.changed()).toBe(true);
   expect(captureAssistantTasks(registry, key, "go")?.text).toBe("工作 #1\ngo");
   registry.dispose();
+});
+
+it("keeps offline machines in inbox order without searching them or including disabled machines", () => {
+  const a = EnvironmentId.make("a");
+  const b = EnvironmentId.make("b");
+  const machines = [
+    { environmentId: a, connectionState: "connecting" },
+    { environmentId: b, connectionState: "connected" },
+    {
+      environmentId: EnvironmentId.make("disabled"),
+      connectionState: "connected",
+      isEnabled: false,
+    },
+  ];
+  expect(threadListEnvironmentIds(machines, null)).toEqual({
+    inboxEnvironmentIds: [a, b],
+    searchEnvironmentIds: [b],
+  });
+  expect(threadListEnvironmentIds(machines, a)).toEqual({
+    inboxEnvironmentIds: [a],
+    searchEnvironmentIds: [],
+  });
 });
 
 describe("partitionThreadList", () => {
